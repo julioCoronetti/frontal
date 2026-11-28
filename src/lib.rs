@@ -3,6 +3,7 @@ pub mod core;
 pub mod infra;
 pub mod ui;
 
+pub use crate::core::backend;
 pub use crate::core::config;
 pub use crate::core::media;
 pub use crate::core::model_catalog;
