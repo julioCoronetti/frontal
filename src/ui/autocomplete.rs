@@ -86,24 +86,16 @@ impl AutocompletePopover {
     }
 
     pub fn default_commands() -> Vec<AutocompleteItem> {
-        let cmds = [
-            ("/help", "Show available commands"),
-            ("/clear", "Clear active conversation"),
-            ("/new", "Open new session tab"),
-            ("/model", "Select model and reasoning effort"),
-            ("/mode", "Switch execution mode"),
-            ("/resume", "Resume past session from history"),
-            ("/rename", "Rename active session"),
-            ("/quota", "Show model quotas and plan limits"),
-            ("/quit", "Quit Frontal"),
-        ];
-
-        cmds.into_iter()
-            .map(|(c, desc)| AutocompleteItem {
-                label: c.to_string(),
-                insert_text: format!("{} ", c),
-                description: Some(desc.to_string()),
-                kind: TriggerKind::Command,
+        crate::ui::commands_registry::CommandRegistry::autocomplete_commands()
+            .into_iter()
+            .filter_map(|def| {
+                let slash = def.slash?;
+                Some(AutocompleteItem {
+                    label: slash.to_string(),
+                    insert_text: format!("{} ", slash),
+                    description: Some(def.description.to_string()),
+                    kind: TriggerKind::Command,
+                })
             })
             .collect()
     }

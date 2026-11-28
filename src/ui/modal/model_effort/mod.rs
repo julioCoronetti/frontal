@@ -1,5 +1,7 @@
 mod render;
 
+use std::collections::BTreeMap;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::BackendKind;
@@ -9,11 +11,10 @@ use crate::ui::modal::ModalAction;
 pub enum ModelEffortStep {
     SelectProvider,
     SelectModel,
-    SelectEffort,
 }
 
 mod providers;
-pub use providers::{ListEntry, ProviderItem, AGY_PROVIDER_ID};
+pub use providers::{ListEntry, ProviderItem};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelItem {
@@ -26,11 +27,9 @@ pub struct ModelEffortModal {
     pub step: ModelEffortStep,
     pub backend: BackendKind,
     pub query: String,
-    pub models: Vec<ModelItem>,
     pub providers: Vec<ProviderItem>,
     pub provider: Option<String>,
-    pub agy_models: Vec<ModelItem>,
-    pub opencode_models: Vec<ModelItem>,
+    pub pools: BTreeMap<BackendKind, Vec<ModelItem>>,
     pub fallback_efforts: Vec<String>,
     pub selected_model_idx: usize,
     pub selected_effort_idx: usize,
@@ -62,13 +61,13 @@ impl ModelEffortModal {
             .first()
             .map(|m| Self::default_effort_for_model(&m.supported_efforts).0)
             .unwrap_or(0);
+        let mut pools = BTreeMap::new();
+        pools.insert(BackendKind::default(), items);
         let mut modal = Self {
             step: ModelEffortStep::SelectProvider,
-            backend: BackendKind::Agy,
+            backend: BackendKind::default(),
             query: String::new(),
-            agy_models: items.clone(),
-            opencode_models: Vec::new(),
-            models: items,
+            pools,
             providers: Vec::new(),
             provider: None,
             fallback_efforts: fallback,
@@ -87,10 +86,11 @@ impl ModelEffortModal {
         current_effort: Option<String>,
     ) -> Self {
         if let Some(ref cur_model) = current_model {
-            let (backend, provider) = match cur_model.split_once('/') {
-                Some((provider, _)) => (BackendKind::OpenCode, Some(provider.to_string())),
-                None => (BackendKind::Agy, Some(AGY_PROVIDER_ID.to_string())),
-            };
+            let backend = BackendKind::infer_from_model(cur_model);
+            let provider = backend
+                .descriptor()
+                .provider_id_for_model(cur_model)
+                .map(str::to_string);
             let known = self
                 .providers
                 .iter()
@@ -198,10 +198,7 @@ impl ModelEffortModal {
     }
 
     pub fn backend_label(&self) -> &'static str {
-        match self.backend {
-            BackendKind::Agy => "Agy",
-            BackendKind::OpenCode => "OpenCode",
-        }
+        self.backend.badge()
     }
 
     pub fn current_supported_efforts(&self) -> &[String] {
@@ -352,14 +349,11 @@ impl ModelEffortModal {
                     Some(ListEntry::Model { backend, index }) => {
                         let (model_id, provider_id, effort) = {
                             let model = &self.model_pool(backend)[index];
-                            let provider_id = match backend {
-                                BackendKind::Agy => AGY_PROVIDER_ID.to_string(),
-                                BackendKind::OpenCode => model
-                                    .id
-                                    .split_once('/')
-                                    .map(|(provider, _)| provider.to_string())
-                                    .unwrap_or_default(),
-                            };
+                            let provider_id = backend
+                                .descriptor()
+                                .provider_id_for_model(&model.id)
+                                .filter(|p| !p.is_empty())
+                                .map(str::to_string);
                             (
                                 model.id.clone(),
                                 provider_id,
@@ -371,7 +365,7 @@ impl ModelEffortModal {
                             )
                         };
                         self.backend = backend;
-                        self.provider = Some(provider_id);
+                        self.provider = provider_id;
                         ModalAction::SelectModelEffort {
                             model: model_id,
                             effort,

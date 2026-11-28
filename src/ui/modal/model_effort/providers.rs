@@ -2,8 +2,6 @@ use crate::config::BackendKind;
 
 use super::{ModelEffortStep, ModelItem};
 
-pub const AGY_PROVIDER_ID: &str = "agy";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProviderItem {
     pub id: String,
@@ -20,41 +18,64 @@ pub enum ListEntry {
 
 impl super::ModelEffortModal {
     pub(crate) fn rebuild_providers(&mut self) {
-        let mut providers = vec![ProviderItem {
-            id: AGY_PROVIDER_ID.to_string(),
-            name: crate::ui::labels::provider_display_name(AGY_PROVIDER_ID),
-            count: self.agy_models.len(),
-            backend: BackendKind::Agy,
-        }];
-        for model in &self.opencode_models {
-            let id = model
-                .id
-                .split_once('/')
-                .map(|(provider, _)| provider.to_string())
-                .unwrap_or_else(|| model.id.clone());
-            if let Some(existing) = providers.iter_mut().find(|item| item.id == id) {
-                existing.count += 1;
-            } else {
+        let mut providers: Vec<ProviderItem> = Vec::new();
+        for &backend in BackendKind::ALL {
+            let desc = backend.descriptor();
+            let pool = self.model_pool(backend);
+            if let Some(default_id) = desc.default_provider_id {
                 providers.push(ProviderItem {
-                    name: crate::ui::labels::provider_display_name(&id),
-                    id,
-                    count: 1,
-                    backend: BackendKind::OpenCode,
+                    id: default_id.to_string(),
+                    name: crate::ui::labels::provider_display_name(default_id),
+                    count: pool.len(),
+                    backend,
                 });
+                continue;
+            }
+            for model in pool {
+                let id = desc
+                    .provider_id_for_model(&model.id)
+                    .unwrap_or(&model.id)
+                    .to_string();
+                if let Some(existing) = providers.iter_mut().find(|item| item.id == id) {
+                    existing.count += 1;
+                } else {
+                    providers.push(ProviderItem {
+                        name: crate::ui::labels::provider_display_name(&id),
+                        id,
+                        count: 1,
+                        backend,
+                    });
+                }
             }
         }
         providers.sort_by(|a, b| {
-            (a.backend != BackendKind::Agy, a.id.as_str())
-                .cmp(&(b.backend != BackendKind::Agy, b.id.as_str()))
+            let a_default = a.backend.descriptor().default_provider_id.is_some();
+            let b_default = b.backend.descriptor().default_provider_id.is_some();
+            (!a_default, a.id.as_str()).cmp(&(!b_default, b.id.as_str()))
         });
         self.providers = providers;
     }
 
     pub(crate) fn model_pool(&self, backend: BackendKind) -> &[ModelItem] {
-        match backend {
-            BackendKind::Agy => &self.agy_models,
-            BackendKind::OpenCode => &self.opencode_models,
+        self.pools.get(&backend).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub fn models_for_backend(&self, backend: BackendKind) -> &[ModelItem] {
+        self.model_pool(backend)
+    }
+
+    pub fn scoped_models(&self) -> Vec<&ModelItem> {
+        let desc = self.backend.descriptor();
+        let pool = self.model_pool(self.backend);
+        if desc.requires_qualified_model() {
+            if let Some(ref provider) = self.provider {
+                return pool
+                    .iter()
+                    .filter(|model| desc.model_belongs_to_provider(&model.id, provider))
+                    .collect();
+            }
         }
+        pool.iter().collect()
     }
 
     pub(crate) fn visible_entries(&self) -> Vec<ListEntry> {
@@ -64,20 +85,11 @@ impl super::ModelEffortModal {
         if self.searching() {
             let query = self.query.trim();
             let mut entries = Vec::new();
-            for (index, model) in self.agy_models.iter().enumerate() {
-                if Self::matches_query(model, query) {
-                    entries.push(ListEntry::Model {
-                        backend: BackendKind::Agy,
-                        index,
-                    });
-                }
-            }
-            for (index, model) in self.opencode_models.iter().enumerate() {
-                if Self::matches_query(model, query) {
-                    entries.push(ListEntry::Model {
-                        backend: BackendKind::OpenCode,
-                        index,
-                    });
+            for &backend in BackendKind::ALL {
+                for (index, model) in self.model_pool(backend).iter().enumerate() {
+                    if Self::matches_query(model, query) {
+                        entries.push(ListEntry::Model { backend, index });
+                    }
                 }
             }
             entries.sort_by(|a, b| {
@@ -93,27 +105,21 @@ impl super::ModelEffortModal {
             });
             return entries;
         }
-        let pool = match self.backend {
-            BackendKind::Agy => &self.agy_models,
-            BackendKind::OpenCode => {
-                return self
-                    .opencode_models
+        let desc = self.backend.descriptor();
+        let pool = self.model_pool(self.backend);
+        if desc.requires_qualified_model() {
+            if let Some(ref provider) = self.provider {
+                return pool
                     .iter()
                     .enumerate()
-                    .filter(|(_, model)| match &self.provider {
-                        Some(provider) => model
-                            .id
-                            .strip_prefix(provider.as_str())
-                            .is_some_and(|rest| rest.starts_with('/')),
-                        None => true,
-                    })
+                    .filter(|(_, model)| desc.model_belongs_to_provider(&model.id, provider))
                     .map(|(index, _)| ListEntry::Model {
-                        backend: BackendKind::OpenCode,
+                        backend: self.backend,
                         index,
                     })
                     .collect();
             }
-        };
+        }
         (0..pool.len())
             .map(|index| ListEntry::Model {
                 backend: self.backend,
@@ -139,13 +145,11 @@ impl super::ModelEffortModal {
     }
 
     pub(crate) fn provider_label(&self, backend: BackendKind, model_id: &str) -> String {
-        let id = match backend {
-            BackendKind::Agy => AGY_PROVIDER_ID.to_string(),
-            BackendKind::OpenCode => model_id
-                .split_once('/')
-                .map(|(provider, _)| provider.to_string())
-                .unwrap_or_default(),
-        };
+        let id = backend
+            .descriptor()
+            .provider_id_for_model(model_id)
+            .unwrap_or_default()
+            .to_string();
         self.providers
             .iter()
             .find(|provider| provider.id == id)
@@ -169,32 +173,18 @@ impl super::ModelEffortModal {
         self.step = ModelEffortStep::SelectProvider;
         self.query.clear();
         self.selected_model_idx = self
-            .providers
-            .iter()
-            .position(|provider| provider.backend == self.backend)
+            .provider
+            .as_deref()
+            .and_then(|pid| self.providers.iter().position(|p| p.id == pid))
+            .or_else(|| {
+                self.providers
+                    .iter()
+                    .position(|provider| provider.backend == self.backend)
+            })
             .unwrap_or(0);
     }
 
-    fn refresh_scoped_models(&mut self) {
-        self.models = match (self.backend, &self.provider) {
-            (BackendKind::Agy, _) => self.agy_models.clone(),
-            (BackendKind::OpenCode, Some(provider)) => self
-                .opencode_models
-                .iter()
-                .filter(|model| {
-                    model
-                        .id
-                        .strip_prefix(provider.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-                })
-                .cloned()
-                .collect(),
-            (BackendKind::OpenCode, None) => self.opencode_models.clone(),
-        };
-    }
-
     pub(crate) fn scope_models_to_provider(&mut self) {
-        self.refresh_scoped_models();
         self.selected_model_idx = 0;
         let idx = Self::default_effort_for_model(self.current_supported_efforts()).0;
         self.selected_effort_idx = idx;
@@ -208,7 +198,7 @@ impl super::ModelEffortModal {
         self.step == ModelEffortStep::SelectProvider && !self.searching()
     }
 
-    pub fn set_opencode_models(&mut self, raw: Vec<(String, String)>) {
+    pub fn set_backend_models(&mut self, target_backend: BackendKind, raw: Vec<(String, String)>) {
         let prev_provider_id = if self.showing_providers() {
             self.providers
                 .get(self.selected_model_idx)
@@ -228,11 +218,12 @@ impl super::ModelEffortModal {
             .get(self.selected_effort_idx)
             .cloned();
 
-        let efforts: Vec<String> = ["low", "medium", "high", "xhigh", "max"]
+        let efforts: Vec<String> = target_backend
+            .supported_efforts()
             .iter()
             .map(|effort| effort.to_string())
             .collect();
-        self.opencode_models = raw
+        let items: Vec<ModelItem> = raw
             .into_iter()
             .map(|(id, _name)| ModelItem {
                 name: crate::ui::labels::model_display_name(&id),
@@ -240,8 +231,8 @@ impl super::ModelEffortModal {
                 supported_efforts: efforts.clone(),
             })
             .collect();
+        self.pools.insert(target_backend, items);
         self.rebuild_providers();
-        self.refresh_scoped_models();
 
         let mut preserved_model = false;
         if self.showing_providers() {
@@ -266,13 +257,9 @@ impl super::ModelEffortModal {
             preserved_model = preserved_idx.is_some();
             self.selected_model_idx = preserved_idx
                 .unwrap_or_else(|| self.selected_model_idx.min(visible.len().saturating_sub(1)));
-            if self.step == ModelEffortStep::SelectEffort && !preserved_model {
-                if visible.is_empty() {
-                    self.query.clear();
-                    self.step = ModelEffortStep::SelectProvider;
-                } else {
-                    self.step = ModelEffortStep::SelectModel;
-                }
+            if !preserved_model && visible.is_empty() {
+                self.query.clear();
+                self.step = ModelEffortStep::SelectProvider;
             }
         }
 
@@ -284,5 +271,15 @@ impl super::ModelEffortModal {
         } else {
             Self::default_effort_for_model(efforts).0
         };
+    }
+
+    pub fn set_opencode_models(&mut self, raw: Vec<(String, String)>) {
+        if let Some(qualified_backend) = BackendKind::ALL
+            .iter()
+            .copied()
+            .find(|k| k.descriptor().requires_qualified_model())
+        {
+            self.set_backend_models(qualified_backend, raw);
+        }
     }
 }

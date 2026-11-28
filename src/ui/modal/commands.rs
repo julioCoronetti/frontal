@@ -4,21 +4,9 @@ use crossterm::event::{KeyEvent, MouseEvent};
 use ratatui::layout::Rect;
 use ratatui::Frame;
 
+use crate::ui::commands_registry::CommandRegistry;
 use crate::ui::modal::select::{DialogSelect, SelectItem, SelectResult};
 use crate::ui::modal::ModalAction;
-
-const COMMAND_DEFINITIONS: &[(&str, &str, &str)] = &[
-    ("new_tab", "New Session Tab", "Ctrl+T"),
-    ("close_tab", "Close Session Tab", "Ctrl+W"),
-    ("select_model", "Select Model & Effort", "/model"),
-    ("select_mode", "Select Execution Mode", "/mode"),
-    ("resume_session", "Resume Past Session", "/resume"),
-    ("rename_session", "Rename Current Session", "/rename"),
-    ("view_usage", "View Model Quotas", "/quota"),
-    ("toggle_sidebar", "Toggle Context Sidebar", "Ctrl+B"),
-    ("clear", "Clear Conversation Viewport", "/clear"),
-    ("quit", "Quit Frontal", "Ctrl+Q"),
-];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandsModal {
@@ -47,10 +35,9 @@ impl Default for CommandsModal {
 
 impl CommandsModal {
     pub fn new() -> Self {
-        let select_items: Vec<SelectItem<String>> = COMMAND_DEFINITIONS
-            .iter()
-            .map(|&(id, title, shortcut)| {
-                SelectItem::new(id, title, id.to_string()).with_shortcut(shortcut)
+        let select_items: Vec<SelectItem<String>> = CommandRegistry::palette_commands()
+            .map(|def| {
+                SelectItem::new(def.id, def.title, def.id.to_string()).with_shortcut(def.shortcut)
             })
             .collect();
 
