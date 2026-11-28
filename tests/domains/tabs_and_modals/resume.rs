@@ -350,7 +350,10 @@ async fn test_resume_switches_backend_to_conversation_origin() {
 #[test]
 fn test_select_model_effort_persists_modal_backend() {
     let (mut app, _) = test_app();
-    let mut modal = ModelEffortModal::with_models(app.available_models.clone());
+    let mut modal = ModelEffortModal::with_models(
+        app.models_for_backend(frontal::config::BackendKind::Agy)
+            .to_vec(),
+    );
     modal.set_opencode_models(vec![(
         "opencode-go/deepseek-v4.1-flash".to_string(),
         "deepseek-v4.1-flash".to_string(),

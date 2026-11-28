@@ -178,7 +178,7 @@ async fn test_opencode_usage_modal_subpage_navigation_and_refresh() {
     let _env_guard = EnvRestore::set("FRONTAL_OPENCODE_BIN", &script_path);
 
     let mut agy_modal = UsageModal::offline_fallback();
-    assert!(!agy_modal.is_opencode);
+    assert!(!agy_modal.supports_stats());
     assert_eq!(
         agy_modal.handle_key(key(KeyCode::Enter, KeyModifiers::NONE)),
         ModalAction::Close
@@ -189,7 +189,7 @@ async fn test_opencode_usage_modal_subpage_navigation_and_refresh() {
         Some(TokenUsage::default()),
         TokenUsage::default(),
     );
-    assert!(modal.is_opencode);
+    assert!(modal.supports_stats());
     assert_eq!(modal.page, UsagePage::Main);
     let main_rendered = render_usage_text(&modal);
     assert!(main_rendered.contains("Global Usage & Tool Stats"));

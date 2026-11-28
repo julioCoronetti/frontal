@@ -467,3 +467,26 @@ fn test_sidebar_unknown_window_fallback() {
     assert!(text.contains("800,000 tokens"));
     assert!(text.contains("80% used"));
 }
+
+#[test]
+fn test_usage_modal_load_for_backend_respects_allow_network_false() {
+    use frontal::core::backend::BackendKind;
+    use frontal::infra::usage::UsageService;
+
+    let service = UsageService::new();
+    let modal = UsageModal::load_for_backend(
+        BackendKind::OpenCode,
+        service,
+        "opencode-go/deepseek-v4.1-flash",
+        None,
+        TokenUsage::default(),
+        false,
+        false,
+    );
+    assert!(!modal.allow_network);
+    let state = modal.state.borrow();
+    let UsageState::Ready(summary) = &*state else {
+        panic!("expected immediate Ready fallback when allow_network is false")
+    };
+    assert_eq!(summary.plan.tier_name, "OpenCode · DeepSeek V4.1 Flash");
+}

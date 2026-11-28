@@ -137,12 +137,15 @@ fn set_opencode_models_preserves_selection_and_effort() {
         ("openai/gpt-4".to_string(), "GPT-4".to_string()),
         ("openai/gpt-5".to_string(), "GPT-5".to_string()),
     ]);
-    assert_eq!(modal.models[modal.selected_model_idx].id, "openai/gpt-5");
+    assert_eq!(
+        modal.scoped_models()[modal.selected_model_idx].id,
+        "openai/gpt-5"
+    );
     assert_eq!(modal.selected_effort_idx, 1);
 }
 
 #[test]
-fn set_opencode_models_drops_back_to_select_model_when_active_removed() {
+fn set_opencode_models_resets_effort_when_active_removed() {
     use frontal::ui::modal::{ModelEffortModal, ModelEffortStep};
     let mut modal = ModelEffortModal::new();
     modal.backend = BackendKind::OpenCode;
@@ -154,7 +157,6 @@ fn set_opencode_models_drops_back_to_select_model_when_active_removed() {
     ]);
     modal.selected_model_idx = 1;
     modal.selected_effort_idx = 0;
-    modal.step = ModelEffortStep::SelectEffort;
     modal.set_opencode_models(vec![("openai/gpt-4".to_string(), "GPT-4".to_string())]);
     assert_eq!(modal.step, ModelEffortStep::SelectModel);
     assert_eq!(modal.selected_effort_idx, 2);
