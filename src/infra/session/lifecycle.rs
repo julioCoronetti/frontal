@@ -48,11 +48,7 @@ impl SessionManager {
             .engine
             .as_mut()
             .ok_or(EngineError::ProcessNotRunning)?;
-        let res = match engine {
-            FrontalEngine::Acp(engine) => engine.try_send_prompt(payload),
-            FrontalEngine::OpenCode(engine) => engine.try_send_prompt(payload),
-            FrontalEngine::Replay(engine) => engine.try_send_prompt(payload),
-        };
+        let res = engine.try_send_prompt(payload);
         if res.is_ok() {
             commit_prompt_success(handle, pending_prompt);
         }
@@ -71,11 +67,7 @@ impl SessionManager {
             .engine
             .as_mut()
             .ok_or(EngineError::ProcessNotRunning)?;
-        let res = match engine {
-            FrontalEngine::Acp(engine) => engine.send_prompt(payload).await,
-            FrontalEngine::OpenCode(engine) => engine.send_prompt(payload).await,
-            FrontalEngine::Replay(engine) => engine.send_prompt(payload).await,
-        };
+        let res = engine.send_prompt(payload).await;
         if res.is_ok() {
             commit_prompt_success(handle, pending_prompt);
         }
@@ -96,11 +88,7 @@ impl SessionManager {
         let Some(engine) = handle.engine.as_mut() else {
             return Err(EngineError::ProcessNotRunning);
         };
-        let res = match engine {
-            FrontalEngine::Acp(engine) => engine.interrupt(),
-            FrontalEngine::OpenCode(engine) => engine.interrupt(),
-            FrontalEngine::Replay(engine) => engine.interrupt(),
-        };
+        let res = engine.interrupt();
         if res.is_ok() {
             handle.metadata.status = SessionStatus::Interrupted;
         }
@@ -157,11 +145,7 @@ impl SessionManager {
         let Some(mut engine) = handle.engine.take() else {
             return Ok(None);
         };
-        match &mut engine {
-            FrontalEngine::Acp(engine) => engine.shutdown(grace).await,
-            FrontalEngine::OpenCode(engine) => engine.shutdown(grace).await,
-            FrontalEngine::Replay(engine) => engine.shutdown(),
-        }
+        engine.shutdown(grace).await
     }
 
     pub fn detach_and_shutdown_background(&mut self, session_id: &SessionId, grace: Duration) {

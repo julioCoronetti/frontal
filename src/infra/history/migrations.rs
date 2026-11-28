@@ -35,8 +35,27 @@ pub(super) fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     )?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version >= 1 {
+    if version >= 2 {
         return Ok(());
+    }
+
+    if version == 1 {
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let v2_res = conn.execute_batch(
+            "UPDATE sessions SET backend = CASE
+                 WHEN conversation_id LIKE 'ses_%' THEN 'opencode'
+                 ELSE 'agy'
+             END
+             WHERE backend IS NULL OR TRIM(backend) = '';
+             PRAGMA user_version = 2;",
+        );
+        return match v2_res {
+            Ok(()) => conn.execute_batch("COMMIT;"),
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(err)
+            }
+        };
     }
 
     conn.execute_batch("BEGIN IMMEDIATE;")?;
@@ -114,8 +133,8 @@ pub(super) fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
                  WHEN conversation_id LIKE 'ses_%' THEN 'opencode'
                  ELSE 'agy'
              END
-             WHERE backend IS NULL AND conversation_id IS NOT NULL AND conversation_id != '';
-             PRAGMA user_version = 1;",
+             WHERE backend IS NULL OR TRIM(backend) = '';
+             PRAGMA user_version = 2;",
         )?;
         Ok(())
     })();

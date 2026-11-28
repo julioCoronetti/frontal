@@ -3,10 +3,12 @@ pub mod fetch;
 pub mod opencode_api;
 pub mod stats;
 
+use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::core::backend::BackendKind;
 use crate::core::usage::{OpenCodeStats, StatsState, UsageState, UsageSummary};
 
 #[derive(Debug)]
@@ -47,11 +49,9 @@ impl<T: Clone> Drop for CoalescedFetchGuard<T> {
 
 #[derive(Debug, Default)]
 struct UsageServiceInner {
-    agy_cache: Mutex<Option<(Instant, UsageSummary)>>,
-    opencode_usage_cache: Mutex<Option<(Instant, UsageSummary)>>,
+    usage_caches: Mutex<HashMap<BackendKind, (Instant, UsageSummary)>>,
+    usage_fetches: Mutex<HashMap<BackendKind, Arc<Mutex<CoalescedFetch<UsageState>>>>>,
     opencode_stats_cache: Mutex<Option<(Instant, OpenCodeStats)>>,
-    agy_fetch: Arc<Mutex<CoalescedFetch<UsageState>>>,
-    opencode_fetch: Arc<Mutex<CoalescedFetch<UsageState>>>,
     stats_fetch: Arc<Mutex<CoalescedFetch<StatsState>>>,
 }
 
@@ -65,44 +65,80 @@ impl UsageService {
         Self::default()
     }
 
-    pub fn cached_agy(&self, ttl: Duration) -> Option<UsageSummary> {
+    pub fn cached_for(&self, backend: BackendKind, ttl: Duration) -> Option<UsageSummary> {
         let guard = self
             .inner
-            .agy_cache
+            .usage_caches
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         guard
-            .as_ref()
+            .get(&backend)
             .and_then(|(instant, summary)| (instant.elapsed() < ttl).then(|| summary.clone()))
+    }
+
+    pub fn clear_cache_for(&self, backend: BackendKind) {
+        let mut guard = self
+            .inner
+            .usage_caches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.remove(&backend);
+    }
+
+    pub fn fetch_for_async(
+        &self,
+        backend: BackendKind,
+        fallback: Option<UsageSummary>,
+        req_id: u64,
+        tx: Sender<(u64, UsageState)>,
+    ) {
+        let slot = {
+            let mut map = self
+                .inner
+                .usage_fetches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            Arc::clone(map.entry(backend).or_default())
+        };
+        if !enqueue_waiter(&slot, req_id, tx) {
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        std::thread::spawn(move || {
+            let interrupted_value = match fallback {
+                Some(ref summary) => UsageState::Ready(summary.clone()),
+                None => UsageState::Unavailable("Quota worker interrupted.".to_string()),
+            };
+            let _guard = CoalescedFetchGuard {
+                state: Arc::clone(&slot),
+                interrupted_value,
+            };
+            let state = match backend {
+                BackendKind::Agy => fetch::execute_fetch(),
+                BackendKind::OpenCode => opencode_api::execute_fetch(&fallback.unwrap_or_default()),
+            };
+            if let UsageState::Ready(ref summary) = state {
+                let mut cache = inner.usage_caches.lock().unwrap_or_else(|e| e.into_inner());
+                cache.insert(backend, (Instant::now(), summary.clone()));
+            }
+            complete_waiters(&slot, state);
+        });
+    }
+
+    pub fn cached_agy(&self, ttl: Duration) -> Option<UsageSummary> {
+        self.cached_for(BackendKind::Agy, ttl)
     }
 
     pub fn clear_agy_cache(&self) {
-        let mut guard = self
-            .inner
-            .agy_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        *guard = None;
+        self.clear_cache_for(BackendKind::Agy);
     }
 
     pub fn cached_opencode(&self, ttl: Duration) -> Option<UsageSummary> {
-        let guard = self
-            .inner
-            .opencode_usage_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        guard
-            .as_ref()
-            .and_then(|(instant, summary)| (instant.elapsed() < ttl).then(|| summary.clone()))
+        self.cached_for(BackendKind::OpenCode, ttl)
     }
 
     pub fn clear_opencode_cache(&self) {
-        let mut guard = self
-            .inner
-            .opencode_usage_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        *guard = None;
+        self.clear_cache_for(BackendKind::OpenCode);
     }
 
     pub fn cached_stats(&self, ttl: Duration) -> Option<OpenCodeStats> {
@@ -126,22 +162,7 @@ impl UsageService {
     }
 
     pub fn fetch_agy_async(&self, req_id: u64, tx: Sender<(u64, UsageState)>) {
-        if !enqueue_waiter(&self.inner.agy_fetch, req_id, tx) {
-            return;
-        }
-        let inner = Arc::clone(&self.inner);
-        std::thread::spawn(move || {
-            let _guard = CoalescedFetchGuard {
-                state: Arc::clone(&inner.agy_fetch),
-                interrupted_value: UsageState::Unavailable("Quota worker interrupted.".to_string()),
-            };
-            let state = fetch::execute_fetch();
-            if let UsageState::Ready(ref summary) = state {
-                let mut cache = inner.agy_cache.lock().unwrap_or_else(|e| e.into_inner());
-                *cache = Some((Instant::now(), summary.clone()));
-            }
-            complete_waiters(&inner.agy_fetch, state);
-        });
+        self.fetch_for_async(BackendKind::Agy, None, req_id, tx);
     }
 
     pub fn fetch_opencode_async(
@@ -150,25 +171,7 @@ impl UsageService {
         req_id: u64,
         tx: Sender<(u64, UsageState)>,
     ) {
-        if !enqueue_waiter(&self.inner.opencode_fetch, req_id, tx) {
-            return;
-        }
-        let inner = Arc::clone(&self.inner);
-        std::thread::spawn(move || {
-            let _guard = CoalescedFetchGuard {
-                state: Arc::clone(&inner.opencode_fetch),
-                interrupted_value: UsageState::Ready(fallback.clone()),
-            };
-            let state = opencode_api::execute_fetch(&fallback);
-            if let UsageState::Ready(ref summary) = state {
-                let mut cache = inner
-                    .opencode_usage_cache
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                *cache = Some((Instant::now(), summary.clone()));
-            }
-            complete_waiters(&inner.opencode_fetch, state);
-        });
+        self.fetch_for_async(BackendKind::OpenCode, Some(fallback), req_id, tx);
     }
 
     pub fn fetch_stats_async(&self, req_id: u64, tx: Sender<(u64, StatsState)>) {

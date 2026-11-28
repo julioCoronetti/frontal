@@ -107,13 +107,10 @@ pub fn format_relative_time(created_at: i64) -> String {
 }
 
 pub fn infer_backend(conversation_id: Option<&str>, explicit: Option<BackendKind>) -> BackendKind {
-    if let Some(backend) = explicit {
-        return backend;
-    }
-    match conversation_id {
-        Some(id) if id.starts_with("ses_") => BackendKind::OpenCode,
-        _ => BackendKind::Agy,
-    }
+    crate::infra::backends::BackendRegistry::infer_backend_for_conversation(
+        conversation_id,
+        explicit,
+    )
 }
 
 pub fn normalize_title_source(title: &Option<String>, source: TitleSource) -> TitleSource {

@@ -7,8 +7,8 @@ use tokio::sync::mpsc;
 
 pub use config::{SessionConfig, SessionMetadata, SessionStatus};
 
-use crate::config::BackendKind;
 use crate::engine::{AcpEngine, OpenCodeEngine};
+use crate::infra::backends::BackendRegistry;
 use crate::protocol::{SessionEnvelope, SessionId};
 use crate::transport::{EngineConfig, EngineError, FixtureReplayEngine, ReplayMode};
 
@@ -16,6 +16,53 @@ pub enum FrontalEngine {
     Acp(Box<AcpEngine>),
     OpenCode(Box<OpenCodeEngine>),
     Replay(FixtureReplayEngine),
+}
+
+impl FrontalEngine {
+    pub fn is_replay(&self) -> bool {
+        matches!(self, Self::Replay(_))
+    }
+
+    pub fn try_send_prompt(
+        &mut self,
+        payload: crate::protocol::PromptPayload,
+    ) -> Result<(), EngineError> {
+        match self {
+            Self::Acp(e) => e.try_send_prompt(payload),
+            Self::OpenCode(e) => e.try_send_prompt(payload),
+            Self::Replay(e) => e.try_send_prompt(payload),
+        }
+    }
+
+    pub async fn send_prompt(
+        &mut self,
+        payload: crate::protocol::PromptPayload,
+    ) -> Result<(), EngineError> {
+        match self {
+            Self::Acp(e) => e.send_prompt(payload).await,
+            Self::OpenCode(e) => e.send_prompt(payload).await,
+            Self::Replay(e) => e.send_prompt(payload).await,
+        }
+    }
+
+    pub fn interrupt(&mut self) -> Result<(), EngineError> {
+        match self {
+            Self::Acp(e) => e.interrupt(),
+            Self::OpenCode(e) => e.interrupt(),
+            Self::Replay(e) => e.interrupt(),
+        }
+    }
+
+    pub async fn shutdown(
+        &mut self,
+        grace: std::time::Duration,
+    ) -> Result<Option<i32>, EngineError> {
+        match self {
+            Self::Acp(e) => e.shutdown(grace).await,
+            Self::OpenCode(e) => e.shutdown(grace).await,
+            Self::Replay(e) => e.shutdown(),
+        }
+    }
 }
 
 pub struct SessionHandle {
@@ -29,30 +76,15 @@ impl Drop for SessionHandle {
         let Some(mut engine) = self.engine.take() else {
             return;
         };
-        match &mut engine {
-            FrontalEngine::Acp(e) => {
-                let _ = e.interrupt();
-            }
-            FrontalEngine::OpenCode(e) => {
-                let _ = e.interrupt();
-            }
-            FrontalEngine::Replay(e) => {
-                let _ = e.shutdown();
-                return;
-            }
+        if let FrontalEngine::Replay(mut replay) = engine {
+            let _ = replay.shutdown();
+            return;
         }
+        let _ = engine.interrupt();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
                 let grace = std::time::Duration::from_millis(250);
-                match &mut engine {
-                    FrontalEngine::Acp(e) => {
-                        let _ = e.shutdown(grace).await;
-                    }
-                    FrontalEngine::OpenCode(e) => {
-                        let _ = e.shutdown(grace).await;
-                    }
-                    FrontalEngine::Replay(_) => {}
-                }
+                let _ = engine.shutdown(grace).await;
             });
         }
     }
@@ -135,16 +167,7 @@ impl SessionManager {
         let session_config = SessionConfig::from_engine(&config);
         let metadata =
             session_config.to_metadata(session_id.clone(), 0, None, SessionStatus::Initializing);
-        let engine = match config.backend {
-            BackendKind::Agy => FrontalEngine::Acp(Box::new(
-                AcpEngine::spawn(session_id.clone(), config, tx).await?,
-            )),
-            BackendKind::OpenCode => FrontalEngine::OpenCode(Box::new(OpenCodeEngine::new(
-                session_id.clone(),
-                config,
-                tx,
-            ))),
-        };
+        let engine = BackendRegistry::spawn_engine(session_id.clone(), config, tx).await?;
         Ok((
             session_id,
             SessionHandle {
