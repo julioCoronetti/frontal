@@ -5,7 +5,8 @@ use std::sync::{Arc, RwLock};
 use rusqlite::{params, Connection};
 
 use super::sessions::is_deleted_key;
-use super::{agent, infer_backend, opencode, transcript, SessionRecord, TitleSource};
+use super::{infer_backend, SessionRecord, TitleSource};
+use crate::infra::backends::{BackendRegistry, ExternalStoragePaths};
 
 pub(super) fn apply_pinned_titles(
     conn: &Connection,
@@ -165,27 +166,17 @@ pub(super) fn load_external_sql_conversations(
     opencode_db: Option<&Path>,
     known_models: &HashMap<String, (Option<String>, Option<String>)>,
 ) -> Vec<SessionRecord> {
-    let mut records = agent_db
-        .map(agent::load_agent_conversations_at)
-        .unwrap_or_default();
+    let paths = ExternalStoragePaths {
+        agent_db,
+        opencode_db,
+    };
+    let mut records = BackendRegistry::load_all_external_sessions(paths);
     for rec in &mut records {
         if rec.model.is_none() {
             if let Some(ref cid) = rec.conversation_id {
                 if let Some((model, effort)) = known_models.get(cid) {
                     rec.model = model.clone();
                     rec.effort = effort.clone();
-                }
-            }
-        }
-    }
-    if let Some(odb) = opencode_db {
-        for rec in opencode::load_opencode_conversations_at(odb) {
-            if let Some(ref cid) = rec.conversation_id {
-                if !records
-                    .iter()
-                    .any(|existing| existing.conversation_id.as_deref() == Some(cid))
-                {
-                    records.push(rec);
                 }
             }
         }
@@ -203,28 +194,11 @@ pub(super) fn load_external_conversations(
     let mut records = load_external_sql_conversations(agent_db, opencode_db, known_models);
     let mut enriched = 0usize;
     for rec in &mut records {
-        if rec.model.is_none() && rec.effective_backend() == crate::config::BackendKind::Agy {
-            if let Some(ref cid) = rec.conversation_id {
-                if probed_empty.contains(cid) || enriched >= 15 {
-                    continue;
-                }
-                enriched += 1;
-                if let Some(snapshot) = transcript::load_usage(cid) {
-                    if let Some(raw_model) = snapshot.model.as_deref() {
-                        let (base, effort) =
-                            crate::transport::EngineConfig::split_model_effort(raw_model);
-                        if !base.is_empty() {
-                            rec.model = Some(base.to_string());
-                        }
-                        if let Some(eff) = effort {
-                            rec.effort = Some(eff.to_string());
-                        }
-                    }
-                }
-                if rec.model.is_none() {
-                    probed_empty.insert(cid.clone());
-                }
-            }
+        if enriched >= 15 {
+            break;
+        }
+        if BackendRegistry::enrich_external_session(rec, probed_empty) {
+            enriched += 1;
         }
     }
     records

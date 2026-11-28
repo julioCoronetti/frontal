@@ -9,7 +9,7 @@ use super::external::{
     apply_pinned_titles, collect_known_models, load_external_conversations, upsert_external_session,
 };
 use super::sessions::normalize_title_source;
-use super::{agent, infer_backend, opencode, SessionRecord, TitleSource};
+use super::{infer_backend, SessionRecord, TitleSource};
 
 pub(super) fn load_pinned_titles(conn: &Connection) -> HashMap<String, String> {
     let Ok(mut stmt) = conn.prepare(
@@ -144,12 +144,15 @@ pub(super) fn handle_record_session(
                 }
             }
             if record.created_at <= 0 {
-                let external_ts = if cid.starts_with("ses_") {
-                    opencode_db_path.and_then(|odb| opencode::query_opencode_timestamp_at(odb, cid))
-                } else {
-                    agent_db_path
-                        .and_then(|adb| agent::query_agent_conversation_timestamp_at(adb, cid))
-                };
+                let backend = record.effective_backend();
+                let external_ts = crate::infra::backends::BackendRegistry::external_timestamp_at(
+                    backend,
+                    cid,
+                    crate::infra::backends::ExternalStoragePaths {
+                        agent_db: agent_db_path,
+                        opencode_db: opencode_db_path,
+                    },
+                );
                 if let Some(ts) = external_ts {
                     record.created_at = ts;
                 }
@@ -181,16 +184,7 @@ pub(super) fn handle_record_session(
     } else {
         normalize_title_source(&record.title, record.title_source)
     };
-    let backend = record
-        .backend
-        .or_else(|| {
-            record
-                .conversation_id
-                .as_deref()
-                .filter(|c| !c.trim().is_empty())
-                .map(|c| infer_backend(Some(c), None))
-        })
-        .map(|b| b.as_str().to_string());
+    let backend = Some(record.effective_backend().as_str().to_string());
     let custom_flag = i64::from(is_custom);
     let upsert_res = conn.execute(
         "INSERT INTO sessions (id, conversation_id, backend, model, mode, effort, title, title_source, custom_title, created_at)
@@ -253,36 +247,37 @@ pub(super) fn handle_refresh_agent(
                 return;
             }
             let pinned = pinned_titles.get(&cid).cloned();
-            let (title, title_source, ts) = if cid.starts_with("ses_") {
-                let Some(odb) = opencode_db_path else {
-                    return;
-                };
-                let (queried_title, ts) = opencode::query_opencode_summary_at(odb, &cid);
-                let t = if pinned.is_some() {
-                    None
-                } else {
-                    queried_title
-                };
-                let src = if t.is_some() {
-                    TitleSource::Semantic
-                } else {
-                    TitleSource::Default
-                };
-                (t, src, ts)
+            let stored_backend = conn
+                .query_row(
+                    "SELECT backend FROM sessions
+                     WHERE (conversation_id = ?1 OR id = ?1)
+                       AND backend IS NOT NULL AND TRIM(backend) != ''
+                     LIMIT 1",
+                    params![cid],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok()
+                .map(|b| crate::core::backend::BackendKind::parse(&b));
+            let backend = crate::infra::backends::BackendRegistry::infer_backend_for_conversation(
+                Some(&cid),
+                stored_backend,
+            );
+            let Some((queried_title, queried_src, ts_opt)) =
+                crate::infra::backends::BackendRegistry::external_summary_at(
+                    backend,
+                    &cid,
+                    crate::infra::backends::ExternalStoragePaths {
+                        agent_db: agent_db_path,
+                        opencode_db: opencode_db_path,
+                    },
+                )
+            else {
+                return;
+            };
+            let (title, title_source, ts) = if pinned.is_some() {
+                (None, TitleSource::Custom, ts_opt.unwrap_or(0))
             } else {
-                let Some(adb) = agent_db_path else {
-                    return;
-                };
-                let (queried_title, ts) = agent::query_agent_summary_at(adb, &cid);
-                let (t, src) = if pinned.is_some() {
-                    (None, TitleSource::Custom)
-                } else {
-                    match queried_title {
-                        Some((title, source)) => (Some(title), source),
-                        None => (None, TitleSource::Default),
-                    }
-                };
-                (t, src, ts)
+                (queried_title, queried_src, ts_opt.unwrap_or(0))
             };
             let cache_title = pinned.clone().or_else(|| title.clone());
             let cache_src = if pinned.is_some() {

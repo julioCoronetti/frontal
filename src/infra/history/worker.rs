@@ -10,8 +10,8 @@ use tokio::sync::watch;
 
 use super::sessions::{is_deleted_key, is_deleted_record};
 use super::{
-    agent, external, hydrate, messages, migrations, sync, telemetry, HistoryCommand,
-    HistorySnapshot, PromptHistory, SessionRecord, TitleSource,
+    external, hydrate, messages, migrations, sync, telemetry, HistoryCommand, HistorySnapshot,
+    PromptHistory, SessionRecord, TitleSource,
 };
 
 pub(super) fn init_connection(conn: &Connection) -> Result<(), rusqlite::Error> {
@@ -202,8 +202,20 @@ pub(super) fn spawn_history_worker(
                             params![title, cid],
                         )
                         .unwrap_or(0);
+                    let stored_backend = bg_conn
+                        .query_row(
+                            "SELECT backend FROM sessions
+                             WHERE (conversation_id = ?1 OR id = ?1)
+                               AND backend IS NOT NULL AND TRIM(backend) != ''
+                             LIMIT 1",
+                            params![cid],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .ok()
+                        .map(|b| crate::core::backend::BackendKind::parse(&b));
+                    let resolved_backend = super::infer_backend(Some(&cid), stored_backend);
                     if updated == 0 {
-                        let backend = super::infer_backend(Some(&cid), None).as_str();
+                        let backend = resolved_backend.as_str();
                         let now = SystemTime::now()
                             .duration_since(UNIX_EPOCH)
                             .unwrap_or(Duration::ZERO)
@@ -215,11 +227,15 @@ pub(super) fn spawn_history_worker(
                             params![format!("ext-{}", cid), cid, backend, title, now],
                         );
                     }
-                    if !cid.starts_with("ses_") {
-                        if let Some(ref adb) = agent_db_path {
-                            let _ = agent::update_agent_conversation_title_at(adb, &cid, &title);
-                        }
-                    }
+                    crate::infra::backends::BackendRegistry::rename_external_title_at(
+                        resolved_backend,
+                        &cid,
+                        &title,
+                        crate::infra::backends::ExternalStoragePaths {
+                            agent_db: agent_db_path.as_deref(),
+                            opencode_db: opencode_db_path.as_deref(),
+                        },
+                    );
                     sync::update_cache_record(
                         &agent_cache,
                         &cid,
@@ -260,13 +276,17 @@ pub(super) fn spawn_history_worker(
                     }
                 }
                 HistoryCommand::DeleteSession { keys } => {
+                    let ext_paths = crate::infra::backends::ExternalStoragePaths {
+                        agent_db: agent_db_path.as_deref(),
+                        opencode_db: opencode_db_path.as_deref(),
+                    };
                     handle_delete_session(
                         &bg_conn,
                         keys,
                         &mut deleted_ids,
                         &mut pinned_titles,
                         &agent_cache,
-                        opencode_db_path.is_some(),
+                        ext_paths,
                         &mut pending_deletes,
                     );
                     publish_snapshot(&bg_conn, &deleted_ids, true);
@@ -306,7 +326,7 @@ fn handle_delete_session(
     deleted_ids: &mut HashSet<String>,
     pinned_titles: &mut std::collections::HashMap<String, String>,
     agent_cache: &Arc<RwLock<Vec<SessionRecord>>>,
-    allow_opencode_cli: bool,
+    ext_paths: crate::infra::backends::ExternalStoragePaths<'_>,
     pending_deletes: &mut Vec<thread::JoinHandle<()>>,
 ) {
     if conn.execute_batch("BEGIN IMMEDIATE;").is_err() {
@@ -324,18 +344,48 @@ fn handle_delete_session(
             }
         }
     }
+    let mut key_backends: std::collections::HashMap<String, crate::core::backend::BackendKind> =
+        std::collections::HashMap::new();
     let seed_keys: Vec<String> = keys.iter().cloned().collect();
-    if let Ok(mut stmt) = conn
-        .prepare("SELECT id, conversation_id FROM sessions WHERE id = ?1 OR conversation_id = ?1")
-    {
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT id, conversation_id, backend FROM sessions WHERE id = ?1 OR conversation_id = ?1",
+    ) {
         for seed in &seed_keys {
             if let Ok(rows) = stmt.query_map(params![seed], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
             }) {
-                for (sid, maybe_cid) in rows.flatten() {
+                for (sid, maybe_cid, maybe_backend) in rows.flatten() {
+                    let resolved = maybe_backend
+                        .as_deref()
+                        .filter(|b| !b.trim().is_empty())
+                        .map(crate::core::backend::BackendKind::parse);
+                    if let Some(b) = resolved {
+                        key_backends.insert(sid.clone(), b);
+                    }
                     keys.insert(sid);
                     if let Some(cid) = maybe_cid.filter(|c| !c.trim().is_empty()) {
+                        if let Some(b) = resolved {
+                            key_backends.insert(cid.clone(), b);
+                        }
                         keys.insert(cid);
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(guard) = agent_cache.read() {
+        for rec in guard.iter() {
+            if let Some(b) = rec.backend {
+                if keys.contains(&rec.id) {
+                    key_backends.entry(rec.id.clone()).or_insert(b);
+                }
+                if let Some(ref cid) = rec.conversation_id {
+                    if keys.contains(cid) {
+                        key_backends.entry(cid.clone()).or_insert(b);
                     }
                 }
             }
@@ -379,15 +429,19 @@ fn handle_delete_session(
     if let Ok(mut guard) = agent_cache.write() {
         guard.retain(|r| !is_deleted_record(r, deleted_ids));
     }
-    if allow_opencode_cli {
+    if ext_paths.has_any() {
         pending_deletes.retain(|h| !h.is_finished());
-        for ses_id in keys
-            .into_iter()
-            .filter(|k| crate::transport::is_valid_opencode_session_id(k))
-        {
-            pending_deletes.push(thread::spawn(move || {
-                let _ = crate::transport::delete_opencode_session(&ses_id);
-            }));
+        for key in keys {
+            let backend = super::infer_backend(Some(&key), key_backends.get(&key).copied());
+            let session_key = crate::core::backend::SessionKey::new(backend, key);
+            if crate::infra::backends::BackendRegistry::should_delete_external_session(
+                &session_key,
+                ext_paths,
+            ) {
+                pending_deletes.push(thread::spawn(move || {
+                    crate::infra::backends::BackendRegistry::delete_external_session(&session_key);
+                }));
+            }
         }
     }
 }
