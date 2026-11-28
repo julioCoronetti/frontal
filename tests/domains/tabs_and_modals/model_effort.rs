@@ -42,7 +42,7 @@ fn test_model_effort_selector_two_step_flow() {
 fn test_model_effort_query_filtering_and_effort_cycling() {
     let mut modal = ModelEffortModal::new();
     modal.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert_eq!(modal.filtered_indices().len(), modal.models.len());
+    assert_eq!(modal.filtered_indices().len(), modal.scoped_models().len());
 
     let char_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
     let char_o = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE);
@@ -51,8 +51,9 @@ fn test_model_effort_query_filtering_and_effort_cycling() {
     assert_eq!(modal.query, "so");
 
     let filtered = modal.filtered_indices();
+    let scoped = modal.scoped_models();
     for &idx in &filtered {
-        let m = &modal.models[idx];
+        let m = scoped[idx];
         assert!(m.id.contains("so") || m.name.to_lowercase().contains("so"));
     }
 
@@ -97,23 +98,21 @@ fn test_model_catalog_normalization_and_effort_decoupling() {
     ];
 
     let mut modal = ModelEffortModal::with_models(raw_models);
-    assert_eq!(modal.models.len(), 3);
-    assert_eq!(modal.models[0].id, "gemini-3.8-flash");
-    assert_eq!(modal.models[0].name, "Gemini 3.8 Flash");
+    let scoped = modal.scoped_models();
+    assert_eq!(scoped.len(), 3);
+    assert_eq!(scoped[0].id, "gemini-3.8-flash");
+    assert_eq!(scoped[0].name, "Gemini 3.8 Flash");
     assert_eq!(
-        modal.models[0].supported_efforts,
+        scoped[0].supported_efforts,
         vec!["low".to_string(), "medium".to_string(), "high".to_string()]
     );
 
-    assert_eq!(modal.models[1].id, "gpt-oss-120b");
-    assert_eq!(modal.models[1].name, "GPT-OSS 120B");
-    assert_eq!(
-        modal.models[1].supported_efforts,
-        vec!["medium".to_string()]
-    );
+    assert_eq!(scoped[1].id, "gpt-oss-120b");
+    assert_eq!(scoped[1].name, "GPT-OSS 120B");
+    assert_eq!(scoped[1].supported_efforts, vec!["medium".to_string()]);
 
-    assert_eq!(modal.models[2].id, "custom-model");
-    assert_eq!(modal.models[2].name, "Custom Model");
+    assert_eq!(scoped[2].id, "custom-model");
+    assert_eq!(scoped[2].name, "Custom Model");
 
     let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(modal.handle_key(enter), ModalAction::None);
@@ -269,14 +268,17 @@ fn test_model_provider_list_selects_backend_and_shows_provider_in_search() {
     modal.handle_key(enter);
     assert!(!modal.showing_providers());
     assert_eq!(modal.backend, frontal::config::BackendKind::Agy);
-    assert_eq!(modal.models[0].id, "gemini-3.8-flash");
+    assert_eq!(modal.scoped_models()[0].id, "gemini-3.8-flash");
 
     modal.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(modal.showing_providers());
     modal.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     modal.handle_key(enter);
     assert_eq!(modal.backend, frontal::config::BackendKind::OpenCode);
-    assert_eq!(modal.models[0].id, "opencode-go/deepseek-v4.1-flash");
+    assert_eq!(
+        modal.scoped_models()[0].id,
+        "opencode-go/deepseek-v4.1-flash"
+    );
 
     modal.set_query("deep");
     let backend = TestBackend::new(50, 18);
@@ -325,9 +327,9 @@ fn test_opencode_provider_drilldown_and_global_search() {
     modal.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     modal.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(!modal.showing_providers());
-    assert_eq!(modal.models.len(), 2);
+    assert_eq!(modal.scoped_models().len(), 2);
     assert!(modal
-        .models
+        .scoped_models()
         .iter()
         .all(|model| model.id.starts_with("opencode-go/")));
 
@@ -350,7 +352,7 @@ fn test_opencode_provider_drilldown_and_global_search() {
         "Gemini".to_string(),
     )]);
     let raw: Vec<(String, String)> = modal
-        .opencode_models
+        .models_for_backend(frontal::config::BackendKind::OpenCode)
         .iter()
         .map(|model| (model.id.clone(), model.name.clone()))
         .collect();
@@ -452,9 +454,37 @@ fn test_dialog_select_and_model_effort_case_insensitive_and_unicode_filtering() 
     modal.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     modal.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(!modal.showing_providers());
-    assert_eq!(modal.models.len(), 2);
+    assert_eq!(modal.scoped_models().len(), 2);
     assert!(modal
-        .models
+        .scoped_models()
         .iter()
         .all(|model| model.id.starts_with("opencode/")));
+}
+
+#[test]
+fn test_model_effort_back_to_providers_preserves_secondary_provider() {
+    let mut modal = ModelEffortModal::with_models(vec![(
+        "gemini-3.8-flash-high".to_string(),
+        "Gemini".to_string(),
+    )]);
+    modal.set_opencode_models(vec![
+        (
+            "opencode/deepseek-v4.1-flash-free".to_string(),
+            "DeepSeek Free".to_string(),
+        ),
+        (
+            "opencode-go/deepseek-v4.1-flash".to_string(),
+            "DeepSeek Go".to_string(),
+        ),
+    ]);
+
+    modal.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    modal.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    modal.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!modal.showing_providers());
+    assert_eq!(modal.provider.as_deref(), Some("opencode-go"));
+
+    modal.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(modal.showing_providers());
+    assert_eq!(modal.providers[modal.selected_model_idx].id, "opencode-go");
 }

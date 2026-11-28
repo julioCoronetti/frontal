@@ -17,7 +17,9 @@ pub enum BoundaryRule {
     CoreInfraRef,
     CoreUiRef,
     CoreHardcodedStoragePath,
+    CoreSesPrefixHeuristic,
     InfraUiRef,
+    InfraSesPrefixOutsideBackends,
     UiRusqlite,
     UiTokioProcess,
     UiStdProcess,
@@ -29,6 +31,7 @@ pub enum BoundaryRule {
     UiSesPrefixHeuristic,
     UiStaticMutexOrRwLock,
     UiWildcardInfraReexport,
+    UiBackendKindVariantBranch,
 }
 
 fn scan_stmt_end(tokens: &[CodeToken], start: usize) -> Option<usize> {
@@ -290,8 +293,77 @@ pub fn scan_core_violations(content: &str) -> BTreeSet<BoundaryRule> {
         if contains_storage_marker(lit) || lit.contains("transcript.jsonl") {
             found.insert(BoundaryRule::CoreHardcodedStoragePath);
         }
+        if lit.starts_with("ses_") {
+            found.insert(BoundaryRule::CoreSesPrefixHeuristic);
+        }
     }
     found
+}
+
+fn has_backend_kind_variant(tokens: &[CodeToken], literals: &[String]) -> bool {
+    let has_parse_lit = literals.iter().any(|lit| {
+        matches!(
+            lit.trim().to_ascii_lowercase().as_str(),
+            "agy" | "opencode" | "open-code"
+        )
+    });
+    for w in tokens.windows(3) {
+        if matches!((&w[0], &w[1]), (CodeToken::Ident(ty), CodeToken::DoubleColon) if ty == "BackendKind")
+        {
+            match &w[2] {
+                CodeToken::Ident(var) if var == "Agy" || var == "OpenCode" => return true,
+                CodeToken::Punct('{') | CodeToken::Punct('*') => return true,
+                _ => {}
+            }
+        }
+    }
+    has_parse_lit
+        && tokens.windows(4).any(|w| {
+            matches!(
+                (&w[0], &w[1], &w[2], &w[3]),
+                (
+                    CodeToken::Ident(ty),
+                    CodeToken::DoubleColon,
+                    CodeToken::Ident(fn_name),
+                    CodeToken::Punct('(')
+                ) if ty == "BackendKind" && fn_name == "parse"
+            )
+        })
+}
+
+fn strip_cfg_test_items(content: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    let lines: Vec<&str> = content.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].trim() == "#[cfg(test)]" {
+            i += 1;
+            while i < lines.len() && lines[i].trim().starts_with("#[") {
+                i += 1;
+            }
+            let (mut depth, mut saw_brace) = (0isize, false);
+            while i < lines.len() {
+                let line = lines[i];
+                for ch in line.chars() {
+                    if ch == '{' {
+                        depth += 1;
+                        saw_brace = true;
+                    } else if ch == '}' {
+                        depth -= 1;
+                    }
+                }
+                i += 1;
+                if (saw_brace && depth <= 0) || (!saw_brace && line.trim_end().ends_with(';')) {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push_str(lines[i]);
+        out.push('\n');
+        i += 1;
+    }
+    out
 }
 
 pub fn scan_infra_violations(content: &str) -> BTreeSet<BoundaryRule> {
@@ -305,8 +377,27 @@ pub fn scan_infra_violations(content: &str) -> BTreeSet<BoundaryRule> {
     found
 }
 
+pub fn scan_infra_ses_outside_backends(rel_path: &str, content: &str) -> bool {
+    if matches!(
+        rel_path,
+        "src/infra/backends/opencode.rs"
+            | "src/infra/history/migrations.rs"
+            | "src/infra/transport/opencode.rs"
+    ) || rel_path.starts_with("src/infra/history/opencode/")
+    {
+        return false;
+    }
+    let stripped = strip_cfg_test_items(content);
+    tokenize_rust_source(&stripped)
+        .string_literals
+        .iter()
+        .any(|lit| lit.starts_with("ses_"))
+}
+
 pub fn scan_ui_violations(content: &str) -> BTreeSet<BoundaryRule> {
     let parsed = tokenize_rust_source(content);
+    let stripped = strip_cfg_test_items(content);
+    let prod_parsed = tokenize_rust_source(&stripped);
     let mut found = BTreeSet::new();
     if has_ident(&parsed.tokens, "rusqlite") {
         found.insert(BoundaryRule::UiRusqlite);
@@ -332,6 +423,9 @@ pub fn scan_ui_violations(content: &str) -> BTreeSet<BoundaryRule> {
     if has_wildcard_infra_pub_use(&parsed.tokens) {
         found.insert(BoundaryRule::UiWildcardInfraReexport);
     }
+    if has_backend_kind_variant(&prod_parsed.tokens, &prod_parsed.string_literals) {
+        found.insert(BoundaryRule::UiBackendKindVariantBranch);
+    }
     for lit in &parsed.string_literals {
         if contains_storage_marker(lit) {
             found.insert(BoundaryRule::UiHardcodedDbPath);
@@ -346,8 +440,7 @@ pub fn scan_ui_violations(content: &str) -> BTreeSet<BoundaryRule> {
     found
 }
 
-const LEGACY_ALLOWLIST: &[(&str, BoundaryRule)] =
-    &[("src/ui/app/respawn.rs", BoundaryRule::UiSesPrefixHeuristic)];
+const LEGACY_ALLOWLIST: &[(&str, BoundaryRule)] = &[];
 
 fn scan_layer_dir(
     root: &Path,
@@ -361,9 +454,15 @@ fn scan_layer_dir(
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
+        if rel.ends_with("_tests.rs") {
+            continue;
+        }
         let content = fs::read_to_string(&file).unwrap();
         for rule in scanner(&content) {
             observed.insert((rel.clone(), rule));
+        }
+        if rel_dir == "src/infra" && scan_infra_ses_outside_backends(&rel, &content) {
+            observed.insert((rel, BoundaryRule::InfraSesPrefixOutsideBackends));
         }
     }
 }
@@ -396,101 +495,4 @@ fn test_layer_boundaries() {
         unexpected.join("\n"),
         stale.join("\n")
     );
-}
-
-#[test]
-fn test_boundary_scanner_adversarial_matrix() {
-    let grouped = "use std::{env, fs};\nuse tokio::{fs as tfs, process::Command};";
-    let core_grouped = scan_core_violations(grouped);
-    assert!(core_grouped.contains(&BoundaryRule::CoreStdFs));
-    assert!(core_grouped.contains(&BoundaryRule::CoreTokioFs));
-    assert!(core_grouped.contains(&BoundaryRule::CoreTokioProcess));
-
-    let precision_neg =
-        "use crate::{core::{ui}};\nuse crate::{core::ui};\nuse std::{env as fs};\nuse super::{submod::{ui}};\nuse super::{foo as ui};";
-    assert!(scan_core_violations(precision_neg).is_empty());
-
-    let precision_pos = "use crate::{core::{a, b}, ui};\nuse std::{io::Read, fs::File};";
-    let core_pos = scan_core_violations(precision_pos);
-    assert!(core_pos.contains(&BoundaryRule::CoreUiRef));
-    assert!(core_pos.contains(&BoundaryRule::CoreStdFs));
-
-    let super_escape = "use super::super::infra::db;\nuse super::ui::theme;";
-    let core_super = scan_core_violations(super_escape);
-    assert!(core_super.contains(&BoundaryRule::CoreInfraRef));
-    assert!(core_super.contains(&BoundaryRule::CoreUiRef));
-
-    assert!(scan_infra_violations("use crate::{core, ui};").contains(&BoundaryRule::InfraUiRef));
-    assert!(scan_infra_violations("use super::ui::modal;").contains(&BoundaryRule::InfraUiRef));
-    assert!(scan_infra_violations("let s = \"crate::ui\";").is_empty());
-
-    let ignored_comments_and_raw = concat!(
-        "// crate::ui\n",
-        "/* /* std::fs crate::infra */ */\n",
-        "let raw = r#\"crate::ui std::fs\"#;"
-    );
-    assert!(scan_core_violations(ignored_comments_and_raw).is_empty());
-    assert!(scan_infra_violations(ignored_comments_and_raw).is_empty());
-
-    let literal_only = "let s = \"std::fs rusqlite crate::infra libc\";";
-    assert!(scan_core_violations(literal_only).is_empty());
-
-    let ui_sample = "static CACHE: std::sync::LazyLock<std::sync::Mutex<Vec<u8>>> = std::sync::LazyLock::new(Default::default);\nlet (db, tr, p) = (\"opencode.db\", \"transcript.jsonl\", \"ses_\");";
-    let ui_hits = scan_ui_violations(ui_sample);
-    assert!(ui_hits.contains(&BoundaryRule::UiStaticMutexOrRwLock));
-    assert!(ui_hits.contains(&BoundaryRule::UiHardcodedDbPath));
-    assert!(ui_hits.contains(&BoundaryRule::UiHardcodedTranscriptPath));
-    assert!(ui_hits.contains(&BoundaryRule::UiSesPrefixHeuristic));
-
-    for ok_static in [
-        "fn spawn<F: Send + 'static>(f: F) { let _m = std::sync::Mutex::new(0); }",
-        "let r#static = Mutex::new(0);",
-        "fn f(x: usize) { let _m = x as Mutex; }",
-    ] {
-        assert!(!scan_ui_violations(ok_static).contains(&BoundaryRule::UiStaticMutexOrRwLock));
-    }
-    assert!(scan_ui_violations("// opencode.db\n/* ses_ */").is_empty());
-    assert!(scan_ui_violations("let s = r#\"opencode.db\"#;")
-        .contains(&BoundaryRule::UiHardcodedDbPath));
-    assert!(scan_core_violations("use super::").is_empty());
-    assert!(scan_ui_violations("let s = \"ses_{}\";").contains(&BoundaryRule::UiSesPrefixHeuristic));
-    assert!(scan_ui_violations("pub use crate::{infra::A, core::*};").is_empty());
-    assert!(scan_ui_violations("pub use crate::infra::history::PromptHistory;").is_empty());
-
-    for snippet in [
-        "type InnerLock = std::sync::Mutex<Vec<u8>>;\ntype OuterLock = std::sync::Arc<InnerLock>;\nstatic ALIASED: std::sync::LazyLock<OuterLock> = std::sync::LazyLock::new(Default::default);",
-        "use std::sync::RwLock as SyncRwLock;\nstatic RW: SyncRwLock<u8> = SyncRwLock::new(0);",
-        "type A = ([u8; 1], std::sync::Mutex<u8>);\nstatic X: A = todo!();",
-        "static X: ([u8; 1], std::sync::Mutex<u8>) = todo!();",
-        "use std::sync::{Mutex as M};\nstatic X: M<u8> = M::new(0);",
-        "static X: () = { let _ = 1; let _m: std::sync::Mutex<u8>; };",
-        "type T<A: Fn() -> u8, B: Tr<X = u8>> = std::sync::Mutex<(A, B)>;\nstatic X: T<u8, u8> = todo!();",
-        "type B<const N: usize = { (1 << 2) >> 1 }> = std::sync::Mutex<[u8; N]>;\nstatic X: B = todo!();",
-        "type W<A> where [(); { let k = match 0 { _ => 1 }; k }]: Send = std::sync::Mutex<A>;\nstatic X: W<u8> = todo!();",
-    ] {
-        assert!(scan_ui_violations(snippet).contains(&BoundaryRule::UiStaticMutexOrRwLock));
-    }
-
-    for snippet in [
-        "pub(crate) use crate::infra::*;",
-        "pub use super::infra::*;",
-        "pub(in crate::ui) use crate::infra::*;",
-        "pub use crate::{core::A, infra::*};",
-        "pub use crate::infra::history::*;",
-    ] {
-        assert!(scan_ui_violations(snippet).contains(&BoundaryRule::UiWildcardInfraReexport));
-    }
-
-    let core_storage =
-        "let p = \"opencode.db\"; let t = \"antigravity-oauth-token\"; let l = \"transcript.jsonl\";";
-    assert!(scan_core_violations(core_storage).contains(&BoundaryRule::CoreHardcodedStoragePath));
-
-    for marker in [
-        "history.db",
-        "conversation_summaries.db",
-        "antigravity-oauth-token",
-    ] {
-        assert!(scan_ui_violations(&format!("let s = \"{}\";", marker))
-            .contains(&BoundaryRule::UiHardcodedDbPath));
-    }
 }
