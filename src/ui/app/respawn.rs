@@ -56,10 +56,10 @@ impl App {
             .map(|config| config.backend)
             .unwrap_or(self.tabs[tab_idx].backend);
         let requested_backend = conversation_id.as_deref().map(|id| {
-            self.history
-                .snapshot()
-                .sessions
+            let snap = self.history.snapshot();
+            snap.sessions
                 .iter()
+                .chain(snap.agent_sessions.iter())
                 .find(|s| s.conversation_id.as_deref() == Some(id))
                 .and_then(|s| s.backend)
                 .unwrap_or_else(|| crate::infra::history::infer_backend(Some(id), None))
@@ -452,21 +452,11 @@ impl App {
 }
 
 fn backend_compatible(backend: BackendKind, conversation_id: &str) -> bool {
-    match backend {
-        BackendKind::OpenCode => conversation_id.starts_with("ses_"),
-        BackendKind::Agy => !conversation_id.starts_with("ses_"),
-    }
+    crate::infra::backends::BackendRegistry::is_session_compatible(backend, conversation_id)
 }
 
 pub(crate) fn is_model_compatible_with_backend(backend: BackendKind, model: &str) -> bool {
-    let trimmed = model.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    match backend {
-        BackendKind::Agy => !trimmed.contains('/'),
-        BackendKind::OpenCode => trimmed.contains('/'),
-    }
+    backend.descriptor().is_model_compatible(model)
 }
 
 #[cfg(test)]

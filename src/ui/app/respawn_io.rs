@@ -45,11 +45,17 @@ fn resolve_hydrated_model_and_effort(
         .filter(|m| !m.is_empty())
         .map(|raw| {
             let sanitized = crate::config::sanitize_model_id(raw);
-            if target_backend == BackendKind::Agy && !sanitized.contains('/') {
-                let (base, eff) = EngineConfig::split_model_effort(&sanitized);
-                let model = (!base.is_empty()).then(|| base.to_string());
+            if target_backend.descriptor().embeds_effort_in_model_id
+                && is_model_compatible_with_backend(target_backend, &sanitized)
+            {
+                let (base, eff) = crate::infra::backends::BackendRegistry::split_model_effort(
+                    target_backend,
+                    &sanitized,
+                );
+                let model = (!base.is_empty()).then_some(base);
                 let effort = model.as_ref().and_then(|_| {
-                    eff.and_then(|e| target_backend.sanitize_effort(e))
+                    eff.as_deref()
+                        .and_then(|e| target_backend.sanitize_effort(e))
                         .or_else(|| hydrated_effort_direct.clone())
                 });
                 (model, effort)

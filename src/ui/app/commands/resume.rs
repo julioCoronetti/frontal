@@ -4,10 +4,7 @@ use crate::ui::app::App;
 use crate::ui::modal::{Modal, ModalAction};
 
 fn backend_badge(backend: BackendKind) -> &'static str {
-    match backend {
-        BackendKind::Agy => "Agy",
-        BackendKind::OpenCode => "OpenCode",
-    }
+    backend.badge()
 }
 
 fn is_default_tab_title(title: &str) -> bool {
