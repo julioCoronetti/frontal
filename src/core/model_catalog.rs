@@ -47,4 +47,10 @@ impl ModelCatalog {
     pub fn is_empty(&self) -> bool {
         self.limits.is_empty()
     }
+
+    pub fn merge(&mut self, other: Self) {
+        for (key, value) in other.limits {
+            self.limits.entry(key).or_insert(value);
+        }
+    }
 }

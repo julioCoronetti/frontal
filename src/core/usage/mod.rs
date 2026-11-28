@@ -10,7 +10,7 @@ pub use parse::{
     parse_available_models, parse_iso_ymd_hms, parse_plan_info, parse_quota_summary_groups,
 };
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct UsagePlanInfo {
     pub tier_name: String,
     pub account_email: Option<String>,
@@ -33,7 +33,7 @@ pub struct QuotaGroup {
     pub buckets: Vec<QuotaBucket>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct UsageSummary {
     pub plan: UsagePlanInfo,
     pub groups: Vec<QuotaGroup>,
