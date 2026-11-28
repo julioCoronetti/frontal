@@ -70,7 +70,7 @@ A premissa original é **tecnicamente sólida e não requer reescrita**. A eros�
 
 ---
 
-### Fase 2 — Event Loop 100% Não Bloqueante e Separação Estrita de Camadas *(Concluída — aguardando auditoria de fechamento)*
+### Fase 2 — Event Loop 100% Não Bloqueante e Separação Estrita de Camadas *(Concluída)*
 *Zera travamentos no `tokio::select!` e remove I/O de `core/` e `ui/`.*
 
 1. **Extrair I/O de `src/core/` e `src/ui/` para `src/infra/`:**
@@ -85,7 +85,7 @@ A premissa original é **tecnicamente sólida e não requer reescrita**. A eros�
 
 ---
 
-### Fase 3 — Contrato Único Multi-Backend (`BackendAdapter`)
+### Fase 3 — Contrato Único Multi-Backend (`BackendAdapter`) *(Concluída)*
 *Permite adicionar um 3º backend em um único módulo sem tocar em `ui/` ou `history/`.*
 
 1. **Descritores em `core` + adaptadores em `infra/backends/`:**

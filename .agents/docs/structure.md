@@ -4,6 +4,7 @@ Reference documentation for on-demand inspection of repository modules.
 
 ## Core Domain (`src/core/`)
 - `src/core/mod.rs`: Domain module declarations and public exports.
+- `src/core/backend.rs`: Backend descriptors and pure capabilities (`BackendKind`, `BackendDescriptor`, `SessionKey`).
 - `src/core/media.rs`: Media URI/path normalization, shell-escape unescaping, and image MIME detection (`extract_pasted_image_path`, `image_mime_for_path`).
 - `src/core/protocol/`: Strict typing and NDJSON/ACP deserialization (`EngineEvent`, `StreamEvent`, `ToolInfo`, `PromptPayload`, `MediaItem`) partitioned into `mod.rs`, `events.rs`, `agy.rs`, `opencode.rs`, and `acp.rs`.
 - `src/core/security/`: Deterministic containment security guard (`DangerAssessment`, `RiskCategory`) partitioned into `mod.rs`, `shell.rs`, and `sql.rs`.
@@ -14,6 +15,7 @@ Reference documentation for on-demand inspection of repository modules.
 
 ## Infrastructure & IPC (`src/infra/`)
 - `src/infra/mod.rs`: Infrastructure module declarations.
+- `src/infra/backends/`: Multi-backend adapter contract and zero-alloc registry (`BackendAdapter`, `BackendRegistry`, `AgyAdapter`, `OpenCodeAdapter` in `mod.rs`, `agy.rs`, `opencode.rs`).
 - `src/infra/config_store.rs`: Persistent `~/.frontal/config.toml` load/save and repair store.
 - `src/infra/model_catalog.rs`: Filesystem/SQLite discovery loader for `ModelCatalog`.
 - `src/infra/fs_search.rs`: Background workspace file indexer (`FileSearchIndex`) published via `tokio::sync::watch`.
@@ -37,6 +39,7 @@ Reference documentation for on-demand inspection of repository modules.
 - `src/ui/tab.rs`: Tab state management (`TabState`, `OpToken`, `TurnState`) and unified stream event handling (`apply_stream_event`).
 - `src/ui/history.rs`: Visual cache hydration and telemetry/model resolution bridge (`hydrate_session_blocking`, `resolve_session_telemetry`, `hydrate_conversation`) with Agy transcript, OpenCode SQLite, and Frontal store persistence.
 - `src/ui/cache/`: Partitioned 2-level render cache (`mod.rs`, `format.rs`, `slice.rs`, `user_format.rs`).
+- `src/ui/commands_registry.rs`: Single-source-of-truth command registry (`CommandDef`, `CommandRegistry`) feeding palette, autocomplete, `/help`, and command dispatch.
 - `src/ui/viewport.rs`: Conversation viewport with state machine for sticky scroll and clean text selection.
 - `src/ui/markdown/`: Partitioned incremental `pulldown-cmark` parser (`mod.rs`, `normalize.rs`, `parse.rs`, `render.rs`, `wrap.rs`).
 - `src/ui/highlight.rs`: Incremental line-by-line syntax highlighting via `syntect` with state checkpoints.
@@ -57,7 +60,7 @@ Reference documentation for on-demand inspection of repository modules.
 - `tests/suite.rs`: Canonical entry point for the single integration test crate.
 - `tests/common/mod.rs`: Hermetic test utilities (`test_app`, `press_key`, RAII guards `TempDirGuard`/`TempFileGuard`, `PGID_TEST_LOCK`).
 - `tests/domains/`: Partitioned 8 integration test domains (`mod.rs`, 500-line ceiling per file):
-  - `tests/domains/architecture/`: Repository architecture & module boundary invariants (`mod.rs`, `invariants.rs`, `lexer.rs`, `boundaries.rs`).
+  - `tests/domains/architecture/`: Repository architecture & module boundary invariants (`mod.rs`, `invariants.rs`, `lexer.rs`, `boundaries.rs`, `boundaries_tests.rs`).
   - `tests/domains/protocol_and_cli.rs`: NDJSON/ACP protocol parsing, CLI flags, and model catalog decoding.
   - `tests/domains/viewport_and_clipboard.rs`: Viewport sticky scroll, text selection, and clipboard integration.
   - `tests/domains/cache_and_markdown/`: `mod.rs`, `cache_l1_l2.rs`, `markdown_ast.rs`, `scale_baseline.rs`, `table_wrap.rs`, `tool_clamping.rs`.
