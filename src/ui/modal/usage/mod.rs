@@ -12,7 +12,9 @@ use std::time::Duration;
 use ratatui::layout::Rect;
 use ratatui::Frame;
 
+use crate::core::backend::BackendKind;
 use crate::core::usage::offline_summary;
+use crate::infra::backends::BackendRegistry;
 use crate::infra::usage::UsageService;
 
 pub use crate::core::usage::{
@@ -28,7 +30,7 @@ pub struct UsageModal {
     pub max_scroll: Cell<usize>,
     pub allow_network: bool,
     pub allow_stats_cli: bool,
-    pub is_opencode: bool,
+    pub backend: BackendKind,
     pub page: UsagePage,
     pub stats_state: RefCell<StatsState>,
     service: UsageService,
@@ -41,32 +43,94 @@ pub struct UsageModal {
 }
 
 impl UsageModal {
+    pub fn supports_stats(&self) -> bool {
+        self.backend.descriptor().supports_usage_stats
+    }
+
     pub fn load(allow_network: bool) -> Self {
         Self::load_with_service(UsageService::new(), allow_network)
     }
 
-    pub fn load_with_service(service: UsageService, allow_network: bool) -> Self {
-        if !allow_network {
-            return Self::offline_fallback().with_usage_service(service);
+    pub fn load_for_backend(
+        backend: BackendKind,
+        service: UsageService,
+        model: &str,
+        last_turn: Option<crate::protocol::TokenUsage>,
+        accumulated: crate::protocol::TokenUsage,
+        allow_network: bool,
+        allow_stats_cli: bool,
+    ) -> Self {
+        let supports_stats = backend.descriptor().supports_usage_stats;
+        if supports_stats {
+            let fallback = Self::local_summary_for_backend(backend, model, last_turn, accumulated);
+            if !allow_network {
+                let mut modal = Self::with_data(fallback.clone()).with_usage_service(service);
+                modal.backend = backend;
+                modal.allow_network = false;
+                modal.allow_stats_cli = allow_stats_cli;
+                modal.opencode_fallback = Some(fallback);
+                return modal;
+            }
+            if let Some(summary) =
+                BackendRegistry::cached_usage(backend, &service, Duration::from_secs(60))
+            {
+                let mut modal = Self::with_data(summary).with_usage_service(service);
+                modal.backend = backend;
+                modal.allow_network = true;
+                modal.allow_stats_cli = allow_stats_cli;
+                modal.opencode_fallback = Some(fallback);
+                return modal;
+            }
+            let (tx, rx) = channel();
+            let req_id = 1;
+            BackendRegistry::fetch_usage_async(
+                backend,
+                &service,
+                Some(fallback.clone()),
+                req_id,
+                tx,
+            );
+            return Self {
+                state: RefCell::new(UsageState::Loading),
+                scroll_offset: 0,
+                max_scroll: Cell::new(0),
+                allow_network: true,
+                allow_stats_cli,
+                backend,
+                page: UsagePage::Main,
+                stats_state: RefCell::new(StatsState::Idle),
+                service,
+                usage_req_id: req_id,
+                stats_req_id: 0,
+                opencode_fallback: Some(fallback),
+                rx: RefCell::new(Some(rx)),
+                stats_rx: RefCell::new(None),
+                body_cache: Default::default(),
+            };
         }
-
-        if let Some(summary) = service.cached_agy(Duration::from_secs(60)) {
+        if !allow_network {
+            let mut modal = Self::offline_fallback().with_usage_service(service);
+            modal.backend = backend;
+            return modal;
+        }
+        if let Some(summary) =
+            BackendRegistry::cached_usage(backend, &service, Duration::from_secs(60))
+        {
             let mut modal = Self::with_data(summary).with_usage_service(service);
+            modal.backend = backend;
             modal.allow_network = true;
             return modal;
         }
-
         let (tx, rx) = channel();
         let req_id = 1;
-        service.fetch_agy_async(req_id, tx);
-
+        BackendRegistry::fetch_usage_async(backend, &service, None, req_id, tx);
         Self {
             state: RefCell::new(UsageState::Loading),
             scroll_offset: 0,
             max_scroll: Cell::new(0),
             allow_network: true,
             allow_stats_cli: false,
-            is_opencode: false,
+            backend,
             page: UsagePage::Main,
             stats_state: RefCell::new(StatsState::Idle),
             service,
@@ -79,6 +143,18 @@ impl UsageModal {
         }
     }
 
+    pub fn load_with_service(service: UsageService, allow_network: bool) -> Self {
+        Self::load_for_backend(
+            BackendKind::default(),
+            service,
+            "",
+            None,
+            Default::default(),
+            allow_network,
+            false,
+        )
+    }
+
     pub fn with_data(summary: UsageSummary) -> Self {
         Self {
             state: RefCell::new(UsageState::Ready(summary)),
@@ -86,7 +162,7 @@ impl UsageModal {
             max_scroll: Cell::new(0),
             allow_network: false,
             allow_stats_cli: false,
-            is_opencode: false,
+            backend: BackendKind::default(),
             page: UsagePage::Main,
             stats_state: RefCell::new(StatsState::Idle),
             service: UsageService::new(),
@@ -117,41 +193,29 @@ impl UsageModal {
         Self::load_opencode_with_service(UsageService::new(), model, last_turn, accumulated)
     }
 
+    fn stats_capable_backend() -> BackendKind {
+        BackendKind::ALL
+            .iter()
+            .copied()
+            .find(|k| k.descriptor().supports_usage_stats)
+            .unwrap_or_default()
+    }
+
     pub fn load_opencode_with_service(
         service: UsageService,
         model: &str,
         last_turn: Option<crate::protocol::TokenUsage>,
         accumulated: crate::protocol::TokenUsage,
     ) -> Self {
-        let fallback = Self::local_opencode_summary(model, last_turn, accumulated);
-        if let Some(summary) = service.cached_opencode(Duration::from_secs(60)) {
-            let mut modal = Self::with_data(summary).with_usage_service(service);
-            modal.is_opencode = true;
-            modal.allow_network = true;
-            modal.allow_stats_cli = true;
-            modal.opencode_fallback = Some(fallback);
-            return modal;
-        }
-        let (tx, rx) = channel();
-        let req_id = 1;
-        service.fetch_opencode_async(fallback.clone(), req_id, tx);
-        Self {
-            state: RefCell::new(UsageState::Loading),
-            scroll_offset: 0,
-            max_scroll: Cell::new(0),
-            allow_network: true,
-            allow_stats_cli: true,
-            is_opencode: true,
-            page: UsagePage::Main,
-            stats_state: RefCell::new(StatsState::Idle),
+        Self::load_for_backend(
+            Self::stats_capable_backend(),
             service,
-            usage_req_id: req_id,
-            stats_req_id: 0,
-            opencode_fallback: Some(fallback),
-            rx: RefCell::new(Some(rx)),
-            stats_rx: RefCell::new(None),
-            body_cache: Default::default(),
-        }
+            model,
+            last_turn,
+            accumulated,
+            true,
+            true,
+        )
     }
 
     pub fn for_opencode(
@@ -159,15 +223,17 @@ impl UsageModal {
         last_turn: Option<crate::protocol::TokenUsage>,
         accumulated: crate::protocol::TokenUsage,
     ) -> Self {
-        let summary = Self::local_opencode_summary(model, last_turn, accumulated);
+        let backend = Self::stats_capable_backend();
+        let summary = Self::local_summary_for_backend(backend, model, last_turn, accumulated);
         let mut modal = Self::with_data(summary.clone());
-        modal.is_opencode = true;
+        modal.backend = backend;
         modal.allow_stats_cli = true;
         modal.opencode_fallback = Some(summary);
         modal
     }
 
-    pub(crate) fn local_opencode_summary(
+    pub(crate) fn local_summary_for_backend(
+        backend: BackendKind,
         model: &str,
         last_turn: Option<crate::protocol::TokenUsage>,
         accumulated: crate::protocol::TokenUsage,
@@ -197,7 +263,8 @@ impl UsageModal {
         UsageSummary {
             plan: UsagePlanInfo {
                 tier_name: format!(
-                    "OpenCode · {}",
+                    "{} · {}",
+                    backend.display_name(),
                     crate::ui::labels::model_display_name(model)
                 ),
                 account_email: None,
@@ -248,27 +315,22 @@ impl UsageModal {
         }
         self.usage_req_id = self.usage_req_id.wrapping_add(1);
         let req_id = self.usage_req_id;
-        if self.is_opencode {
-            self.service.clear_opencode_cache();
-            let fallback = self
-                .opencode_fallback
-                .clone()
-                .unwrap_or_else(|| Self::local_opencode_summary("", None, Default::default()));
-            let (tx, rx) = channel();
-            *self.state.borrow_mut() = UsageState::Loading;
-            *self.rx.borrow_mut() = Some(rx);
-            self.service.fetch_opencode_async(fallback, req_id, tx);
-            return;
-        }
-        self.service.clear_agy_cache();
+        BackendRegistry::clear_usage_cache(self.backend, &self.service);
+        let fallback = if self.backend.descriptor().supports_usage_stats {
+            Some(self.opencode_fallback.clone().unwrap_or_else(|| {
+                Self::local_summary_for_backend(self.backend, "", None, Default::default())
+            }))
+        } else {
+            None
+        };
         let (tx, rx) = channel();
         *self.state.borrow_mut() = UsageState::Loading;
         *self.rx.borrow_mut() = Some(rx);
-        self.service.fetch_agy_async(req_id, tx);
+        BackendRegistry::fetch_usage_async(self.backend, &self.service, fallback, req_id, tx);
     }
 
     pub fn open_stats_subpage(&mut self) {
-        if !self.is_opencode {
+        if !self.supports_stats() {
             return;
         }
         self.page = UsagePage::OpenCodeStats;
@@ -281,7 +343,9 @@ impl UsageModal {
         if already_loaded {
             return;
         }
-        if let Some(stats) = self.service.cached_stats(Duration::from_secs(60)) {
+        if let Some(stats) =
+            BackendRegistry::cached_stats(self.backend, &self.service, Duration::from_secs(60))
+        {
             *self.stats_state.borrow_mut() = StatsState::Ready(stats);
             return;
         }
@@ -293,7 +357,7 @@ impl UsageModal {
     }
 
     pub fn refresh_stats(&mut self) {
-        if !self.is_opencode {
+        if !self.supports_stats() {
             return;
         }
         if matches!(*self.stats_state.borrow(), StatsState::Loading) {
@@ -303,7 +367,7 @@ impl UsageModal {
             *self.stats_state.borrow_mut() = StatsState::Unavailable("Offline mode".to_string());
             return;
         }
-        self.service.clear_stats_cache();
+        BackendRegistry::clear_stats_cache(self.backend, &self.service);
         self.start_stats_fetch();
     }
 
@@ -313,7 +377,7 @@ impl UsageModal {
         let (tx, rx) = channel();
         *self.stats_state.borrow_mut() = StatsState::Loading;
         *self.stats_rx.borrow_mut() = Some(rx);
-        self.service.fetch_stats_async(req_id, tx);
+        BackendRegistry::fetch_stats_async(self.backend, &self.service, req_id, tx);
     }
 
     pub fn is_loading(&self) -> bool {

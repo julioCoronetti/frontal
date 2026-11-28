@@ -30,7 +30,7 @@ impl UsageModal {
                 }
             }
             KeyCode::Enter => {
-                if self.is_opencode && self.page == UsagePage::Main {
+                if self.supports_stats() && self.page == UsagePage::Main {
                     self.open_stats_subpage();
                     ModalAction::None
                 } else if self.page == UsagePage::OpenCodeStats {

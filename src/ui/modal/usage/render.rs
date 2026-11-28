@@ -11,7 +11,7 @@ use crate::ui::theme::{ACCENT_HIGHLIGHT, ACCENT_RUBY, BORDER_SUBTLE, TEXT_MUTED,
 pub(super) enum CachedBodyKey {
     Main {
         wrap_width: usize,
-        is_opencode: bool,
+        supports_stats: bool,
         state: UsageState,
     },
     Stats {
@@ -42,7 +42,7 @@ pub fn render_modal(modal: &UsageModal, frame: &mut Frame, area: Rect) {
     let mut lines = Vec::new();
     let (title, esc_label) = match modal.page {
         UsagePage::Main => (" Model Quotas:", "esc "),
-        UsagePage::OpenCodeStats => (" OpenCode Global Stats:", "esc: Back "),
+        UsagePage::OpenCodeStats => (modal.backend.descriptor().stats_title, "esc: Back "),
     };
     let esc_pad = (area.width as usize)
         .saturating_sub(title.chars().count() + 5)
@@ -61,7 +61,8 @@ pub fn render_modal(modal: &UsageModal, frame: &mut Frame, area: Rect) {
     ]));
     lines.push(Line::raw(""));
 
-    let (info_title, nav_hint) = match (modal.is_opencode, modal.page) {
+    let supports_stats = modal.supports_stats();
+    let (info_title, nav_hint) = match (supports_stats, modal.page) {
         (true, UsagePage::Main) => ("   Account & Subscription:", "Enter: Stats"),
         (_, UsagePage::OpenCodeStats) => ("   Global Usage & Stats:", "r: Refresh"),
         (false, UsagePage::Main) => ("   Account & Subscription:", "r: Refresh"),
@@ -116,10 +117,10 @@ pub fn render_modal(modal: &UsageModal, frame: &mut Frame, area: Rect) {
                 cache.key.as_ref(),
                 Some(CachedBodyKey::Main {
                     wrap_width: w,
-                    is_opencode,
+                    supports_stats: cached_stats,
                     state,
                 }) if *w == wrap_width
-                    && *is_opencode == modal.is_opencode
+                    && *cached_stats == supports_stats
                     && *state == *current_state
             );
             if !hit {
@@ -132,7 +133,7 @@ pub fn render_modal(modal: &UsageModal, frame: &mut Frame, area: Rect) {
                         Line::from(vec![
                             Span::raw("   Your Plan: "),
                             Span::styled(
-                                "Antigravity Subscriber (Offline)",
+                                modal.backend.descriptor().offline_plan_label,
                                 Style::default()
                                     .fg(ACCENT_HIGHLIGHT)
                                     .add_modifier(Modifier::BOLD),
@@ -151,7 +152,7 @@ pub fn render_modal(modal: &UsageModal, frame: &mut Frame, area: Rect) {
                     ],
                     UsageState::Ready(summary) => build_summary_lines(summary),
                 };
-                if modal.is_opencode {
+                if supports_stats {
                     body.push(Line::from(vec![
                         Span::raw("   "),
                         Span::styled(
@@ -173,7 +174,7 @@ pub fn render_modal(modal: &UsageModal, frame: &mut Frame, area: Rect) {
                 }
                 cache.key = Some(CachedBodyKey::Main {
                     wrap_width,
-                    is_opencode: modal.is_opencode,
+                    supports_stats,
                     state: current_state.clone(),
                 });
                 drop(current_state);
