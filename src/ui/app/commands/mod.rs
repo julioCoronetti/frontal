@@ -41,149 +41,205 @@ impl App {
         Some(Some(AppAction::NewTab))
     }
 
-    pub(crate) fn execute_local_command(&mut self, trimmed: &str) -> Option<Option<AppAction>> {
-        if trimmed == "/quit" || trimmed == "/exit" {
-            self.should_quit = true;
-            Some(Some(AppAction::Quit))
-        } else if trimmed == "/clear" {
-            self.clear_active_tab();
-            Some(None)
-        } else if trimmed == "/new" {
-            self.request_new_tab()
-        } else if trimmed == "/quota" {
-            let tab = self.active_tab();
-            let modal = if tab.backend == crate::config::BackendKind::OpenCode {
-                crate::ui::modal::UsageModal::load_opencode_with_service(
-                    self.usage_service.clone(),
-                    &self.active_model_name(),
-                    tab.last_turn_usage,
-                    tab.accumulated_usage,
-                )
-                .with_stats_cli(
-                    !self.history.is_in_memory()
-                        || std::env::var_os("FRONTAL_OPENCODE_BIN").is_some(),
-                )
-            } else {
-                crate::ui::modal::UsageModal::load_with_service(
-                    self.usage_service.clone(),
-                    !self.history.is_in_memory(),
-                )
-            };
-            self.modals.push(Modal::Usage(Box::new(modal)));
-            self.dirty = true;
-            Some(None)
-        } else if trimmed == "/model" || trimmed.starts_with("/model ") {
-            let mut modal = ModelEffortModal::with_models(self.available_models.clone());
-            modal.set_opencode_models(self.opencode_models.clone());
-            let mut modal = modal.with_initial_selection(
-                Some(self.active_model_name()),
-                Some(self.active_effort_name()),
-            );
-            if let Some(query) = trimmed.strip_prefix("/model ") {
-                modal.set_query(query.trim());
+    pub(crate) fn open_usage_modal(&mut self) {
+        let tab = self.active_tab();
+        let allow_network = !self.history.is_in_memory();
+        let allow_stats_cli =
+            crate::infra::backends::BackendRegistry::allow_stats_cli(tab.backend, allow_network);
+        let modal = crate::ui::modal::UsageModal::load_for_backend(
+            tab.backend,
+            self.usage_service.clone(),
+            &self.active_model_name(),
+            tab.last_turn_usage,
+            tab.accumulated_usage,
+            allow_network,
+            allow_stats_cli,
+        );
+        self.modals.push(Modal::Usage(Box::new(modal)));
+        self.dirty = true;
+    }
+
+    pub(crate) fn open_model_modal(&mut self, query: Option<&str>) {
+        let default_backend = crate::config::BackendKind::default();
+        let mut modal =
+            ModelEffortModal::with_models(self.models_for_backend(default_backend).to_vec());
+        for (&backend, models) in &self.backend_models {
+            if backend != default_backend {
+                modal.set_backend_models(backend, models.clone());
             }
-            self.modals.push(Modal::ModelEffort(modal));
-            self.dirty = true;
-            Some(None)
-        } else if trimmed == "/mode" || trimmed.starts_with("/mode ") {
-            let arg = trimmed.strip_prefix("/mode").unwrap_or("").trim();
-            if arg.is_empty() {
-                self.open_mode_modal(None);
-                return Some(None);
+        }
+        let mut modal = modal.with_initial_selection(
+            Some(self.active_model_name()),
+            Some(self.active_effort_name()),
+        );
+        if let Some(q) = query.map(str::trim).filter(|q| !q.is_empty()) {
+            modal.set_query(q);
+        }
+        self.modals.push(Modal::ModelEffort(modal));
+        self.dirty = true;
+    }
+
+    pub(crate) fn dispatch_command_id(
+        &mut self,
+        id: &str,
+        arg: Option<&str>,
+    ) -> Option<Option<AppAction>> {
+        match id {
+            "quit" => {
+                self.should_quit = true;
+                Some(Some(AppAction::Quit))
             }
-            let backend = self.active_tab().backend;
-            if let Some(canonical) = crate::config::BackendKind::normalize_mode(arg)
-                .filter(|mode| backend.supports_mode(mode))
-            {
-                self.active_tab_mut().status_text =
-                    format!("Mode: {} · {}", canonical, backend.as_str());
-                self.dirty = true;
-                Some(Some(AppAction::RespawnSession {
-                    conversation_id: None,
-                    model: None,
-                    effort: None,
-                    mode: Some(canonical.to_string()),
-                }))
-            } else {
-                let supported: Vec<&str> = backend
-                    .supported_modes()
-                    .iter()
-                    .map(|(id, _)| *id)
-                    .collect();
-                let msg = format!(
-                    "Unsupported mode '{}' for {} (supported: {})",
-                    arg,
-                    backend.as_str(),
-                    supported.join(", ")
-                );
-                let tab = self.active_tab_mut();
-                tab.cache.push_user_message(trimmed);
-                tab.cache.push_error(&msg);
-                tab.status_text = msg;
+            "clear" => {
+                self.clear_active_tab();
+                Some(None)
+            }
+            "new_tab" => self.request_new_tab(),
+            "close_tab" => Some(Some(AppAction::CloseTab(self.active_tab_index))),
+            "toggle_sidebar" => {
+                self.sidebar_visible = !self.sidebar_visible;
                 self.dirty = true;
                 Some(None)
             }
-        } else if trimmed == "/resume" || trimmed.starts_with("/resume ") {
-            let query = trimmed.strip_prefix("/resume ").map(|q| q.trim());
-            self.open_resume_modal(query);
-            Some(None)
-        } else if trimmed == "/rename" || trimmed.starts_with("/rename ") {
-            let new_title = trimmed.strip_prefix("/rename").unwrap_or("").trim();
-            if new_title.is_empty() {
-                self.active_tab_mut().status_text = String::from("Usage: /rename <title>");
+            "view_usage" => {
+                self.open_usage_modal();
+                Some(None)
+            }
+            "select_model" => {
+                self.open_model_modal(arg);
+                Some(None)
+            }
+            "select_mode" => {
+                let raw_arg = arg.unwrap_or("").trim();
+                if raw_arg.is_empty() {
+                    self.open_mode_modal(None);
+                    return Some(None);
+                }
+                let backend = self.active_tab().backend;
+                if let Some(canonical) = crate::config::BackendKind::normalize_mode(raw_arg)
+                    .filter(|mode| backend.supports_mode(mode))
+                {
+                    self.active_tab_mut().status_text =
+                        format!("Mode: {} · {}", canonical, backend.as_str());
+                    self.dirty = true;
+                    Some(Some(AppAction::RespawnSession {
+                        conversation_id: None,
+                        model: None,
+                        effort: None,
+                        mode: Some(canonical.to_string()),
+                    }))
+                } else {
+                    let supported: Vec<&str> = backend
+                        .supported_modes()
+                        .iter()
+                        .map(|(mode_id, _)| *mode_id)
+                        .collect();
+                    let msg = format!(
+                        "Unsupported mode '{}' for {} (supported: {})",
+                        raw_arg,
+                        backend.as_str(),
+                        supported.join(", ")
+                    );
+                    let tab = self.active_tab_mut();
+                    tab.cache.push_user_message(&format!("/mode {}", raw_arg));
+                    tab.cache.push_error(&msg);
+                    tab.status_text = msg;
+                    self.dirty = true;
+                    Some(None)
+                }
+            }
+            "resume_session" => {
+                let query = arg.map(str::trim).filter(|q| !q.is_empty());
+                self.open_resume_modal(query);
+                Some(None)
+            }
+            "rename_session" => match arg {
+                None => {
+                    self.active_tab_mut().editor.insert_str("/rename ");
+                    self.dirty = true;
+                    Some(None)
+                }
+                Some(raw_title) => {
+                    let new_title = raw_title.trim();
+                    if new_title.is_empty() {
+                        self.active_tab_mut().status_text = String::from("Usage: /rename <title>");
+                        self.dirty = true;
+                        return Some(None);
+                    }
+                    let sid = self.active_session_id().clone();
+                    {
+                        let tab = self.active_tab_mut();
+                        tab.title = new_title.to_string();
+                        tab.custom_title = true;
+                        tab.title_source = crate::infra::history::TitleSource::Custom;
+                    }
+                    self.sync_session_to_history(&sid);
+                    self.history.rename_session_with_source(
+                        sid.as_str(),
+                        new_title,
+                        crate::infra::history::TitleSource::Custom,
+                    );
+                    if let Some(conv_id) = self
+                        .session_manager
+                        .get_metadata(&sid)
+                        .and_then(|m| m.conversation_id.clone())
+                    {
+                        self.history.rename_session_with_source(
+                            &conv_id,
+                            new_title,
+                            crate::infra::history::TitleSource::Custom,
+                        );
+                        self.history.rename_agent_title(&conv_id, new_title);
+                    }
+                    self.active_tab_mut().status_text =
+                        format!("Session renamed to: {}", new_title);
+                    self.dirty = true;
+                    Some(None)
+                }
+            },
+            "help" => {
+                let cmds = crate::ui::commands_registry::CommandRegistry::help_command_list();
+                let tab = self.active_tab_mut();
+                tab.cache.push_user_message("/help");
+                tab.cache.push_error(&format!(
+                    "Frontal v{} - Available local commands: {}",
+                    env!("CARGO_PKG_VERSION"),
+                    cmds
+                ));
+                tab.status_text = String::from("Ready");
+                self.dirty = true;
+                Some(None)
+            }
+            _ => Some(None),
+        }
+    }
+
+    pub(crate) fn execute_local_command(&mut self, trimmed: &str) -> Option<Option<AppAction>> {
+        if !trimmed.starts_with('/') {
+            return None;
+        }
+        let (cmd_name, rest) = match trimmed.split_once(char::is_whitespace) {
+            Some((cmd, tail)) => (cmd, tail.trim()),
+            None => (trimmed, ""),
+        };
+        if let Some(def) = crate::ui::commands_registry::CommandRegistry::find_by_slash(cmd_name) {
+            if !def.allows_args && !rest.is_empty() {
+                let tab = self.active_tab_mut();
+                tab.cache.push_user_message(trimmed);
+                tab.cache
+                    .push_error(&format!("Unknown command: {}", cmd_name));
+                tab.status_text = format!("Unknown command: {}", cmd_name);
                 self.dirty = true;
                 return Some(None);
             }
-            let sid = self.active_session_id().clone();
-            {
-                let tab = self.active_tab_mut();
-                tab.title = new_title.to_string();
-                tab.custom_title = true;
-                tab.title_source = crate::infra::history::TitleSource::Custom;
-            }
-            self.sync_session_to_history(&sid);
-            self.history.rename_session_with_source(
-                sid.as_str(),
-                new_title,
-                crate::infra::history::TitleSource::Custom,
-            );
-            if let Some(conv_id) = self
-                .session_manager
-                .get_metadata(&sid)
-                .and_then(|m| m.conversation_id.clone())
-            {
-                self.history.rename_session_with_source(
-                    &conv_id,
-                    new_title,
-                    crate::infra::history::TitleSource::Custom,
-                );
-                self.history.rename_agent_title(&conv_id, new_title);
-            }
-            self.active_tab_mut().status_text = format!("Session renamed to: {}", new_title);
-            self.dirty = true;
-            Some(None)
-        } else if trimmed == "/help" {
-            let tab = self.active_tab_mut();
-            tab.cache.push_user_message("/help");
-            tab.cache.push_error(&format!(
-                "Frontal v{} - Available local commands: /clear, /new, /quota, /quit, /exit, /help, /model, /mode, /resume, /rename",
-                env!("CARGO_PKG_VERSION")
-            ));
-            tab.status_text = String::from("Ready");
-            self.dirty = true;
-            Some(None)
-        } else if trimmed.starts_with('/') {
-            let cmd_name = trimmed.split_whitespace().next().unwrap_or(trimmed);
-            let tab = self.active_tab_mut();
-            tab.cache.push_user_message(trimmed);
-            tab.cache
-                .push_error(&format!("Unknown command: {}", cmd_name));
-            tab.status_text = format!("Unknown command: {}", cmd_name);
-            self.dirty = true;
-            Some(None)
-        } else {
-            None
+            return self.dispatch_command_id(def.id, Some(rest));
         }
+        let tab = self.active_tab_mut();
+        tab.cache.push_user_message(trimmed);
+        tab.cache
+            .push_error(&format!("Unknown command: {}", cmd_name));
+        tab.status_text = format!("Unknown command: {}", cmd_name);
+        self.dirty = true;
+        Some(None)
     }
 
     pub(crate) fn open_mode_modal(&mut self, query: Option<&str>) {

@@ -78,7 +78,7 @@ impl TabState {
             tab_id: NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed),
             generation_id: 1,
             session_id,
-            backend: BackendKind::Agy,
+            backend: BackendKind::default(),
             title,
             custom_title: false,
             title_source: crate::infra::history::TitleSource::Default,

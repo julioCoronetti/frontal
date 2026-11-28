@@ -76,8 +76,8 @@ pub struct App {
     pub clipboard: SystemClipboard,
     pub usage_service: crate::infra::usage::UsageService,
     pub cwd_display: String,
-    pub available_models: Vec<(String, String)>,
-    pub opencode_models: Vec<(String, String)>,
+    pub backend_models:
+        std::collections::BTreeMap<crate::config::BackendKind, Vec<(String, String)>>,
     pub model_catalog: crate::model_catalog::ModelCatalog,
     pub user_config: crate::config::UserConfig,
     pub sidebar_visible: bool,
@@ -117,7 +117,7 @@ impl App {
         let backend = session_manager
             .get_engine_config(&active_session)
             .map(|config| config.backend)
-            .unwrap_or(crate::config::BackendKind::Agy);
+            .unwrap_or_default();
         let mut initial_tab = TabState::new(active_session.clone(), String::from("New session"));
         initial_tab.backend = backend;
         let cwd_path = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -131,7 +131,16 @@ impl App {
         } else {
             cwd_path.display().to_string()
         };
-        let available_models = crate::transport::EngineConfig::default_fallback_models();
+        let backend_models = crate::config::BackendKind::ALL
+            .iter()
+            .copied()
+            .map(|k| {
+                (
+                    k,
+                    crate::infra::backends::BackendRegistry::default_models(k),
+                )
+            })
+            .collect();
 
         Self {
             session_manager,
@@ -147,8 +156,7 @@ impl App {
             clipboard: SystemClipboard::new(),
             usage_service: crate::infra::usage::UsageService::new(),
             cwd_display,
-            available_models,
-            opencode_models: Vec::new(),
+            backend_models,
             model_catalog: crate::model_catalog::ModelCatalog::default(),
             user_config,
             sidebar_visible: true,
@@ -168,11 +176,20 @@ impl App {
         let backend = session_manager
             .get_engine_config(&active_session)
             .map(|config| config.backend)
-            .unwrap_or(crate::config::BackendKind::Agy);
+            .unwrap_or_default();
         let mut initial_tab = TabState::new(active_session.clone(), String::from("New session"));
         initial_tab.backend = backend;
         let cwd_display = String::from("~/test");
-        let available_models = crate::transport::EngineConfig::default_fallback_models();
+        let backend_models = crate::config::BackendKind::ALL
+            .iter()
+            .copied()
+            .map(|k| {
+                (
+                    k,
+                    crate::infra::backends::BackendRegistry::default_models(k),
+                )
+            })
+            .collect();
 
         Self {
             session_manager,
@@ -188,8 +205,7 @@ impl App {
             clipboard: SystemClipboard::new_isolated(),
             usage_service: crate::infra::usage::UsageService::new(),
             cwd_display,
-            available_models,
-            opencode_models: Vec::new(),
+            backend_models,
             model_catalog: crate::model_catalog::ModelCatalog::default(),
             user_config: crate::config::UserConfig::new_isolated(),
             sidebar_visible: true,
@@ -265,12 +281,19 @@ impl App {
         self.dirty = true;
     }
 
-    pub fn set_available_models(&mut self, models: Vec<(String, String)>) {
-        self.available_models = models;
+    pub fn set_backend_models(
+        &mut self,
+        backend: crate::config::BackendKind,
+        models: Vec<(String, String)>,
+    ) {
+        self.backend_models.insert(backend, models);
     }
 
-    pub fn set_opencode_models(&mut self, models: Vec<(String, String)>) {
-        self.opencode_models = models;
+    pub fn models_for_backend(&self, backend: crate::config::BackendKind) -> &[(String, String)] {
+        self.backend_models
+            .get(&backend)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     pub fn active_model_name(&self) -> String {

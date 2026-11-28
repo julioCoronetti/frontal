@@ -1,6 +1,7 @@
 pub mod app;
 pub mod autocomplete;
 pub mod cache;
+pub mod commands_registry;
 pub mod editor;
 pub mod highlight;
 pub mod history;
@@ -29,35 +30,24 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
     let mut ticker = interval(Duration::from_micros(16_666));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
-    let (models_tx, mut models_rx) = tokio::sync::mpsc::channel(1);
+    let (backend_models_tx, mut backend_models_rx) =
+        tokio::sync::mpsc::channel(crate::core::backend::BackendKind::ALL.len().max(1));
     let engine_config = app
         .session_manager
         .get_engine_config(app.active_session_id());
-    let agy_bin = engine_config
-        .as_ref()
-        .map(|config| config.agy_bin.clone())
-        .unwrap_or_else(crate::transport::EngineConfig::resolve_agy_binary);
-    tokio::spawn(async move {
-        let models = crate::transport::EngineConfig::fetch_available_models(&agy_bin).await;
-        let _ = models_tx.send(models).await;
-    });
+    crate::infra::backends::BackendRegistry::spawn_model_discovery(
+        engine_config,
+        backend_models_tx,
+    );
 
     let (catalog_tx, mut catalog_rx) = tokio::sync::mpsc::channel(1);
     tokio::spawn(async move {
-        let catalog = tokio::task::spawn_blocking(crate::infra::model_catalog::load_default)
-            .await
-            .unwrap_or_default();
+        let catalog = tokio::task::spawn_blocking(
+            crate::infra::backends::BackendRegistry::load_combined_model_catalog,
+        )
+        .await
+        .unwrap_or_default();
         let _ = catalog_tx.send(catalog).await;
-    });
-
-    let (opencode_tx, mut opencode_rx) = tokio::sync::mpsc::channel(1);
-    let opencode_bin = engine_config
-        .as_ref()
-        .map(|config| config.opencode_bin.clone())
-        .unwrap_or_else(crate::transport::resolve_opencode_binary);
-    tokio::spawn(async move {
-        let models = crate::transport::fetch_opencode_models(&opencode_bin).await;
-        let _ = opencode_tx.send(models).await;
     });
 
     let (paste_tx, mut paste_rx) = tokio::sync::mpsc::channel(8);
@@ -75,11 +65,8 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
 
     while run_result.is_ok() && !app.should_quit {
         tokio::select! {
-            Some(models) = models_rx.recv() => {
-                app.set_available_models(models);
-            }
-            Some(models) = opencode_rx.recv() => {
-                app.set_opencode_models(models);
+            Some((backend, models)) = backend_models_rx.recv() => {
+                app.set_backend_models(backend, models);
             }
             Some(catalog) = catalog_rx.recv() => {
                 app.set_model_catalog(catalog);

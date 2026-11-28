@@ -1,5 +1,5 @@
 use crate::ui::app::{App, AppAction};
-use crate::ui::modal::{Modal, ModalAction, ModelEffortModal};
+use crate::ui::modal::{Modal, ModalAction};
 
 impl App {
     pub fn dispatch_modal_action(&mut self, action: ModalAction) -> Option<Option<AppAction>> {
@@ -119,70 +119,7 @@ impl App {
             }
             ModalAction::ExecuteCommand(cmd) => {
                 self.modals.pop();
-                match cmd.as_str() {
-                    "new_tab" => self.request_new_tab(),
-                    "close_tab" => Some(Some(AppAction::CloseTab(self.active_tab_index))),
-                    "select_model" => {
-                        let mut modal =
-                            ModelEffortModal::with_models(self.available_models.clone());
-                        modal.set_opencode_models(self.opencode_models.clone());
-                        let modal = modal.with_initial_selection(
-                            Some(self.active_model_name()),
-                            Some(self.active_effort_name()),
-                        );
-                        self.modals.push(Modal::ModelEffort(modal));
-                        Some(None)
-                    }
-                    "select_mode" => {
-                        self.open_mode_modal(None);
-                        Some(None)
-                    }
-                    "resume_session" => {
-                        self.open_resume_modal(None);
-                        Some(None)
-                    }
-                    "rename_session" => {
-                        self.active_tab_mut().editor.insert_str("/rename ");
-                        self.dirty = true;
-                        Some(None)
-                    }
-                    "view_usage" => {
-                        let tab = self.active_tab();
-                        let modal = if tab.backend == crate::config::BackendKind::OpenCode {
-                            crate::ui::modal::UsageModal::load_opencode_with_service(
-                                self.usage_service.clone(),
-                                &self.active_model_name(),
-                                tab.last_turn_usage,
-                                tab.accumulated_usage,
-                            )
-                            .with_stats_cli(
-                                !self.history.is_in_memory()
-                                    || std::env::var_os("FRONTAL_OPENCODE_BIN").is_some(),
-                            )
-                        } else {
-                            crate::ui::modal::UsageModal::load_with_service(
-                                self.usage_service.clone(),
-                                !self.history.is_in_memory(),
-                            )
-                        };
-                        self.modals.push(Modal::Usage(Box::new(modal)));
-                        Some(None)
-                    }
-                    "toggle_sidebar" => {
-                        self.sidebar_visible = !self.sidebar_visible;
-                        self.dirty = true;
-                        Some(None)
-                    }
-                    "clear" => {
-                        self.clear_active_tab();
-                        Some(None)
-                    }
-                    "quit" => {
-                        self.should_quit = true;
-                        Some(Some(AppAction::Quit))
-                    }
-                    _ => Some(None),
-                }
+                self.dispatch_command_id(&cmd, None)
             }
             ModalAction::None => None,
         }
