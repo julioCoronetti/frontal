@@ -1,3 +1,4 @@
+mod deflate;
 mod image_codec;
 mod media_cache;
 mod platform;
@@ -6,11 +7,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use arboard::Clipboard;
 
+pub use deflate::adler32;
 pub use image_codec::{
-    adler32, crc32_ieee, crc32_update, decode_base64, decode_bmp_to_rgba, encode_rgba_png,
+    crc32_ieee, crc32_update, decode_base64, decode_bmp_to_rgba, encode_rgba_png,
 };
 pub use media_cache::{
     enforce_media_cache_quota, sha256, sha256_hex, MEDIA_CACHE_MAX_BYTES, MEDIA_CACHE_MAX_FILES,
@@ -262,6 +265,9 @@ where
 {
     let file_path = cache_dir.join(file_name);
     if file_path.is_file() {
+        if let Ok(file) = fs::OpenOptions::new().write(true).open(&file_path) {
+            let _ = file.set_modified(SystemTime::now());
+        }
         return Ok(SavedMediaImage {
             path: file_path,
             mime_type,
@@ -272,7 +278,10 @@ where
         .map_err(|e| format!("failed to create media cache dir: {}", e))?;
     let seq = TMP_MEDIA_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp_path = cache_dir.join(format!(".tmp_{}_{}.part", std::process::id(), seq));
-    fs::write(&tmp_path, &bytes).map_err(|e| format!("failed to write cached image: {}", e))?;
+    if let Err(err) = fs::write(&tmp_path, &bytes) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("failed to write cached image: {}", err));
+    }
     if let Err(err) = fs::rename(&tmp_path, &file_path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(format!("failed to finalize cached image: {}", err));

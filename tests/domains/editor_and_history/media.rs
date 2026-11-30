@@ -158,21 +158,28 @@ fn test_sha256_and_media_cache_lru_quota() {
         sha256_hex(b"abc"),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
+    assert_eq!(
+        sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
 
     let temp = TempDirGuard::new("media_cache_lru_quota");
-    let f1 = temp.path().join("img_old.png");
-    let f2 = temp.path().join("img_mid.png");
-    let f3 = temp.path().join("img_new.png");
-    std::fs::write(&f1, vec![1u8; 64]).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    std::fs::write(&f2, vec![2u8; 64]).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    std::fs::write(&f3, vec![3u8; 64]).unwrap();
+    let a = save_encoded_media_dedup(temp.path(), &[1u8; 64], "png", "image/png").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    let b = save_encoded_media_dedup(temp.path(), &[2u8; 64], "png", "image/png").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    let a_hit = save_encoded_media_dedup(temp.path(), &[1u8; 64], "png", "image/png").unwrap();
+    assert_eq!(a.path, a_hit.path);
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    let c = save_encoded_media_dedup(temp.path(), &[3u8; 64], "png", "image/png").unwrap();
 
-    enforce_media_cache_quota(temp.path(), 128, 2, Some(&f3));
-    assert!(!f1.exists());
-    assert!(f2.exists());
-    assert!(f3.exists());
+    enforce_media_cache_quota(temp.path(), 128, 2, Some(&c.path));
+    assert!(a.path.exists(), "LRU hit should keep reused entry");
+    assert!(
+        !b.path.exists(),
+        "least recently used entry should be evicted"
+    );
+    assert!(c.path.exists());
 }
 
 #[test]
