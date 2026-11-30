@@ -33,15 +33,222 @@ pub fn crc32_ieee(data: &[u8]) -> u32 {
     crc32_update(0, data)
 }
 
-pub fn adler32(data: &[u8]) -> u32 {
-    const MOD_ADLER: u32 = 65_521;
-    let mut s1: u32 = 1;
-    let mut s2: u32 = 0;
-    for &byte in data {
-        s1 = (s1 + byte as u32) % MOD_ADLER;
-        s2 = (s2 + s1) % MOD_ADLER;
+const MOD_ADLER: u32 = 65_521;
+
+pub fn adler32_update(state: u32, data: &[u8]) -> u32 {
+    let mut s1 = state & 0xFFFF;
+    let mut s2 = state >> 16;
+    for chunk in data.chunks(5552) {
+        for &byte in chunk {
+            s1 += byte as u32;
+            s2 += s1;
+        }
+        s1 %= MOD_ADLER;
+        s2 %= MOD_ADLER;
     }
     (s2 << 16) | s1
+}
+
+pub fn adler32(data: &[u8]) -> u32 {
+    adler32_update(1, data)
+}
+
+const LEN_BASE: [u16; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
+];
+const LEN_EXTRA: [u8; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: [u16; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u8; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
+];
+
+struct DeflateBitWriter {
+    buf: Vec<u8>,
+    bit_buf: u32,
+    bit_count: u8,
+}
+
+impl DeflateBitWriter {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            buf: Vec::with_capacity(cap),
+            bit_buf: 0,
+            bit_count: 0,
+        }
+    }
+
+    fn write_bits(&mut self, bits: u32, count: u8) {
+        self.bit_buf |= bits << self.bit_count;
+        self.bit_count += count;
+        while self.bit_count >= 8 {
+            self.buf.push(self.bit_buf as u8);
+            self.bit_buf >>= 8;
+            self.bit_count -= 8;
+        }
+    }
+
+    fn write_huffman(&mut self, code: u16, len: u8) {
+        let rev = (code.reverse_bits() >> (16 - len)) as u32;
+        self.write_bits(rev, len);
+    }
+
+    fn write_lit_len(&mut self, sym: u16) {
+        match sym {
+            0..=143 => self.write_huffman(0x30 + sym, 8),
+            144..=255 => self.write_huffman(0x190 + (sym - 144), 9),
+            256..=279 => self.write_huffman(sym - 256, 7),
+            280..=287 => self.write_huffman(0xc0 + (sym - 280), 8),
+            _ => {}
+        }
+    }
+
+    fn write_match(&mut self, length: usize, distance: usize) {
+        let len_u16 = length as u16;
+        let len_idx = if len_u16 == 258 {
+            28
+        } else {
+            LEN_BASE
+                .partition_point(|&b| b <= len_u16)
+                .saturating_sub(1)
+        };
+        self.write_lit_len(257 + len_idx as u16);
+        let extra = LEN_EXTRA[len_idx];
+        if extra > 0 {
+            self.write_bits((len_u16 - LEN_BASE[len_idx]) as u32, extra);
+        }
+
+        let dist_u16 = distance as u16;
+        let dist_idx = DIST_BASE
+            .partition_point(|&b| b <= dist_u16)
+            .saturating_sub(1);
+        self.write_huffman(dist_idx as u16, 5);
+        let d_extra = DIST_EXTRA[dist_idx];
+        if d_extra > 0 {
+            self.write_bits((dist_u16 - DIST_BASE[dist_idx]) as u32, d_extra);
+        }
+    }
+
+    fn finish_bits(&mut self) {
+        if self.bit_count > 0 {
+            self.buf.push(self.bit_buf as u8);
+            self.bit_buf = 0;
+            self.bit_count = 0;
+        }
+    }
+}
+
+#[inline]
+fn filtered_byte_at(rgba: &[u8], row_bytes: usize, stride: usize, pos: usize) -> u8 {
+    let col = pos % stride;
+    if col == 0 {
+        0
+    } else {
+        rgba[(pos / stride) * row_bytes + (col - 1)]
+    }
+}
+
+fn match_len_at(
+    rgba: &[u8],
+    row_bytes: usize,
+    stride: usize,
+    total_len: usize,
+    pos: usize,
+    dist: usize,
+) -> usize {
+    let max_len = (total_len - pos).min(258);
+    let mut len = 0usize;
+    while len < max_len
+        && filtered_byte_at(rgba, row_bytes, stride, pos + len)
+            == filtered_byte_at(rgba, row_bytes, stride, pos + len - dist)
+    {
+        len += 1;
+    }
+    len
+}
+
+fn compress_rgba_zlib(rgba: &[u8], row_bytes: usize, height: usize) -> Vec<u8> {
+    let stride = row_bytes + 1;
+    let total_len = stride * height;
+    let mut adler = 1u32;
+    for row in rgba.chunks_exact(row_bytes) {
+        adler = adler32_update(adler, &[0]);
+        adler = adler32_update(adler, row);
+    }
+
+    let mut writer = DeflateBitWriter::with_capacity((total_len / 2).max(64));
+    writer.buf.push(0x78);
+    writer.buf.push(0x01);
+    writer.write_bits(0b011, 3);
+
+    const HASH_BITS: usize = 12;
+    const HASH_SIZE: usize = 1 << HASH_BITS;
+    let mut head = vec![u32::MAX; HASH_SIZE];
+
+    let hash3 = |pos: usize| -> usize {
+        let b0 = filtered_byte_at(rgba, row_bytes, stride, pos) as usize;
+        let b1 = filtered_byte_at(rgba, row_bytes, stride, pos + 1) as usize;
+        let b2 = filtered_byte_at(rgba, row_bytes, stride, pos + 2) as usize;
+        ((b0 << 10) ^ (b1 << 5) ^ b2) & (HASH_SIZE - 1)
+    };
+
+    let mut pos = 0usize;
+    while pos < total_len {
+        let mut best_len = 0usize;
+        let mut best_dist = 0usize;
+
+        if pos + 3 <= total_len {
+            let candidates = [1usize, 4usize, stride];
+            for dist in candidates {
+                if dist <= pos && dist <= 32_768 {
+                    let len = match_len_at(rgba, row_bytes, stride, total_len, pos, dist);
+                    if len > best_len {
+                        best_len = len;
+                        best_dist = dist;
+                    }
+                }
+            }
+            let h = hash3(pos);
+            let prev = head[h];
+            head[h] = pos as u32;
+            if prev != u32::MAX {
+                let dist = pos - prev as usize;
+                if dist > 0 && dist <= 32_768 && best_len < 258 {
+                    let len = match_len_at(rgba, row_bytes, stride, total_len, pos, dist);
+                    if len > best_len {
+                        best_len = len;
+                        best_dist = dist;
+                    }
+                }
+            }
+        }
+
+        if best_len >= 3 {
+            writer.write_match(best_len, best_dist);
+            let step_end = (pos + best_len).min(total_len.saturating_sub(2));
+            let mut p = pos + 1;
+            while p < step_end {
+                head[hash3(p)] = p as u32;
+                p += 1;
+            }
+            pos += best_len;
+        } else {
+            let byte = filtered_byte_at(rgba, row_bytes, stride, pos);
+            writer.write_lit_len(byte as u16);
+            pos += 1;
+        }
+    }
+
+    writer.write_lit_len(256);
+    writer.finish_bits();
+    writer.buf.extend_from_slice(&adler.to_be_bytes());
+    writer.buf
 }
 
 fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
@@ -73,25 +280,7 @@ pub fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, 
         ));
     }
 
-    let mut filtered = Vec::with_capacity((row_bytes + 1) * (height as usize));
-    for row in rgba.chunks_exact(row_bytes) {
-        filtered.push(0);
-        filtered.extend_from_slice(row);
-    }
-
-    let mut zlib = Vec::with_capacity(filtered.len() + 64);
-    zlib.push(0x78);
-    zlib.push(0x01);
-    let total_chunks = filtered.len().div_ceil(65_535);
-    for (idx, chunk) in filtered.chunks(65_535).enumerate() {
-        let is_last = idx + 1 == total_chunks;
-        zlib.push(u8::from(is_last));
-        let len = chunk.len() as u16;
-        zlib.extend_from_slice(&len.to_le_bytes());
-        zlib.extend_from_slice(&(!len).to_le_bytes());
-        zlib.extend_from_slice(chunk);
-    }
-    zlib.extend_from_slice(&adler32(&filtered).to_be_bytes());
+    let zlib = compress_rgba_zlib(rgba, row_bytes, height as usize);
 
     let mut ihdr = [0u8; 13];
     ihdr[0..4].copy_from_slice(&width.to_be_bytes());

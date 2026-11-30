@@ -1,10 +1,84 @@
 use frontal::infra::clipboard::{
     adler32, crc32_ieee, crc32_update, decode_base64, decode_bmp_to_rgba, encode_rgba_png,
-    save_encoded_media_dedup, windows_path_to_wsl, SystemClipboard,
+    enforce_media_cache_quota, save_encoded_media_dedup, sha256_hex, windows_path_to_wsl,
+    SystemClipboard,
 };
 use frontal::ui::editor::{extract_pasted_image_path, ExtmarkKind, PromptEditor};
 
 use crate::common::TempDirGuard;
+
+fn inflate_fixed_zlib(zlib: &[u8]) -> Vec<u8> {
+    const LEN_BASE: [u16; 29] = [
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
+        131, 163, 195, 227, 258,
+    ];
+    const LEN_EXTRA: [u8; 29] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+    ];
+    const DIST_BASE: [u16; 30] = [
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+        2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+    ];
+    const DIST_EXTRA: [u8; 30] = [
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12,
+        13, 13,
+    ];
+    let payload = &zlib[2..zlib.len() - 4];
+    let mut bit_pos = 0usize;
+    let read_bits = |pos: &mut usize, count: usize| -> u32 {
+        let mut val = 0u32;
+        for i in 0..count {
+            let b = (payload[*pos / 8] >> (*pos % 8)) & 1;
+            val |= (b as u32) << i;
+            *pos += 1;
+        }
+        val
+    };
+    let read_msb = |pos: &mut usize, count: usize| -> u32 {
+        let mut val = 0u32;
+        for _ in 0..count {
+            let b = (payload[*pos / 8] >> (*pos % 8)) & 1;
+            val = (val << 1) | (b as u32);
+            *pos += 1;
+        }
+        val
+    };
+    assert_eq!(read_bits(&mut bit_pos, 3), 0b011);
+    let mut out = Vec::new();
+    loop {
+        let c7 = read_msb(&mut bit_pos, 7);
+        let sym = if c7 <= 0b001_0111 {
+            256 + c7
+        } else {
+            let c8 = (c7 << 1) | read_msb(&mut bit_pos, 1);
+            if (0x30..=0xBF).contains(&c8) {
+                c8 - 0x30
+            } else if (0xC0..=0xC7).contains(&c8) {
+                280 + (c8 - 0xC0)
+            } else {
+                let c9 = (c8 << 1) | read_msb(&mut bit_pos, 1);
+                144 + (c9 - 0x190)
+            }
+        };
+        if sym < 256 {
+            out.push(sym as u8);
+        } else if sym == 256 {
+            break;
+        } else {
+            let li = (sym - 257) as usize;
+            let len =
+                LEN_BASE[li] as usize + read_bits(&mut bit_pos, LEN_EXTRA[li] as usize) as usize;
+            let di = read_msb(&mut bit_pos, 5) as usize;
+            let dist =
+                DIST_BASE[di] as usize + read_bits(&mut bit_pos, DIST_EXTRA[di] as usize) as usize;
+            for _ in 0..len {
+                let b = out[out.len() - dist];
+                out.push(b);
+            }
+        }
+    }
+    out
+}
 
 #[test]
 fn test_encode_rgba_png_signature_chunks_and_checksums() {
@@ -29,15 +103,13 @@ fn test_encode_rgba_png_signature_chunks_and_checksums() {
     assert_eq!(&png[37..41], b"IDAT");
     let zlib = &png[41..41 + idat_len];
     assert_eq!(&zlib[0..2], &[0x78, 0x01]);
-    assert_eq!(zlib[2], 0x01);
+    assert_eq!(zlib[2] & 0b111, 0b011);
 
     let expected_filtered = vec![
         0, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 128,
     ];
-    let block_len = u16::from_le_bytes(zlib[3..5].try_into().unwrap()) as usize;
-    assert_eq!(block_len, expected_filtered.len());
-    assert_eq!(&zlib[7..7 + block_len], expected_filtered.as_slice());
-    let trailer = u32::from_be_bytes(zlib[7 + block_len..11 + block_len].try_into().unwrap());
+    assert_eq!(inflate_fixed_zlib(zlib), expected_filtered);
+    let trailer = u32::from_be_bytes(zlib[zlib.len() - 4..].try_into().unwrap());
     assert_eq!(trailer, adler32(&expected_filtered));
 
     let idat_crc_off = 41 + idat_len;
@@ -59,12 +131,48 @@ fn test_encode_rgba_png_multiblock_and_validation_guards() {
     assert!(encode_rgba_png(4096, 4096, &[]).is_err());
 
     let large_rgba = vec![42u8; 200 * 200 * 4];
-    let large_png = encode_rgba_png(200, 200, &large_rgba).expect("200x200 should chunk deflate");
+    let large_png = encode_rgba_png(200, 200, &large_rgba).expect("200x200 should compress");
     let idat_len = u32::from_be_bytes(large_png[33..37].try_into().unwrap()) as usize;
     let zlib = &large_png[41..41 + idat_len];
-    assert_eq!(zlib[2], 0x00);
-    let first_block_len = u16::from_le_bytes(zlib[3..5].try_into().unwrap());
-    assert_eq!(first_block_len, u16::MAX);
+    assert_eq!(&zlib[0..2], &[0x78, 0x01]);
+    assert_eq!(zlib[2] & 0b111, 0b011);
+    assert!(
+        idat_len < large_rgba.len() / 20,
+        "uniform 200x200 RGBA should compress >20x, got idat_len={}",
+        idat_len
+    );
+    let inflated = inflate_fixed_zlib(zlib);
+    assert_eq!(inflated.len(), 200 * (200 * 4 + 1));
+    assert_eq!(inflated[0], 0);
+    assert_eq!(inflated[1], 42);
+    assert_eq!(*inflated.last().unwrap(), 42);
+}
+
+#[test]
+fn test_sha256_and_media_cache_lru_quota() {
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+
+    let temp = TempDirGuard::new("media_cache_lru_quota");
+    let f1 = temp.path().join("img_old.png");
+    let f2 = temp.path().join("img_mid.png");
+    let f3 = temp.path().join("img_new.png");
+    std::fs::write(&f1, vec![1u8; 64]).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&f2, vec![2u8; 64]).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&f3, vec![3u8; 64]).unwrap();
+
+    enforce_media_cache_quota(temp.path(), 128, 2, Some(&f3));
+    assert!(!f1.exists());
+    assert!(f2.exists());
+    assert!(f3.exists());
 }
 
 #[test]

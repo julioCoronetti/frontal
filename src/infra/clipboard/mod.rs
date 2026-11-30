@@ -1,4 +1,5 @@
 mod image_codec;
+mod media_cache;
 mod platform;
 
 use std::fs;
@@ -10,6 +11,9 @@ use arboard::Clipboard;
 
 pub use image_codec::{
     adler32, crc32_ieee, crc32_update, decode_base64, decode_bmp_to_rgba, encode_rgba_png,
+};
+pub use media_cache::{
+    enforce_media_cache_quota, sha256, sha256_hex, MEDIA_CACHE_MAX_BYTES, MEDIA_CACHE_MAX_FILES,
 };
 pub use platform::windows_path_to_wsl;
 
@@ -273,6 +277,12 @@ where
         let _ = fs::remove_file(&tmp_path);
         return Err(format!("failed to finalize cached image: {}", err));
     }
+    enforce_media_cache_quota(
+        cache_dir,
+        MEDIA_CACHE_MAX_BYTES,
+        MEDIA_CACHE_MAX_FILES,
+        Some(&file_path),
+    );
     Ok(SavedMediaImage {
         path: file_path,
         mime_type,
@@ -285,8 +295,8 @@ pub fn save_rgba_png_dedup(
     height: u32,
     rgba: &[u8],
 ) -> Result<SavedMediaImage, String> {
-    let hash = crc32_ieee(rgba);
-    let file_name = format!("img_{}x{}_{:08x}.png", width, height, hash);
+    let hash = sha256_hex(rgba);
+    let file_name = format!("img_{}x{}_{}.png", width, height, hash);
     write_atomic_dedup(cache_dir, file_name, "image/png", || {
         encode_rgba_png(width, height, rgba)
     })
@@ -301,8 +311,8 @@ pub fn save_encoded_media_dedup(
     if bytes.is_empty() {
         return Err("image payload is empty".to_string());
     }
-    let hash = crc32_ieee(bytes);
-    let file_name = format!("img_{:08x}_{}.{}", hash, bytes.len(), extension);
+    let hash = sha256_hex(bytes);
+    let file_name = format!("img_{}_{}.{}", hash, bytes.len(), extension);
     write_atomic_dedup(cache_dir, file_name, mime_type, || Ok(bytes.to_vec()))
 }
 
