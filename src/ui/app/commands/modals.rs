@@ -62,6 +62,14 @@ impl App {
                 self.user_config.backend = backend;
                 self.user_config.model = model.clone();
                 self.user_config.effort = effort.clone();
+                let config_to_save = self.user_config.clone();
+                if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                    rt.spawn_blocking(move || {
+                        let _ = crate::infra::config_store::save(&config_to_save);
+                    });
+                } else {
+                    let _ = crate::infra::config_store::save(&config_to_save);
+                }
                 Some(Some(AppAction::RespawnSession {
                     conversation_id: None,
                     model: Some(model),

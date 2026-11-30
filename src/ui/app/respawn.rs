@@ -321,11 +321,20 @@ impl App {
             });
         }
 
-        self.session_manager.set_active_session(new_id.clone());
+        let is_active_tab = tab_idx == self.active_tab_index;
+        if is_active_tab {
+            self.session_manager.set_active_session(new_id.clone());
+        }
         self.tabs[tab_idx].session_id = new_id.clone();
         self.tabs[tab_idx].backend = plan.target_backend;
-        self.tabs[tab_idx].transition_turn(TurnEvent::RespawnReset);
-        self.modals.remove_danger_modal();
+        if plan.is_different_conv {
+            self.tabs[tab_idx].transition_turn(TurnEvent::RespawnReset);
+        } else {
+            self.tabs[tab_idx].transition_turn(TurnEvent::RespawnResetPreserveQueue);
+        }
+        if is_active_tab {
+            self.modals.remove_danger_modal();
+        }
 
         if plan.is_different_conv {
             self.tabs[tab_idx].last_turn_usage = None;
@@ -430,8 +439,17 @@ impl App {
                     .map(|block| block.turn_meta.is_some())
                     .unwrap_or(false);
                 if !has_meta && (snapshot.turns > 0 || snapshot.last.output_tokens > 0) {
-                    let mode = self.active_mode_name();
-                    let model = fallback_model.unwrap_or_else(|| self.active_model_name());
+                    let tab_meta = self
+                        .session_manager
+                        .get_metadata(&self.tabs[tab_idx].session_id);
+                    let mode = tab_meta
+                        .and_then(|m| m.mode.clone())
+                        .unwrap_or_else(|| self.user_config.mode.clone());
+                    let model = fallback_model.unwrap_or_else(|| {
+                        tab_meta
+                            .and_then(|m| m.model.clone())
+                            .unwrap_or_else(|| self.user_config.model.clone())
+                    });
                     let meta = crate::ui::cache::TurnMeta {
                         mode,
                         model,

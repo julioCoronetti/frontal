@@ -195,3 +195,115 @@ fn apply_respawn_outcome_cleans_dormant_metadata_when_tab_closed() {
     assert!(matches!(res, Ok(None)));
     assert!(!app.session_manager.is_dormant(&old_id));
 }
+
+#[test]
+fn apply_respawn_outcome_on_inactive_tab_preserves_active_session_modal_and_meta() {
+    let mut manager = SessionManager::new();
+    let tab0_id = SessionId::new();
+    let tab1_id = SessionId::new();
+    manager.register_mock_session_with_metadata(
+        tab0_id.clone(),
+        Some("conv-0".to_string()),
+        Some("model-tab-0".to_string()),
+        Some("high".to_string()),
+        Some("plan".to_string()),
+    );
+    manager.register_mock_session_with_metadata(
+        tab1_id.clone(),
+        Some("conv-1".to_string()),
+        Some("model-tab-1".to_string()),
+        Some("low".to_string()),
+        Some("fast".to_string()),
+    );
+    let mut app = App::new_isolated(manager, tab0_id.clone());
+    app.add_tab(tab1_id.clone(), None);
+    app.switch_tab(0);
+
+    let (plan, _io) = app.prepare_respawn(None, None, None, None);
+
+    app.switch_tab(1);
+    app.modals.push(crate::ui::modal::Modal::DangerConfirmation(
+        crate::ui::modal::DangerConfirmationModal::new(crate::security::DangerAssessment {
+            category: crate::security::RiskCategory::DestructiveSql,
+            command: "rm -rf /tmp/x".to_string(),
+            target: "/tmp/x".to_string(),
+            warning: "destructive".to_string(),
+            tool_name: "run_command".to_string(),
+            step_index: Some(1),
+        }),
+    ));
+
+    let mut hydrated_cache = crate::ui::cache::RenderCache::new();
+    hydrated_cache.push_historical_assistant_message("hydrated reply");
+    let mut outcome = empty_outcome();
+    outcome.final_model = Some("model-tab-0".to_string());
+    outcome.final_mode = Some("plan".to_string());
+    outcome.hydrated_session = Some(crate::ui::history::HydratedSession {
+        cache: hydrated_cache,
+        hydrated: true,
+        title: None,
+        is_custom_title: false,
+        title_source: crate::infra::history::TitleSource::Default,
+        effort: None,
+        telemetry: Some(crate::infra::history::TelemetrySnapshot {
+            turns: 1,
+            steps: 1,
+            last: crate::protocol::TokenUsage {
+                output_tokens: 42,
+                ..Default::default()
+            },
+            accumulated: crate::protocol::TokenUsage::default(),
+            duration_millis: Some(1500),
+            model: None,
+            context_window: None,
+        }),
+    });
+
+    app.apply_respawn_outcome(plan, outcome)
+        .expect("inactive tab respawn succeeds");
+
+    assert_eq!(app.active_tab_index, 1);
+    assert_eq!(app.session_manager.active_session_id(), Some(&tab1_id));
+    assert!(matches!(
+        app.modals.top(),
+        Some(crate::ui::modal::Modal::DangerConfirmation(_))
+    ));
+    let last_meta = app.tabs[0]
+        .cache
+        .blocks()
+        .iter()
+        .rev()
+        .find_map(|b| b.turn_meta.as_ref())
+        .expect("hydrated turn meta on tab 0");
+    assert_eq!(last_meta.mode, "plan");
+    assert_eq!(last_meta.model, "model-tab-0");
+}
+
+#[test]
+fn apply_respawn_outcome_preserves_queued_prompts_on_same_conversation() {
+    let mut manager = SessionManager::new();
+    let old_id = SessionId::new();
+    manager.register_mock_session_with_metadata(
+        old_id.clone(),
+        Some("conv-same".to_string()),
+        None,
+        None,
+        None,
+    );
+    let mut app = App::new_isolated(manager, old_id);
+
+    let (plan, _io) = app.prepare_respawn(None, None, None, None);
+    app.tabs[0]
+        .queued_prompts
+        .push_back(crate::protocol::PromptPayload::from_text("follow-up"));
+
+    app.apply_respawn_outcome(plan, empty_outcome())
+        .expect("same-conv respawn");
+    assert_eq!(app.tabs[0].queued_prompts.len(), 1);
+    assert_eq!(app.tabs[0].queued_prompts[0].text, "follow-up");
+
+    let (diff_plan, _io2) = app.prepare_respawn(Some("conv-other".to_string()), None, None, None);
+    app.apply_respawn_outcome(diff_plan, empty_outcome())
+        .expect("different-conv respawn");
+    assert!(app.tabs[0].queued_prompts.is_empty());
+}

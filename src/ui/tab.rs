@@ -35,6 +35,7 @@ pub enum TurnEvent {
     ProcessExited,
     StreamError,
     RespawnReset,
+    RespawnResetPreserveQueue,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +213,14 @@ impl TabState {
                 self.pending_danger = None;
                 self.suspended_events.clear();
                 self.queued_prompts.clear();
+                self.in_flight_usage = None;
+                self.last_step_index = None;
+                self.esc_armed_at = None;
+            }
+            TurnEvent::RespawnResetPreserveQueue => {
+                self.turn_state = TurnState::Idle;
+                self.pending_danger = None;
+                self.suspended_events.clear();
                 self.in_flight_usage = None;
                 self.last_step_index = None;
                 self.esc_armed_at = None;

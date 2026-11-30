@@ -295,7 +295,9 @@ impl App {
         } else {
             tab.status_text = String::from("Ready");
         }
-        self.session_manager.set_active_session(new_id);
+        if self.active_tab_index == 0 {
+            self.session_manager.set_active_session(new_id);
+        }
         self.dirty = true;
     }
 
