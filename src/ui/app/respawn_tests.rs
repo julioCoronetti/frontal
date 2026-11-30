@@ -307,3 +307,106 @@ fn apply_respawn_outcome_preserves_queued_prompts_on_same_conversation() {
         .expect("different-conv respawn");
     assert!(app.tabs[0].queued_prompts.is_empty());
 }
+
+#[tokio::test]
+async fn prompt_submitted_during_in_flight_respawn_is_queued_and_dispatched_after_attach() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    for shares_active in [false, true] {
+        let mut manager = SessionManager::new();
+        let old_id = SessionId::new();
+        manager.register_mock_session_with_metadata(
+            old_id.clone(),
+            Some("conv-inflight".to_string()),
+            Some("model-a".to_string()),
+            Some("high".to_string()),
+            Some("fast".to_string()),
+        );
+        let mut app = App::new_isolated(manager, old_id);
+        let (plan, _io) = if shares_active {
+            app.prepare_respawn(None, Some("model-b".to_string()), None, None)
+        } else {
+            app.prepare_respawn(Some("conv-new".to_string()), None, None, None)
+        };
+        assert_eq!(app.tabs[0].pending_spawn_op, Some(plan.token));
+
+        app.active_tab_mut()
+            .editor
+            .insert_str("queued during respawn");
+        let action = app.handle_terminal_event(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )));
+        assert!(action.is_none());
+        assert_eq!(app.tabs[0].queued_prompts.len(), 1);
+        assert_eq!(app.tabs[0].queued_prompts[0].text, "queued during respawn");
+
+        let new_id = app
+            .apply_respawn_outcome(plan, empty_outcome())
+            .expect("apply respawn")
+            .expect("new id");
+        assert!(app.tabs[0].pending_spawn_op.is_none());
+        assert_eq!(app.tabs[0].queued_prompts.len(), 1);
+        app.dispatch_queued_prompt_if_idle(&new_id);
+        assert!(app.tabs[0].queued_prompts.is_empty());
+        assert!(app.tabs[0].is_waiting_for_response());
+        assert_eq!(
+            app.session_manager
+                .get_metadata(&new_id)
+                .and_then(|m| m.last_prompt.as_deref()),
+            Some("queued during respawn")
+        );
+    }
+}
+
+#[tokio::test]
+async fn single_tab_reset_preserves_metadata_and_queues_prompt_until_finish() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    let mut manager = SessionManager::new();
+    let cfg = EngineConfig {
+        backend: BackendKind::OpenCode,
+        model: Some("opencode-model".to_string()),
+        effort: Some("medium".to_string()),
+        mode: Some("plan".to_string()),
+        ..EngineConfig::default()
+    };
+    let (old_id, old_handle) =
+        SessionManager::spawn_engine_detached(cfg.clone(), manager.event_sender())
+            .await
+            .expect("spawn initial opencode");
+    manager.attach_engine(old_id.clone(), old_handle, true);
+    let mut app = App::new_isolated(manager, old_id);
+    app.tabs[0].cache.push_user_message("seed");
+
+    let pending = app
+        .close_or_reset_tab_sync(0)
+        .expect("single-tab reset yields pending");
+    assert_eq!(app.tabs[0].pending_spawn_op, Some(pending.token));
+    assert_eq!(app.active_model_name(), "opencode-model");
+    assert_eq!(app.active_mode_name(), "plan");
+
+    app.active_tab_mut()
+        .editor
+        .insert_str("prompt during reset");
+    let action = app.handle_terminal_event(Event::Key(KeyEvent::new(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+    )));
+    assert!(action.is_none());
+    assert_eq!(app.tabs[0].queued_prompts.len(), 1);
+
+    let (new_id, new_handle) =
+        SessionManager::spawn_engine_detached(cfg, app.session_manager.event_sender())
+            .await
+            .expect("spawn replacement opencode");
+    app.finish_tab_reset(pending, Ok((new_id.clone(), new_handle)));
+    assert!(app.tabs[0].pending_spawn_op.is_none());
+    app.dispatch_queued_prompt_if_idle(&new_id);
+    assert!(app.tabs[0].queued_prompts.is_empty());
+    assert!(app.tabs[0].is_waiting_for_response());
+    app.session_manager
+        .shutdown_all(std::time::Duration::from_millis(50))
+        .await
+        .expect("shutdown");
+}

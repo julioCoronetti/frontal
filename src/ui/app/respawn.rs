@@ -182,6 +182,9 @@ impl App {
             None
         };
 
+        if is_different_conv {
+            self.tabs[tab_idx].queued_prompts.clear();
+        }
         self.tabs[tab_idx].pending_spawn_op = Some(token);
         let plan = RespawnPlan {
             token,
@@ -330,11 +333,7 @@ impl App {
         self.tabs[tab_idx].pending_spawn_op = None;
         self.tabs[tab_idx].session_id = new_id.clone();
         self.tabs[tab_idx].backend = plan.target_backend;
-        if plan.is_different_conv {
-            self.tabs[tab_idx].transition_turn(TurnEvent::RespawnReset);
-        } else {
-            self.tabs[tab_idx].transition_turn(TurnEvent::RespawnResetPreserveQueue);
-        }
+        self.tabs[tab_idx].transition_turn(TurnEvent::RespawnResetPreserveQueue);
         if is_active_tab {
             self.modals.remove_danger_modal();
         }
