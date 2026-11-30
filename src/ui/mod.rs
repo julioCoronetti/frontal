@@ -37,7 +37,7 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
         .get_engine_config(app.active_session_id());
     crate::infra::backends::BackendRegistry::spawn_model_discovery(
         engine_config,
-        backend_models_tx,
+        backend_models_tx.clone(),
     );
 
     let (catalog_tx, mut catalog_rx) = tokio::sync::mpsc::channel(1);
@@ -256,6 +256,10 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     app.flush_pending_engine_prompts();
+                    if app.take_model_discovery_retry() {
+                        let cfg = app.session_manager.get_engine_config(app.active_session_id());
+                        crate::infra::backends::BackendRegistry::spawn_model_discovery(cfg, backend_models_tx.clone());
+                    }
                 }
             }
             maybe_envelope = app.session_manager.recv() => {

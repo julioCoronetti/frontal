@@ -76,6 +76,7 @@ impl App {
             modal.set_query(q);
         }
         self.modals.push(Modal::ModelEffort(modal));
+        self.request_model_discovery_if_incomplete();
         self.dirty = true;
     }
 

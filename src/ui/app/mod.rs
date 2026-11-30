@@ -78,6 +78,8 @@ pub struct App {
     pub cwd_display: String,
     pub backend_models:
         std::collections::BTreeMap<crate::config::BackendKind, Vec<(String, String)>>,
+    pub(crate) backend_models_discovered: std::collections::BTreeSet<crate::config::BackendKind>,
+    pub(crate) model_discovery_retry_pending: bool,
     pub model_catalog: crate::model_catalog::ModelCatalog,
     pub user_config: crate::config::UserConfig,
     pub sidebar_visible: bool,
@@ -157,6 +159,8 @@ impl App {
             usage_service: crate::infra::usage::UsageService::new(),
             cwd_display,
             backend_models,
+            backend_models_discovered: std::collections::BTreeSet::new(),
+            model_discovery_retry_pending: false,
             model_catalog: crate::model_catalog::ModelCatalog::default(),
             user_config,
             sidebar_visible: true,
@@ -206,6 +210,8 @@ impl App {
             usage_service: crate::infra::usage::UsageService::new(),
             cwd_display,
             backend_models,
+            backend_models_discovered: std::collections::BTreeSet::new(),
+            model_discovery_retry_pending: false,
             model_catalog: crate::model_catalog::ModelCatalog::default(),
             user_config: crate::config::UserConfig::new_isolated(),
             sidebar_visible: true,
@@ -286,7 +292,27 @@ impl App {
         backend: crate::config::BackendKind,
         models: Vec<(String, String)>,
     ) {
-        self.backend_models.insert(backend, models);
+        if models.is_empty() {
+            return;
+        }
+        self.backend_models_discovered.insert(backend);
+        self.backend_models.insert(backend, models.clone());
+        for modal in &mut self.modals.stack {
+            if let crate::ui::modal::Modal::ModelEffort(m) = modal {
+                m.set_backend_models(backend, models.clone());
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub fn request_model_discovery_if_incomplete(&mut self) {
+        if self.backend_models_discovered.len() < crate::config::BackendKind::ALL.len() {
+            self.model_discovery_retry_pending = true;
+        }
+    }
+
+    pub fn take_model_discovery_retry(&mut self) -> bool {
+        std::mem::take(&mut self.model_discovery_retry_pending)
     }
 
     pub fn models_for_backend(&self, backend: crate::config::BackendKind) -> &[(String, String)] {

@@ -1,6 +1,7 @@
 mod history_resume;
 mod modals;
 mod mode_commands;
+mod model_discovery;
 mod model_effort;
 mod respawn_regression;
 mod resume;
