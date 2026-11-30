@@ -141,7 +141,7 @@ pub fn parse_opencode_models_output(raw: &str) -> Vec<(String, String)> {
 pub async fn fetch_opencode_models(bin: &Path) -> Vec<(String, String)> {
     let bin_owned = bin.to_path_buf();
     let Ok(Ok(output)) = tokio::task::spawn_blocking(move || {
-        run_opencode_command_with_bin(&bin_owned, &["models"], Duration::from_secs(3))
+        run_opencode_command_with_bin(&bin_owned, &["models"], Duration::from_secs(10))
     })
     .await
     else {

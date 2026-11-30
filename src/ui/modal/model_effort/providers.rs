@@ -218,19 +218,22 @@ impl super::ModelEffortModal {
             .get(self.selected_effort_idx)
             .cloned();
 
-        let efforts: Vec<String> = target_backend
-            .supported_efforts()
-            .iter()
-            .map(|effort| effort.to_string())
-            .collect();
-        let items: Vec<ModelItem> = raw
-            .into_iter()
-            .map(|(id, _name)| ModelItem {
-                name: crate::ui::labels::model_display_name(&id),
-                id,
-                supported_efforts: efforts.clone(),
-            })
-            .collect();
+        let items: Vec<ModelItem> = if !target_backend.descriptor().requires_qualified_model() {
+            Self::normalize_catalog(raw)
+        } else {
+            let efforts: Vec<String> = target_backend
+                .supported_efforts()
+                .iter()
+                .map(|effort| effort.to_string())
+                .collect();
+            raw.into_iter()
+                .map(|(id, _name)| ModelItem {
+                    name: crate::ui::labels::model_display_name(&id),
+                    id,
+                    supported_efforts: efforts.clone(),
+                })
+                .collect()
+        };
         self.pools.insert(target_backend, items);
         self.rebuild_providers();
 

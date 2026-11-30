@@ -32,7 +32,7 @@ fn test_model_effort_selector_two_step_flow() {
     assert_eq!(
         act,
         ModalAction::SelectModelEffort {
-            model: "gemini-4-argon".to_string(),
+            model: "gemini-4-carbon".to_string(),
             effort: "high".to_string(),
         }
     );

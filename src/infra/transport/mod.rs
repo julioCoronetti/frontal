@@ -127,28 +127,40 @@ impl EngineConfig {
     pub fn default_fallback_models() -> Vec<(String, String)> {
         vec![
             (
-                "gemini-3.8-flash-high".to_string(),
-                "Gemini 3.8 Flash (High)".to_string(),
+                "gemini-4-neon-high".to_string(),
+                "Gemini 4 Neon (High)".to_string(),
             ),
             (
-                "gemini-3.8-flash-medium".to_string(),
-                "Gemini 3.8 Flash (Medium)".to_string(),
+                "gemini-4-neon-medium".to_string(),
+                "Gemini 4 Neon (Medium)".to_string(),
             ),
             (
-                "gemini-3.8-flash-low".to_string(),
-                "Gemini 3.8 Flash (Low)".to_string(),
+                "gemini-4-neon-low".to_string(),
+                "Gemini 4 Neon (Low)".to_string(),
             ),
             (
-                "gemini-4-argon-high".to_string(),
-                "Gemini 4 Argon (High)".to_string(),
+                "gemini-4-carbon-high".to_string(),
+                "Gemini 4 Carbon (High)".to_string(),
             ),
             (
-                "gemini-4-argon-medium".to_string(),
-                "Gemini 4 Argon (Medium)".to_string(),
+                "gemini-4-carbon-medium".to_string(),
+                "Gemini 4 Carbon (Medium)".to_string(),
             ),
             (
-                "gemini-4-argon-low".to_string(),
-                "Gemini 4 Argon (Low)".to_string(),
+                "gemini-4-carbon-low".to_string(),
+                "Gemini 4 Carbon (Low)".to_string(),
+            ),
+            (
+                "gemini-4-hydrogen-high".to_string(),
+                "Gemini 4 Hydrogen (High)".to_string(),
+            ),
+            (
+                "gemini-4-hydrogen-medium".to_string(),
+                "Gemini 4 Hydrogen (Medium)".to_string(),
+            ),
+            (
+                "gemini-4-hydrogen-low".to_string(),
+                "Gemini 4 Hydrogen (Low)".to_string(),
             ),
             (
                 "claude-opus-5-5-high".to_string(),
@@ -165,17 +177,7 @@ impl EngineConfig {
         ]
     }
 
-    pub async fn fetch_available_models(agy_bin: &Path) -> Vec<(String, String)> {
-        let bin_owned = agy_bin.to_path_buf();
-        let Ok(Ok(output)) = tokio::task::spawn_blocking(move || {
-            opencode::run_opencode_command_with_bin(&bin_owned, &["models"], Duration::from_secs(3))
-        })
-        .await
-        else {
-            return Self::default_fallback_models();
-        };
-
-        let text = String::from_utf8_lossy(&output);
+    pub fn parse_agy_models_output(text: &str) -> Vec<(String, String)> {
         let mut models = Vec::new();
         for line in text.lines() {
             let cleaned = strip_ansi(line);
@@ -206,11 +208,24 @@ impl EngineConfig {
                 }
             }
         }
-        if models.is_empty() {
-            Self::default_fallback_models()
-        } else {
-            models
-        }
+        models
+    }
+
+    pub async fn fetch_available_models(agy_bin: &Path) -> Vec<(String, String)> {
+        let bin_owned = agy_bin.to_path_buf();
+        let Ok(Ok(output)) = tokio::task::spawn_blocking(move || {
+            opencode::run_opencode_command_with_bin(
+                &bin_owned,
+                &["models"],
+                Duration::from_secs(10),
+            )
+        })
+        .await
+        else {
+            return Vec::new();
+        };
+
+        Self::parse_agy_models_output(&String::from_utf8_lossy(&output))
     }
 
     pub fn split_model_effort(model: &str) -> (&str, Option<&str>) {
