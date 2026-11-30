@@ -1,4 +1,8 @@
+use frontal::protocol::{SessionId, StreamEvent};
+use frontal::security::{DangerAssessment, RiskCategory};
 use frontal::ui::cache::{BlockKind, RenderCache};
+use frontal::ui::editor::PromptEditor;
+use frontal::ui::tab::{TabState, MAX_SUSPENDED_EVENTS};
 
 fn populate_large_session(cache: &mut RenderCache, turns: usize) {
     for i in 0..turns {
@@ -165,4 +169,105 @@ fn test_scale_baseline_thought_streaming_and_consolidate() {
     let steady_before = cache.cache_misses();
     cache.ensure_visual_lines(80);
     assert_eq!(cache.cache_misses() - steady_before, 0);
+}
+
+#[test]
+fn test_scale_baseline_coalesced_and_incremental_markdown_parse() {
+    let mut cache = RenderCache::new();
+    let paragraph_count = 80usize;
+    let mut total_bytes = 0usize;
+
+    let parses_before = cache.markdown_parse_count();
+    let bytes_before = cache.markdown_parsed_bytes();
+
+    for i in 0..paragraph_count {
+        let para = format!(
+            "Paragraph {} with structured **markdown** and `inline_code_{}` to measure incremental prefix freezing.\n\n",
+            i, i
+        );
+        total_bytes += para.len();
+        cache.append_streaming_delta(BlockKind::Assistant, &para);
+        cache.ensure_visual_lines(80);
+    }
+
+    let parsed_bytes_stream = cache.markdown_parsed_bytes() - bytes_before;
+    assert!(
+        parsed_bytes_stream < (total_bytes as u64) * 4,
+        "Expected linear O(M) incremental parsing (< 4x total bytes = {}), got {}",
+        total_bytes * 4,
+        parsed_bytes_stream
+    );
+
+    let burst_parses_before = cache.markdown_parse_count();
+    for i in 0..200 {
+        cache.append_streaming_delta(BlockKind::Assistant, &format!(" tok_{}", i));
+    }
+    cache.ensure_visual_lines(80);
+    let burst_parses = cache.markdown_parse_count() - burst_parses_before;
+    assert!(
+        burst_parses <= 2,
+        "Expected coalesced burst to parse at most 2 times (freeze + tail), got {}",
+        burst_parses
+    );
+    assert!(cache.markdown_parse_count() > parses_before);
+}
+
+#[test]
+fn test_scale_baseline_prefix_sum_lookup_and_memory_retention_bounds() {
+    let mut cache = RenderCache::new();
+    populate_large_session(&mut cache, 450);
+
+    for w in [120u16, 80, 40, 80, 120] {
+        let total = cache.ensure_visual_lines(w);
+        assert_eq!(cache.total_lines(), total);
+        assert_eq!(cache.l2_cached_width(), w);
+        assert_eq!(cache.l2_cached_block_count(), cache.blocks_count());
+        assert_eq!(cache.total_highlighter_checkpoints(), 0);
+        assert!(cache.block_index_at_line(0).is_some());
+        assert!(cache.block_index_at_line(total / 2).is_some());
+        assert!(cache.block_index_at_line(total - 1).is_some());
+        assert!(cache.block_index_at_line(total).is_none());
+    }
+
+    let mut editor = PromptEditor::new();
+    editor.insert_paste("l1\nl2\nl3\nl4\nl5\nl6\nl7");
+    editor.insert_str(" hello world across multiple words");
+    let rev_initial = editor.revision();
+
+    for _ in 0..100 {
+        let lines = editor.cached_visual_line_count(80);
+        let _ = editor.cached_visual_cursor_position(80);
+        let _ = editor.cached_text(80);
+        assert!(lines >= 1);
+    }
+    assert_eq!(editor.layout_recompute_count(), 1);
+
+    for _ in 0..50 {
+        let _ = editor.cached_visual_line_count(40);
+    }
+    assert_eq!(editor.layout_recompute_count(), 2);
+
+    editor.insert_char('!');
+    assert_ne!(editor.revision(), rev_initial);
+    let _ = editor.cached_visual_line_count(40);
+    assert_eq!(editor.layout_recompute_count(), 3);
+
+    let mut tab = TabState::new(SessionId::new(), "Tab 1".to_string());
+    tab.pending_danger = Some(DangerAssessment {
+        category: RiskCategory::RecursiveDeletion,
+        command: "rm -rf /".to_string(),
+        target: "/".to_string(),
+        warning: "test".to_string(),
+        tool_name: "run_command".to_string(),
+        step_index: Some(1),
+    });
+    for _ in 0..(MAX_SUSPENDED_EVENTS + 200) {
+        tab.apply_stream_event(
+            &StreamEvent::Result(Default::default()),
+            "Agent",
+            "test-model",
+            true,
+        );
+    }
+    assert_eq!(tab.suspended_events.len(), MAX_SUSPENDED_EVENTS);
 }
