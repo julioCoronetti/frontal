@@ -1,7 +1,7 @@
 # Frontal Architecture Roadmap (Target 10/10) & 10-Bump Audit Protocol
 
 **Baseline:** `develop` (`11f512e`, v0.21.0, nota **5.5 / 10**) vs `main` (`2b7dc80`, v0.21.0, nota **4.8 / 10**)  
-**Estado atual:** `develop` (`f0d1a4b`, v0.21.0, Fases 0–4 concluídas, nota **9.5 / 10**; contrato normativo em [`ARCHITECTURE.md`](../../ARCHITECTURE.md))  
+**Estado atual:** `develop` (v0.21.0, Fases 0–5 concluídas, nota **9.8 / 10**; contrato normativo em [`ARCHITECTURE.md`](../../ARCHITECTURE.md))  
 **Escopo:** Plano de consolidação estrutural, escalabilidade, otimização 60 FPS, desenvolvimento paralelo via `git worktree` e protocolo recorrente de auditoria a cada 10 bumps/atualizações.  
 **Parte 2 (Apontamentos e Pendências por Fase):** [`architecture_audit_findings.md`](./architecture_audit_findings.md)
 
@@ -119,7 +119,7 @@ A premissa original é **tecnicamente sólida e não requer reescrita**. A eros�
 
 ---
 
-### Fase 5 — Consolidação Final (Alvo 10/10), `ARCHITECTURE.md` & Fluxo Paralelo (`git worktree`) *(Planejada)*
+### Fase 5 — Consolidação Final (Alvo 10/10), `ARCHITECTURE.md` & Fluxo Paralelo (`git worktree`) *(Concluída)*
 *Fecha o último residual técnico, abre margem nos arquivos no teto de 500 linhas e habilita desenvolvimento paralelo sem atrito.*
 
 1. **Contrato arquitetural canônico (`ARCHITECTURE.md`):** *(entregue na documentação pré-Fase 5)*
