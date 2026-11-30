@@ -192,7 +192,9 @@ impl App {
         };
 
         if let Some((cursor_x, cursor_y)) = self.render_input(frame, input_area) {
-            frame.set_cursor_position((cursor_x, cursor_y));
+            if self.modals.is_empty() {
+                frame.set_cursor_position((cursor_x, cursor_y));
+            }
         }
 
         let meta_area = Rect {

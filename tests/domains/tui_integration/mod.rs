@@ -3,6 +3,7 @@ mod input_and_events;
 mod input_tail;
 mod interrupt;
 mod media;
+mod modal_cursor;
 mod rendering;
 mod rendering_tail;
 mod tab_bar_rendering;
