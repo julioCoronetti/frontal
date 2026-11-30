@@ -2,6 +2,7 @@ use frontal::protocol::{SessionId, StreamEvent};
 use frontal::security::{DangerAssessment, RiskCategory};
 use frontal::ui::cache::{BlockKind, RenderCache};
 use frontal::ui::editor::PromptEditor;
+use frontal::ui::highlight::MAX_CHECKPOINTS_PER_HIGHLIGHTER;
 use frontal::ui::tab::{TabState, MAX_SUSPENDED_EVENTS};
 
 fn populate_large_session(cache: &mut RenderCache, turns: usize) {
@@ -223,10 +224,20 @@ fn test_scale_baseline_prefix_sum_lookup_and_memory_retention_bounds() {
         assert_eq!(cache.l2_cached_width(), w);
         assert_eq!(cache.l2_cached_block_count(), cache.blocks_count());
         assert_eq!(cache.total_highlighter_checkpoints(), 0);
-        assert!(cache.block_index_at_line(0).is_some());
-        assert!(cache.block_index_at_line(total / 2).is_some());
-        assert!(cache.block_index_at_line(total - 1).is_some());
-        assert!(cache.block_index_at_line(total).is_none());
+        assert_eq!(cache.block_index_at_line(0), Some((0, 0)));
+        let (q1_blk, _) = cache.block_index_at_line(total / 4).unwrap();
+        let (mid_blk, _) = cache.block_index_at_line(total / 2).unwrap();
+        let (q3_blk, _) = cache.block_index_at_line((total * 3) / 4).unwrap();
+        let (last_blk, _) = cache.block_index_at_line(total - 1).unwrap();
+        assert!(0 < q1_blk && q1_blk < mid_blk && mid_blk < q3_blk && q3_blk < last_blk);
+        assert_eq!(last_blk, cache.blocks_count() - 1);
+        assert_eq!(cache.block_index_at_line(total), None);
+        let full = cache.visible_slice(0, total);
+        let mid_off = total / 2;
+        assert_eq!(
+            cache.visible_slice(mid_off, 10),
+            full[mid_off..mid_off + 10]
+        );
     }
 
     let mut editor = PromptEditor::new();
@@ -270,4 +281,39 @@ fn test_scale_baseline_prefix_sum_lookup_and_memory_retention_bounds() {
         );
     }
     assert_eq!(tab.suspended_events.len(), MAX_SUSPENDED_EVENTS);
+}
+
+#[test]
+fn test_scale_baseline_highlighter_cap_and_reference_link_consolidation() {
+    let mut cache = RenderCache::new();
+    let mut code = String::from("```rust\n");
+    for i in 0..600 {
+        code.push_str(&format!("let v_{} = {};\n", i, i));
+    }
+    cache.append_streaming_delta(BlockKind::Assistant, &code);
+    cache.ensure_visual_lines(80);
+    assert_eq!(
+        cache.total_highlighter_checkpoints(),
+        MAX_CHECKPOINTS_PER_HIGHLIGHTER
+    );
+
+    cache.consolidate_active_turn(None);
+    assert_eq!(cache.total_highlighter_checkpoints(), 0);
+
+    let mut link_cache = RenderCache::new();
+    link_cache.append_streaming_delta(
+        BlockKind::Assistant,
+        "See [Frontal Docs][ref] for details.\n\nMiddle paragraph.\n\n",
+    );
+    link_cache.ensure_visual_lines(80);
+    link_cache.append_streaming_delta(BlockKind::Assistant, "[ref]: https://example.com/frontal\n");
+    link_cache.consolidate_active_turn(None);
+    let total = link_cache.ensure_visual_lines(80);
+    let rendered = link_cache.extract_text_range(0, 0, total.saturating_sub(1), 200);
+    assert!(rendered.contains("Frontal Docs"));
+    assert!(
+        !rendered.contains("[ref]"),
+        "Reference link should resolve on consolidation, got: {}",
+        rendered
+    );
 }
