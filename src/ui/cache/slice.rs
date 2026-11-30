@@ -56,6 +56,22 @@ impl RenderCache {
         self.blocks.len()
     }
 
+    pub fn l2_cached_block_count(&self) -> usize {
+        self.l2_cache.len()
+    }
+
+    pub fn l2_cached_width(&self) -> u16 {
+        self.last_width
+    }
+
+    pub fn total_highlighter_checkpoints(&self) -> usize {
+        self.blocks
+            .iter()
+            .flat_map(|b| b.code_highlighters.iter())
+            .map(|hl| hl.checkpoints_count())
+            .sum()
+    }
+
     pub fn extract_text_range(
         &self,
         start_line: usize,

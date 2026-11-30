@@ -6,6 +6,8 @@ use syntect::highlighting::{
 };
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
+pub const MAX_CHECKPOINTS_PER_HIGHLIGHTER: usize = 512;
+
 pub static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
 pub static THEME: LazyLock<Theme> = LazyLock::new(|| {
     let ts = ThemeSet::load_defaults();
@@ -132,12 +134,14 @@ impl IncrementalCodeHighlighter {
                         ));
                     }
                 }
-                self.checkpoints.push(LineCheckpoint {
-                    line_content: line_str.to_string(),
-                    parse_state: current_parse.clone(),
-                    highlight_state: current_highlight.clone(),
-                    spans: line_spans.clone(),
-                });
+                if self.checkpoints.len() < MAX_CHECKPOINTS_PER_HIGHLIGHTER {
+                    self.checkpoints.push(LineCheckpoint {
+                        line_content: line_str.to_string(),
+                        parse_state: current_parse.clone(),
+                        highlight_state: current_highlight.clone(),
+                        spans: line_spans.clone(),
+                    });
+                }
                 result.push(line_spans);
             } else {
                 let mut temp_parse = current_parse.clone();

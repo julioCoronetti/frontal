@@ -8,6 +8,8 @@ use crate::ui::viewport::ConversationViewport;
 
 pub const INTERRUPT_ARM_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 
+pub const MAX_SUSPENDED_EVENTS: usize = 512;
+
 static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,6 +227,9 @@ impl TabState {
         is_active: bool,
     ) -> Option<StreamOutcome> {
         if self.pending_danger.is_some() {
+            if self.suspended_events.len() >= MAX_SUSPENDED_EVENTS {
+                self.suspended_events.remove(0);
+            }
             self.suspended_events.push(event.clone());
             return None;
         }

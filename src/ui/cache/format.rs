@@ -165,7 +165,10 @@ pub fn wrap_text_utf8(text: &str, max_width: usize) -> Vec<String> {
 impl RenderCache {
     pub fn ensure_visual_lines(&mut self, width: u16) -> usize {
         let safe_width = width.max(1);
-        self.last_width = safe_width;
+        if self.last_width != safe_width {
+            self.l2_cache.clear();
+            self.last_width = safe_width;
+        }
         let mut total = 0;
         let mut metrics = ParseMetrics::default();
         self.cumulative_lines.clear();
@@ -199,6 +202,7 @@ impl RenderCache {
             self.cumulative_lines.push(total);
         }
 
+        self.l2_cache.retain(|_, entry| entry.width == safe_width);
         self.markdown_parse_count += metrics.parse_count;
         self.markdown_parsed_bytes += metrics.parsed_bytes;
 
@@ -228,11 +232,16 @@ impl RenderCache {
                 let content_width = (width as usize).saturating_sub(margin_cols);
                 let lines = if block.consolidated {
                     finalize_assistant_ast(block, metrics);
-                    render_segments_to_lines(
+                    let rendered = render_segments_to_lines(
                         block.markdown_ast.as_ref().unwrap(),
                         content_width,
                         &mut block.code_highlighters,
-                    )
+                    );
+                    if !block.code_highlighters.is_empty() {
+                        block.code_highlighters.clear();
+                        block.code_highlighters.shrink_to_fit();
+                    }
+                    rendered
                 } else {
                     render_assistant_streaming_lines(block, content_width, metrics)
                 };
