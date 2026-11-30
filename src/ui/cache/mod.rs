@@ -52,15 +52,23 @@ pub struct MessageBlock {
 }
 
 #[derive(Clone, Debug)]
+pub enum LineExtractMeta {
+    Metadata,
+    Text { prefix_cols: usize, text: String },
+}
+
+#[derive(Clone, Debug)]
 pub struct CachedBlockLines {
     pub width: u16,
     pub revision: u64,
     pub lines: Vec<ratatui::text::Line<'static>>,
+    pub extract_meta: Vec<LineExtractMeta>,
 }
 
 pub struct RenderCache {
     blocks: Vec<MessageBlock>,
     l2_cache: HashMap<u64, CachedBlockLines>,
+    cumulative_lines: Vec<usize>,
     next_block_id: u64,
     cache_hits: u64,
     cache_misses: u64,
@@ -75,6 +83,7 @@ impl RenderCache {
         Self {
             blocks: Vec::new(),
             l2_cache: HashMap::new(),
+            cumulative_lines: Vec::new(),
             next_block_id: 1,
             cache_hits: 0,
             cache_misses: 0,
@@ -315,24 +324,12 @@ impl RenderCache {
     }
 
     pub fn toggle_collapsible_at_line(&mut self, target_line: usize) -> Option<u64> {
-        let mut current = 0;
-        for block in &mut self.blocks {
-            let count = self
-                .l2_cache
-                .get(&block.id)
-                .map(|e| e.lines.len())
-                .unwrap_or(0);
-            if target_line >= current && target_line < current + count {
-                if target_line == current
-                    && matches!(block.kind, BlockKind::Tool { .. } | BlockKind::Thought)
-                {
-                    block.collapsed = !block.collapsed;
-                    block.revision += 1;
-                    return Some(block.id);
-                }
-                return None;
-            }
-            current += count;
+        let (idx, local_line) = self.block_index_at_line(target_line)?;
+        let block = self.blocks.get_mut(idx)?;
+        if local_line == 0 && matches!(block.kind, BlockKind::Tool { .. } | BlockKind::Thought) {
+            block.collapsed = !block.collapsed;
+            block.revision += 1;
+            return Some(block.id);
         }
         None
     }
@@ -457,6 +454,7 @@ impl RenderCache {
     pub fn clear(&mut self) {
         self.blocks.clear();
         self.l2_cache.clear();
+        self.cumulative_lines.clear();
         self.unconsolidated_count = 0;
     }
 }

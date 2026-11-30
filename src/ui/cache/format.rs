@@ -6,7 +6,7 @@ use crate::ui::cache::streaming::{
     finalize_assistant_ast, render_assistant_streaming_lines, ParseMetrics,
 };
 use crate::ui::cache::user_format::format_user_block_lines;
-use crate::ui::cache::{BlockKind, CachedBlockLines, MessageBlock, RenderCache};
+use crate::ui::cache::{BlockKind, CachedBlockLines, LineExtractMeta, MessageBlock, RenderCache};
 use crate::ui::markdown::render_segments_to_lines;
 use crate::ui::theme::{ACCENT_HIGHLIGHT, ACCENT_PRIMARY, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
 
@@ -167,8 +167,9 @@ impl RenderCache {
         let safe_width = width.max(1);
         self.last_width = safe_width;
         let mut total = 0;
-
         let mut metrics = ParseMetrics::default();
+        self.cumulative_lines.clear();
+        self.cumulative_lines.reserve(self.blocks.len());
 
         for block in &mut self.blocks {
             let hit = if let Some(entry) = self.l2_cache.get(&block.id) {
@@ -182,7 +183,8 @@ impl RenderCache {
                 total += self.l2_cache.get(&block.id).unwrap().lines.len();
             } else {
                 self.cache_misses += 1;
-                let generated_lines = Self::format_block_lines(block, safe_width, &mut metrics);
+                let (generated_lines, extract_meta) =
+                    Self::format_block_lines(block, safe_width, &mut metrics);
                 total += generated_lines.len();
                 self.l2_cache.insert(
                     block.id,
@@ -190,9 +192,11 @@ impl RenderCache {
                         width: safe_width,
                         revision: block.revision,
                         lines: generated_lines,
+                        extract_meta,
                     },
                 );
             }
+            self.cumulative_lines.push(total);
         }
 
         self.markdown_parse_count += metrics.parse_count;
@@ -205,15 +209,23 @@ impl RenderCache {
         block: &mut MessageBlock,
         width: u16,
         metrics: &mut ParseMetrics,
-    ) -> Vec<Line<'static>> {
+    ) -> (Vec<Line<'static>>, Vec<LineExtractMeta>) {
         let mut result = Vec::new();
+        let mut extract_meta = Vec::new();
         let margin = if width > 4 { "  " } else { "" };
+        let margin_cols = margin.len();
+        let blank_meta = || LineExtractMeta::Text {
+            prefix_cols: 0,
+            text: String::new(),
+        };
         match &block.kind {
             BlockKind::User => {
-                result.extend(format_user_block_lines(&block.content, width));
+                let (lines, meta) = format_user_block_lines(&block.content, width);
+                result.extend(lines);
+                extract_meta.extend(meta);
             }
             BlockKind::Assistant => {
-                let content_width = (width as usize).saturating_sub(margin.len());
+                let content_width = (width as usize).saturating_sub(margin_cols);
                 let lines = if block.consolidated {
                     finalize_assistant_ast(block, metrics);
                     render_segments_to_lines(
@@ -225,7 +237,13 @@ impl RenderCache {
                     render_assistant_streaming_lines(block, content_width, metrics)
                 };
                 for line in lines {
+                    let plain: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                    let is_blank = line.spans.iter().all(|s| s.content.is_empty());
                     result.push(with_left_margin(margin, line.spans));
+                    extract_meta.push(LineExtractMeta::Text {
+                        prefix_cols: if is_blank { 0 } else { margin_cols },
+                        text: plain.trim_end().to_string(),
+                    });
                 }
                 if block.consolidated {
                     if let Some(meta) = &block.turn_meta {
@@ -246,16 +264,23 @@ impl RenderCache {
                                 }
                             }
                         }
+                        let meta_text = meta_parts.join(" · ");
                         result.push(Line::from(""));
+                        extract_meta.push(blank_meta());
                         result.push(with_left_margin(
                             margin,
                             vec![Span::styled(
-                                meta_parts.join(" · "),
+                                meta_text.clone(),
                                 Style::default().fg(TEXT_MUTED),
                             )],
                         ));
+                        extract_meta.push(LineExtractMeta::Text {
+                            prefix_cols: margin_cols,
+                            text: meta_text,
+                        });
                     }
                     result.push(Line::from(""));
+                    extract_meta.push(blank_meta());
                 }
             }
             BlockKind::Thought => {
@@ -264,17 +289,21 @@ impl RenderCache {
                         margin,
                         vec![Span::styled("+ Thought", Style::default().fg(TEXT_MUTED))],
                     ));
+                    extract_meta.push(LineExtractMeta::Metadata);
                 } else {
                     result.push(with_left_margin(
                         margin,
                         vec![Span::styled("- Thought", Style::default().fg(TEXT_MUTED))],
                     ));
+                    extract_meta.push(LineExtractMeta::Metadata);
                     result.push(Line::from(""));
+                    extract_meta.push(blank_meta());
                     let wrapped = wrap_text_utf8(
                         &block.content,
-                        (width as usize).saturating_sub(4 + margin.len()),
+                        (width as usize).saturating_sub(4 + margin_cols),
                     );
                     for row in wrapped {
+                        let text = row.trim_end().to_string();
                         result.push(with_left_margin(
                             margin,
                             vec![
@@ -287,13 +316,18 @@ impl RenderCache {
                                 ),
                             ],
                         ));
+                        extract_meta.push(LineExtractMeta::Text {
+                            prefix_cols: margin_cols + 2,
+                            text,
+                        });
                     }
                 }
                 result.push(Line::from(""));
+                extract_meta.push(blank_meta());
             }
             BlockKind::Tool { name, state } => {
                 let max_args_len =
-                    (width as usize).saturating_sub(name.chars().count() + 25 + margin.len());
+                    (width as usize).saturating_sub(name.chars().count() + 25 + margin_cols);
                 let clean_args = block
                     .tool_args
                     .as_deref()
@@ -364,13 +398,15 @@ impl RenderCache {
                     }
                 }
                 result.push(with_left_margin(margin, header_spans));
+                extract_meta.push(LineExtractMeta::Metadata);
 
                 if !block.collapsed && !block.content.is_empty() {
                     let wrapped = wrap_text_utf8(
                         &block.content,
-                        (width as usize).saturating_sub(4 + margin.len()),
+                        (width as usize).saturating_sub(4 + margin_cols),
                     );
                     for row in wrapped {
+                        let text = row.trim_end().to_string();
                         let text_style = if matches!(state, StepState::Error) {
                             Style::default().fg(Color::LightRed)
                         } else {
@@ -383,17 +419,27 @@ impl RenderCache {
                                 Span::styled(row, text_style),
                             ],
                         ));
+                        extract_meta.push(LineExtractMeta::Text {
+                            prefix_cols: margin_cols + 2,
+                            text,
+                        });
                     }
                 }
                 result.push(Line::from(""));
+                extract_meta.push(blank_meta());
             }
             BlockKind::Error => {
                 let wrapped = wrap_text_utf8(
                     &block.content,
-                    (width as usize).saturating_sub(9 + margin.len()),
+                    (width as usize).saturating_sub(9 + margin_cols),
                 );
                 for (i, row) in wrapped.into_iter().enumerate() {
-                    let prefix = if i == 0 { "● Error: " } else { "│ " };
+                    let text = row.trim_end().to_string();
+                    let (prefix, extra_cols) = if i == 0 {
+                        ("● Error: ", 9)
+                    } else {
+                        ("│ ", 2)
+                    };
                     result.push(with_left_margin(
                         margin,
                         vec![
@@ -404,8 +450,13 @@ impl RenderCache {
                             Span::styled(row, Style::default().fg(Color::LightRed)),
                         ],
                     ));
+                    extract_meta.push(LineExtractMeta::Text {
+                        prefix_cols: margin_cols + extra_cols,
+                        text,
+                    });
                 }
                 result.push(Line::from(""));
+                extract_meta.push(blank_meta());
             }
             BlockKind::Interrupted => {
                 result.push(with_left_margin(
@@ -415,9 +466,14 @@ impl RenderCache {
                         Style::default().fg(TEXT_MUTED),
                     )],
                 ));
+                extract_meta.push(LineExtractMeta::Text {
+                    prefix_cols: margin_cols,
+                    text: block.content.trim_end().to_string(),
+                });
                 result.push(Line::from(""));
+                extract_meta.push(blank_meta());
             }
         }
-        result
+        (result, extract_meta)
     }
 }

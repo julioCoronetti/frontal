@@ -1,38 +1,47 @@
 use ratatui::text::Line;
 
-use crate::ui::cache::RenderCache;
+use crate::ui::cache::{LineExtractMeta, RenderCache};
 
 impl RenderCache {
-    pub fn visible_slice(&self, offset: usize, count: usize) -> Vec<Line<'static>> {
-        let mut lines = Vec::new();
-        let mut current_idx = 0;
-        let end_idx = offset.saturating_add(count);
+    pub fn block_index_at_line(&self, target_line: usize) -> Option<(usize, usize)> {
+        let idx = self
+            .cumulative_lines
+            .partition_point(|&end| end <= target_line);
+        if idx >= self.blocks.len() || idx >= self.cumulative_lines.len() {
+            return None;
+        }
+        let block_start = if idx == 0 {
+            0
+        } else {
+            self.cumulative_lines[idx - 1]
+        };
+        Some((idx, target_line - block_start))
+    }
 
-        for block in &self.blocks {
-            if let Some(cached) = self.l2_cache.get(&block.id) {
-                for line in &cached.lines {
-                    if current_idx >= offset && current_idx < end_idx {
-                        lines.push(line.clone());
-                    }
-                    current_idx += 1;
-                    if current_idx >= end_idx {
-                        return lines;
-                    }
+    pub fn visible_slice(&self, offset: usize, count: usize) -> Vec<Line<'static>> {
+        if count == 0 {
+            return Vec::new();
+        }
+        let Some((mut idx, mut local_start)) = self.block_index_at_line(offset) else {
+            return Vec::new();
+        };
+        let mut lines = Vec::with_capacity(count);
+        while idx < self.blocks.len() && lines.len() < count {
+            if let Some(cached) = self.l2_cache.get(&self.blocks[idx].id) {
+                if local_start < cached.lines.len() {
+                    let remaining = count - lines.len();
+                    let take_end = (local_start + remaining).min(cached.lines.len());
+                    lines.extend(cached.lines[local_start..take_end].iter().cloned());
                 }
             }
+            idx += 1;
+            local_start = 0;
         }
-
         lines
     }
 
     pub fn total_lines(&self) -> usize {
-        let mut sum = 0;
-        for block in &self.blocks {
-            if let Some(cached) = self.l2_cache.get(&block.id) {
-                sum += cached.lines.len();
-            }
-        }
-        sum
+        self.cumulative_lines.last().copied().unwrap_or(0)
     }
 
     pub fn cache_hits(&self) -> u64 {
@@ -61,114 +70,51 @@ impl RenderCache {
                 (start_line, start_col, end_line, end_col)
             };
 
-        let has_margin = self.last_width > 4;
+        let Some((mut idx, mut local_start)) = self.block_index_at_line(s_line) else {
+            return String::new();
+        };
+
         let mut extracted = Vec::new();
-        let mut current = 0usize;
-        for block in &self.blocks {
-            let Some(cached) = self.l2_cache.get(&block.id) else {
-                continue;
-            };
-            if current > e_line {
-                break;
-            }
-            let block_len = cached.lines.len();
-            if current + block_len <= s_line {
-                current += block_len;
-                continue;
-            }
-            let local_start = s_line.saturating_sub(current);
-            for (offset, line) in cached.lines[local_start..].iter().enumerate() {
-                let l = current + local_start + offset;
-                if l > e_line {
-                    break;
-                }
-                let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-                let trimmed = text.trim_end();
-                let (stripped, prefix_len) = match &block.kind {
-                    crate::ui::cache::BlockKind::Assistant => {
-                        if has_margin {
-                            if let Some(rest) = trimmed.strip_prefix("  ") {
-                                (rest, 2)
-                            } else {
-                                (trimmed, 0)
-                            }
-                        } else {
-                            (trimmed, 0)
-                        }
-                    }
-                    crate::ui::cache::BlockKind::User => {
-                        if let Some(rest) = trimmed.strip_prefix("▌ ") {
-                            (rest, 2)
-                        } else if let Some(rest) = trimmed.strip_prefix('▌') {
-                            (rest, 1)
-                        } else {
-                            (trimmed, 0)
-                        }
-                    }
-                    _ => {
-                        if has_margin && trimmed == "  │" {
-                            ("", 4)
-                        } else if trimmed == "│" {
-                            ("", 2)
-                        } else if has_margin && trimmed == "  ● Error:" {
-                            ("", 11)
-                        } else if trimmed == "● Error:" {
-                            ("", 9)
-                        } else if has_margin {
-                            if let Some(rest) = trimmed.strip_prefix("  │ ") {
-                                (rest, 4)
-                            } else if let Some(rest) = trimmed.strip_prefix("  ● Error: ") {
-                                (rest, 11)
-                            } else if let Some(rest) = trimmed.strip_prefix("  ") {
-                                (rest, 2)
-                            } else {
-                                (trimmed, 0)
-                            }
-                        } else if let Some(rest) = trimmed.strip_prefix("│ ") {
-                            (rest, 2)
-                        } else if let Some(rest) = trimmed.strip_prefix("● Error: ") {
-                            (rest, 9)
-                        } else {
-                            (trimmed, 0)
-                        }
-                    }
-                };
+        let mut current_line = s_line;
 
-                if matches!(
-                    block.kind,
-                    crate::ui::cache::BlockKind::Thought | crate::ui::cache::BlockKind::Tool { .. }
-                ) && !trimmed.starts_with("  │")
-                    && !trimmed.starts_with('│')
-                    && is_structural_metadata(stripped)
-                {
-                    continue;
-                }
-
-                if l == s_line || l == e_line {
-                    let chars: Vec<char> = stripped.chars().collect();
-                    let sc = s_col.saturating_sub(prefix_len).min(chars.len());
-                    let ec = if e_col <= prefix_len {
-                        0
-                    } else {
-                        e_col.saturating_sub(prefix_len).min(chars.len())
-                    };
-                    let slice: String = if l == s_line && l == e_line {
-                        if sc <= ec {
-                            chars[sc..ec].iter().collect()
+        while idx < self.blocks.len() && current_line <= e_line {
+            let block = &self.blocks[idx];
+            if let Some(cached) = self.l2_cache.get(&block.id) {
+                for meta in cached.extract_meta.iter().skip(local_start) {
+                    if current_line > e_line {
+                        break;
+                    }
+                    if let LineExtractMeta::Text { prefix_cols, text } = meta {
+                        if current_line == s_line || current_line == e_line {
+                            let chars: Vec<char> = text.chars().collect();
+                            let sc = s_col.saturating_sub(*prefix_cols).min(chars.len());
+                            let ec = if e_col <= *prefix_cols {
+                                0
+                            } else {
+                                e_col.saturating_sub(*prefix_cols).min(chars.len())
+                            };
+                            let slice: String = if current_line == s_line && current_line == e_line
+                            {
+                                if sc <= ec {
+                                    chars[sc..ec].iter().collect()
+                                } else {
+                                    String::new()
+                                }
+                            } else if current_line == s_line {
+                                chars[sc..].iter().collect()
+                            } else {
+                                chars[..ec].iter().collect()
+                            };
+                            extracted.push(slice);
                         } else {
-                            String::new()
+                            extracted.push(text.clone());
                         }
-                    } else if l == s_line {
-                        chars[sc..].iter().collect()
-                    } else {
-                        chars[..ec].iter().collect()
-                    };
-                    extracted.push(slice);
-                } else {
-                    extracted.push(stripped.to_string());
+                    }
+                    current_line += 1;
                 }
             }
-            current += block_len;
+            idx += 1;
+            local_start = 0;
         }
 
         while extracted.last().is_some_and(|s| s.trim().is_empty()) {
@@ -189,9 +135,4 @@ impl RenderCache {
 
         sanitized.join("\n")
     }
-}
-
-fn is_structural_metadata(stripped: &str) -> bool {
-    let check = stripped.trim_start();
-    check.starts_with("+ Thought") || check.starts_with("- Thought") || check.starts_with("● ")
 }

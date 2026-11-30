@@ -2,6 +2,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::ui::cache::format::sanitize_terminal_line;
+use crate::ui::cache::LineExtractMeta;
 use crate::ui::theme::{
     ACCENT_HIGHLIGHT, ACCENT_PRIMARY, ACCENT_RUBY, BG_USER_CONTAINER, TEXT_MUTED, TEXT_PRIMARY,
 };
@@ -131,8 +132,12 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
-pub(crate) fn format_user_block_lines(content: &str, width: u16) -> Vec<Line<'static>> {
+pub(crate) fn format_user_block_lines(
+    content: &str,
+    width: u16,
+) -> (Vec<Line<'static>>, Vec<LineExtractMeta>) {
     let mut result = Vec::new();
+    let mut meta = Vec::new();
     let (body, footer_labels) = split_user_attachment_footer(content);
     let wrapped = wrap_user_body(body, width.saturating_sub(4) as usize);
     let pad_empty = (width as usize).saturating_sub(2);
@@ -158,25 +163,37 @@ pub(crate) fn format_user_block_lines(content: &str, width: u16) -> Vec<Line<'st
             Span::styled(" ".repeat(pad_empty), bg_style),
         ])
     };
+    let blank_user_meta = || LineExtractMeta::Text {
+        prefix_cols: 2,
+        text: String::new(),
+    };
 
     result.push(blank_user_line());
+    meta.push(blank_user_meta());
 
     for row in wrapped {
         let mut spans = Vec::with_capacity(row.len() + 2);
         spans.push(Span::styled("▌ ", bar_style));
         let mut row_len = 0;
+        let mut plain = String::new();
         for (is_marker, seg) in row {
             row_len += seg.chars().count();
+            plain.push_str(&seg);
             let style = if is_marker { marker_style } else { text_style };
             spans.push(Span::styled(seg, style));
         }
         let pad_len = (width as usize).saturating_sub(2 + row_len);
         spans.push(Span::styled(" ".repeat(pad_len), bg_style));
         result.push(Line::from(spans));
+        meta.push(LineExtractMeta::Text {
+            prefix_cols: 2,
+            text: plain.trim_end().to_string(),
+        });
     }
 
     if !footer_labels.is_empty() {
         result.push(blank_user_line());
+        meta.push(blank_user_meta());
         let max_content_w = (width as usize).saturating_sub(2);
         for label in footer_labels {
             let clean_label = sanitize_terminal_line(label);
@@ -186,26 +203,41 @@ pub(crate) fn format_user_block_lines(content: &str, width: u16) -> Vec<Line<'st
                 let label_text = format!(" {}", truncate_chars(&clean_label, avail));
                 let used = 6 + label_text.chars().count();
                 let pad_len = max_content_w.saturating_sub(used);
+                let plain = format!("{}{}", badge, label_text);
                 result.push(Line::from(vec![
                     Span::styled("▌ ", bar_style),
                     Span::styled(badge, badge_style),
                     Span::styled(label_text, muted_style),
                     Span::styled(" ".repeat(pad_len), bg_style),
                 ]));
+                meta.push(LineExtractMeta::Text {
+                    prefix_cols: 2,
+                    text: plain.trim_end().to_string(),
+                });
             } else {
                 let fallback = truncate_chars(&format!("file {}", clean_label), max_content_w);
                 let used = fallback.chars().count();
                 let pad_len = max_content_w.saturating_sub(used);
+                let plain = fallback.clone();
                 result.push(Line::from(vec![
                     Span::styled("▌ ", bar_style),
                     Span::styled(fallback, muted_style),
                     Span::styled(" ".repeat(pad_len), bg_style),
                 ]));
+                meta.push(LineExtractMeta::Text {
+                    prefix_cols: 2,
+                    text: plain.trim_end().to_string(),
+                });
             }
         }
     }
 
     result.push(blank_user_line());
+    meta.push(blank_user_meta());
     result.push(Line::from(""));
-    result
+    meta.push(LineExtractMeta::Text {
+        prefix_cols: 0,
+        text: String::new(),
+    });
+    (result, meta)
 }
