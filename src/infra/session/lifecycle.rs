@@ -6,6 +6,10 @@ use crate::transport::EngineError;
 
 use super::{FrontalEngine, SessionHandle, SessionManager, SessionStatus};
 
+const MAX_PENDING_SESSIONS: usize = 16;
+const MAX_PENDING_ENVELOPES_PER_SESSION: usize = 256;
+const MAX_RECENTLY_DETACHED: usize = 64;
+
 fn prepare_prompt_target<'a>(
     sessions: &'a mut std::collections::HashMap<SessionId, SessionHandle>,
     session_id: &SessionId,
@@ -108,14 +112,56 @@ impl SessionManager {
             self.active_session_id = None;
         }
         self.dormant_metadata.remove(session_id);
+        self.discard_pending_envelopes(session_id);
         self.sessions.remove(session_id).map(|mut handle| {
             handle.metadata.status = SessionStatus::Closed;
             handle
         })
     }
 
+    pub(crate) fn promote_pending_envelopes(&mut self, session_id: &SessionId) {
+        if let Some(queued) = self.pending_envelopes.remove(session_id) {
+            self.pending_session_order.retain(|id| id != session_id);
+            self.ready_envelopes.extend(queued);
+        }
+    }
+
+    pub fn discard_pending_envelopes(&mut self, session_id: &SessionId) {
+        self.pending_envelopes.remove(session_id);
+        self.pending_session_order.retain(|id| id != session_id);
+        self.ready_envelopes
+            .retain(|env| &env.session_id != session_id);
+        if !self.recently_detached.iter().any(|id| id == session_id) {
+            if self.recently_detached.len() >= MAX_RECENTLY_DETACHED {
+                self.recently_detached.pop_front();
+            }
+            self.recently_detached.push_back(session_id.clone());
+        }
+    }
+
+    fn buffer_pending_envelope(&mut self, envelope: SessionEnvelope) {
+        let sid = envelope.session_id.clone();
+        if !self.pending_envelopes.contains_key(&sid) {
+            while self.pending_session_order.len() >= MAX_PENDING_SESSIONS {
+                if let Some(evicted) = self.pending_session_order.pop_front() {
+                    self.pending_envelopes.remove(&evicted);
+                }
+            }
+            self.pending_session_order.push_back(sid.clone());
+        }
+        let queue = self.pending_envelopes.entry(sid).or_default();
+        if queue.len() >= MAX_PENDING_ENVELOPES_PER_SESSION {
+            queue.pop_front();
+        }
+        queue.push_back(envelope);
+    }
+
     pub(crate) fn push_closing_handle(&mut self, mut handle: SessionHandle, grace: Duration) {
         self.closing_tasks.retain(|h| !h.is_finished());
+        let sid = handle.metadata.session_id.clone();
+        if !self.sessions.contains_key(&sid) {
+            self.discard_pending_envelopes(&sid);
+        }
         if handle.engine.is_none() {
             handle.metadata.status = SessionStatus::Closed;
             return;
@@ -177,8 +223,7 @@ impl SessionManager {
         Ok(())
     }
 
-    pub async fn recv(&mut self) -> Option<SessionEnvelope> {
-        let envelope = self.rx.recv().await?;
+    fn apply_envelope_metadata(&mut self, envelope: &SessionEnvelope) {
         if let Some(handle) = self.sessions.get_mut(&envelope.session_id) {
             match &envelope.event {
                 EngineEvent::Stream(ev) => match &**ev {
@@ -241,7 +286,27 @@ impl SessionManager {
                 _ => {}
             }
         }
-        Some(envelope)
+    }
+
+    pub async fn recv(&mut self) -> Option<SessionEnvelope> {
+        if let Some(envelope) = self.ready_envelopes.pop_front() {
+            self.apply_envelope_metadata(&envelope);
+            return Some(envelope);
+        }
+        loop {
+            let envelope = self.rx.recv().await?;
+            if self.sessions.contains_key(&envelope.session_id) {
+                self.apply_envelope_metadata(&envelope);
+                return Some(envelope);
+            }
+            if !self
+                .recently_detached
+                .iter()
+                .any(|id| id == &envelope.session_id)
+            {
+                self.buffer_pending_envelope(envelope);
+            }
+        }
     }
 }
 

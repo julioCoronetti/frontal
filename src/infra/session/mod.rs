@@ -1,7 +1,7 @@
 mod config;
 mod lifecycle;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use tokio::sync::mpsc;
 
@@ -95,6 +95,10 @@ pub struct SessionManager {
     pub(super) dormant_metadata: HashMap<SessionId, (SessionMetadata, SessionConfig)>,
     pub(super) closing_tasks: Vec<tokio::task::JoinHandle<()>>,
     pub(super) active_session_id: Option<SessionId>,
+    pub(super) pending_envelopes: HashMap<SessionId, VecDeque<SessionEnvelope>>,
+    pub(super) pending_session_order: VecDeque<SessionId>,
+    pub(super) ready_envelopes: VecDeque<SessionEnvelope>,
+    pub(super) recently_detached: VecDeque<SessionId>,
     tx: mpsc::Sender<SessionEnvelope>,
     rx: mpsc::Receiver<SessionEnvelope>,
 }
@@ -107,6 +111,10 @@ impl SessionManager {
             dormant_metadata: HashMap::new(),
             closing_tasks: Vec::new(),
             active_session_id: None,
+            pending_envelopes: HashMap::new(),
+            pending_session_order: VecDeque::new(),
+            ready_envelopes: VecDeque::new(),
+            recently_detached: VecDeque::new(),
             tx,
             rx,
         }
@@ -185,9 +193,11 @@ impl SessionManager {
         make_active: bool,
     ) -> SessionId {
         self.dormant_metadata.remove(&session_id);
+        self.recently_detached.retain(|id| id != &session_id);
         if let Some(old_handle) = self.sessions.insert(session_id.clone(), handle) {
             self.push_closing_handle(old_handle, std::time::Duration::from_millis(500));
         }
+        self.promote_pending_envelopes(&session_id);
         if make_active || self.active_session_id.is_none() {
             self.active_session_id = Some(session_id.clone());
         }
