@@ -25,10 +25,10 @@ A nomenclatura interna é padronizada para distinguir claramente entre abstraç�
 
 | Escopo | Símbolo Atual | Novo Símbolo Padronizado | Função e Arquivo Destino |
 | :--- | :--- | :--- | :--- |
-| **Genérico** | `SessionEngine` | `FrontalEngine` | `enum FrontalEngine { Agy, OpenCode, Replay }` em `src/infra/session.rs`. `pub type SessionEngine = FrontalEngine;` mantido como alias. |
+| **Genérico** | *(removido)* | `FrontalEngine` | `enum FrontalEngine { Acp, OpenCode, Replay }` em `src/infra/session/mod.rs` (particionado em `src/infra/session/{mod.rs,config.rs,lifecycle.rs}`). |
 | **Agy** | *(removido)* | `AcpEngine` | Motor persistente em `src/infra/engine/acp/mod.rs`. O transporte `stream-json` legado e seus aliases foram removidos; `BackendKind::Agy` permanece como rótulo do backend. |
 | **OpenCode** | *(Novo)* | `OpenCodeEngine` | Motor por turno em `src/infra/engine/opencode.rs`. |
-| **Genérico** | *(Novo)* | `BackendKind` | `pub enum BackendKind { Agy, OpenCode }` (default `Agy`) em `src/core/config.rs`. |
+| **Genérico** | *(Novo)* | `BackendKind` / `BackendDescriptor` | `pub enum BackendKind { Agy, OpenCode }` (default `Agy`), `BackendDescriptor` e `SessionKey` em `src/core/backend.rs` (re-exportados por `src/core/config.rs`), com adaptadores em `src/infra/backends/{mod.rs,agy.rs,opencode.rs}`. |
 | **Agy** | `parse_stream_line` | `AgyStreamParser` | Decodificador `stream-json` legado em `src/core/protocol/agy.rs`, retido exclusivamente para replay determinístico de fixtures (`FixtureReplayEngine`). |
 | **OpenCode** | *(Novo)* | `OpenCodeStreamParser` | Tradutor de NDJSON do OpenCode em `src/core/protocol/opencode.rs`. |
 | **Agy** | `EngineConfig::default_fallback_models` | *(inalterado)* | Fallback estático de modelos Gemini do Agy em `src/infra/transport/mod.rs`. |
@@ -95,16 +95,16 @@ O contrato canônico é o enum `StreamEvent` definido em `src/core/protocol/even
    - `--auto` evita bloqueio por aprovação de ferramentas em execução não interativa.
    - Se `conversation_id` iniciar com `ses_...`, anexa `["--session", id]`. Omitir `--session` no Turno 1; capturar `sessionID` de qualquer evento subsequente e armazená-lo.
    - Instancia processo com `process_group(0)`, `PR_SET_PDEATHSIG(libc::SIGTERM)` e `stdin` em `Stdio::null()`.
-   - Registra PGID em `ACTIVE_CHILD_PGIDS` no spawn e desregistra imediatamente no reap do processo do turno.
-   - O `Child` pertence à task supervisora do turno; o motor guarda apenas o PGID em `AtomicI32`, evitando mutex mantido através de `wait()`.
+   - Gerencia o PGID exclusivamente via `ProcessGroupGuard` (`src/infra/engine/process.rs`), registrando em `ACTIVE_CHILD_PGIDS` no spawn e desarmando/sinalizando no teardown antes de zerar `active_pgid`.
+   - O `Child` pertence à task supervisora do turno; `interrupt()` lê `active_pgid: AtomicI32` com pareamento `SeqCst` (`pending_interrupt`) e sinaliza via `process::signal_pgid(pgid, libc::SIGINT)`, sem adquirir mutex na thread da UI.
 3. **Término Normal de Turno**:
    - Quando o processo encerra com código `0`, emite `StreamEvent::Result` sintetizado com o `TokenUsage` acumulado do turno (se o stream ainda não emitiu um terminal).
    - **Não emite `EngineEvent::ProcessExited`** em encerramentos normais, mantendo a aba ativa para o próximo turno.
    - `EngineEvent::ProcessExited` é reservado para crashes reais (código não-zero sem recuperação) ou fechamento explícito da aba (`shutdown()`).
    - Saída não-zero sem `StreamEvent::Error` prévio emite `StreamEvent::Error` com a cauda de `stderr`.
 4. **Interrupção e Encerramento**:
-   - `interrupt()`: Envia `libc::killpg(pgid, libc::SIGINT)` e garante um evento terminal (`StreamEvent::Result` com `is_error`) para desbloquear a aba.
-   - `shutdown()`: Envia `killpg(pgid, libc::SIGTERM)` seguido de `SIGKILL`, desregistrando o PGID.
+   - `interrupt()`: Envia `SIGINT` via `crate::infra::engine::process::signal_pgid` (ou arma `pending_interrupt` com `SeqCst`) e garante evento terminal para desbloquear a aba.
+   - `shutdown()`: Delega escalonamento `SIGTERM` -> `SIGKILL` ao `ProcessGroupGuard` / thread OS reaper `"frontal-pgid-reaper"` (`src/infra/engine/process.rs`), desregistrando o PGID.
 5. **Invariante de Não-Bloqueio da Aba**:
    - `StreamEvent::Error` transiciona `SessionStatus::RunningTurn` -> `SessionStatus::Ready` em `SessionManager::recv()` e consolida os blocos parciais ativos no `TabState`.
    - `interrupt()` também restaura `SessionStatus::Ready`.
@@ -132,13 +132,14 @@ O contrato canônico é o enum `StreamEvent` definido em `src/core/protocol/even
 - **Retrocompatibilidade de Ações**: `ModalAction::SelectModelEffort { model, effort }` permanece inalterado; o `backend` selecionado é consultado pelo `App` no estado do modal.
 
 ### C. Modal `/quota` (`UsageModal`)
-- **Inferência Contextual pela Aba Ativa**:
-  - Se a aba ativa for `BackendKind::Agy`: carrega a consulta OAuth do Google (`UsageModal::load`), exibindo cotas do Gemini.
-  - Se a aba ativa for `BackendKind::OpenCode`: carrega `UsageModal::for_opencode` com telemetria local e dispara consulta assíncrona das janelas de cota OpenCode Go (`src/ui/modal/usage/opencode_api.rs`):
+- **Despacho Unificado por Backend (`UsageModal::load_for_backend`):**
+  - Roteado via `BackendRegistry` (`src/infra/backends/`) sobre o serviço instanciado `UsageService` (`src/infra/usage/`), com estado UI-owned em `RefCell` + `mpsc::try_recv` (sem `Mutex`).
+  - Backends sem stats (`BackendKind::Agy`): carrega consulta OAuth do Google via `src/infra/usage/fetch.rs` exibindo cotas do Gemini.
+  - Backends com stats (`BackendKind::OpenCode`, `BackendDescriptor::supports_usage_stats`): exibe telemetria local e dispara consulta assíncrona das janelas de cota OpenCode Go (`src/infra/usage/opencode_api.rs`; `src/ui/modal/usage/{fetch.rs,opencode_api.rs,stats.rs}` são apenas shims de re-export):
     - *Context Window Capacity*: `last_turn_usage.input_tokens + last_turn_usage.cache_read_tokens` sobre `context_window_for_model(model)`. Mede o turno mais recente, nunca o acumulado da sessão.
     - *Prompt Cache Efficiency*: `accumulated_usage.cache_hit_percentage()`.
     - *Session Accumulated Tokens*: `accumulated_usage` do `TabState`.
-  - **Subpágina `Global Usage & Tool Stats`** (`src/ui/modal/usage/{stats.rs,stats_render.rs}`): exibe estatísticas globais agregadas e uso de ferramentas, alternável dentro do modal via `input.rs`.
+  - **Subpágina `Global Usage & Tool Stats`** (`src/infra/usage/stats.rs` + `src/ui/modal/usage/stats_render.rs`): exibe estatísticas globais agregadas e uso de ferramentas, roteadas via `BackendRegistry` e alternáveis via `input.rs`.
 
 ---
 
@@ -167,7 +168,7 @@ Cada fatia altera no máximo 5 arquivos e é validada via `quality_gate.sh`:
   - `src/infra/engine/mod.rs` (registro de PGIDs de subprocessos e re-exports dos motores)
   - `src/infra/engine/acp/` (`AcpEngine`: `coordinator.rs`, `handshake.rs`, `setup.rs`)
   - `src/infra/engine/opencode.rs` (`OpenCodeEngine`)
-  - `src/infra/session.rs` (`FrontalEngine`, despacho em `create_subprocess_session`)
+  - `src/infra/session/{mod.rs,config.rs,lifecycle.rs}` (`FrontalEngine`, despacho via `BackendRegistry::spawn_engine`)
   - `tests/domains/engine_and_session/` (testes de mock de subprocesso por turno e killpg)
 - **Critério de Aceite**: `OpenCodeEngine` executa turnos subsequentes reaproveitando `ses_...` sem fechar a sessão na saída do processo.
 
@@ -186,6 +187,6 @@ Cada fatia altera no máximo 5 arquivos e é validada via `quality_gate.sh`:
 
 - **Persistência**: ao fim de cada turno, os blocos consolidados (`user`, `assistant`, `thought`, `tool`) são gravados em transação atômica na tabela `messages` do `history.db`, com watermark (`persisted_block_id`) por aba para evitar duplicação.
 - **Hidratação (`hydrate_session_blocking`)**: após flush do `history_worker`, resolve em três camadas: (1) transcript JSONL do Agy (`~/.gemini/antigravity-cli/brain/<id>/...`), (2) leitor SQLite direto do OpenCode (`opencode.db` `session_message` via `src/infra/history/opencode/{mod.rs,messages.rs}` e `opencode::load_usage`), e (3) fallback para a tabela `messages` do `history.db` do Frontal.
-- **Backend na retomada**: o `conversation_id` define o motor (`ses_` → OpenCode, UUID → Agy). A sessão estrangeira troca o backend em vez de ser descartada; trocas de modelo sem conversa continuam limpando ids incompatíveis.
+- **Backend na retomada**: resolvido a partir da coluna `backend` persistida no `history.db` (com migração `v1 -> v2` para registros legados) e roteado pelo `BackendRegistry` (`src/infra/backends/`) via `SessionKey` e `BackendDescriptor`, sem heurísticas `ses_` na UI. A sessão estrangeira troca o backend em vez de ser descartada; trocas de modelo sem conversa continuam validando compatibilidade via `BackendRegistry::is_session_compatible`.
 - **Título e Exclusão**: rastreamento explícito de procedência via `TitleSource` (título customizado, resumo do Agy/OpenCode ou tabela `sessions`) e tombstones em `deleted_sessions` para impedir ressurgimento de sessões removidas.
 - **Limite**: conversas Agy iniciadas antes da persistência local dependem do transcript JSONL correspondente; sessões OpenCode preexistentes são recuperadas diretamente via `opencode.db`.

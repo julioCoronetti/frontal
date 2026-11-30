@@ -1,7 +1,7 @@
 # Frontal Architecture Audit Findings & Follow-Up Tracker (Parte 2)
 
-**Documento complementar de:** [`architecture_roadmap.md`](./architecture_roadmap.md)  
-**Última atualização:** Fase 4 implementada e endurecida na `develop` (pós-auditoria Fase 4: 1 `HIGH`, 5 `MEDIUM` e 4 `LOW` remediados; `quality_gate.sh --full` aprovado).  
+**Documento complementar de:** [`architecture_roadmap.md`](./architecture_roadmap.md) e [`ARCHITECTURE.md`](../../ARCHITECTURE.md)  
+**Última atualização:** Auditoria completa de paridade documental concluída após Fase 4 (`f0d1a4b`; `ARCHITECTURE.md` criado na raiz, documentação/wiki/skills sincronizados e Fase 5 planejada; `quality_gate.sh --full` aprovado).  
 **Finalidade:** Registrar apontamentos abertos, débitos parciais e riscos verificados por fase para impedir que itens críticos sejam esquecidos ao avançar para as próximas etapas.
 
 ---
@@ -11,20 +11,21 @@
 | Escopo | Nota | Estado | Resumo Objetivo |
 | :--- | :---: | :--- | :--- |
 | **Fase 0** (Blindagem & Scale Baseline) | **9.8 / 10** | Concluída na Fase 4 | `boundaries.rs` zerou `LEGACY_ALLOWLIST` (0 entradas) e `scale_baseline.rs` valida trabalho real de parse incremental/coalescido, prefix-sum $O(\log B)$, cache do editor e tetos de retenção. |
-| **Fase 1** (Ciclo de Vida & Estado Único) | **9.4 / 10** | Consolidada na Fase 2 | `ProcessGroupGuard` migrado para thread OS reaper dedicada, `#[cfg(not(unix))]` adicionado em `usage/cli.rs`, `self.sessions`/`deleted_ids` e abertura síncrona removidos de `PromptHistory`; restam conexões read-only avulsas e `started_at` não lido. |
+| **Fase 1** (Ciclo de Vida & Estado Único) | **9.6 / 10** | Consolidada | `ProcessGroupGuard` migrado para thread OS reaper dedicada, `#[cfg(not(unix))]` em `usage/cli.rs`, `self.sessions`/`deleted_ids` e abertura síncrona removidos de `PromptHistory`, `TabState::turn_started_at()` lê diretamente de `TurnState`; resta apenas consolidar aberturas SQLite read-only avulsas (Fase 5). |
 | **Fase 2** (Event Loop & Separação de Camadas) | **9.6 / 10** | Concluída | Event loop 100% não bloqueante, `OpToken` em respawns/clipboard, limpeza de `dormant_metadata`, remoção de `Mutex` na UI e no `interrupt`, teardown de `pgid_guard` validado por `pgid` antes de zerar `active_pgid`, startup/histórico sem bloqueio e docs/wiki sincronizados. |
 | **Fase 3** (Contrato Único Multi-Backend) | **9.3 / 10** | Concluída | `BackendDescriptor`/`ModelIdFormat`/`SessionKey` em `src/core/backend.rs`, `BackendAdapter`/`BackendRegistry` unificando spawn, descoberta de modelos, catálogo, histórico externo, deleção isolada por storage e uso/stats; `App::backend_models` e `UsageService` parametrizados por `BackendKind`; migração SQLite v2 com cobertura `0->2`, `1->2` e idempotência; `LEGACY_ALLOWLIST` zerada (0 entradas); `CommandRegistry` unificado com `allows_args`; limpeza de estados mortos em `ModelEffortModal` e remoção de `is_opencode` em `UsageModal`. |
 | **Fase 4** (Otimização 60 FPS & Memória) | **9.6 / 10** | Concluída | Streaming Markdown incremental com congelamento de prefixos seguros (`src/ui/cache/streaming.rs`), `has_unconsolidated_blocks()` $O(1)$, prefix-sum `cumulative_lines` $O(\log B)$, extração clipboard via `LineExtractMeta` L1 sem reverse-parse, alinhamento de rodapé/spinner em `panes.rs`/`mouse.rs`, cache de layout `(revision, width)` e `Arc<HashMap<PasteId, Arc<str>>>` no `PromptEditor`, eviction de `l2_cache`/`code_highlighters`/`suspended_events`, SHA-256 + cota LRU e encoder PNG DEFLATE comprimido em Rust puro. |
-| **Média das Entregas (Fases 0–4)** | **9.5 / 10** | — | Arquitetura geral evoluiu de **5.5/10** -> **7.0/10** -> **9.4/10** -> **9.5/10** (todas as fases do roadmap concluídas; 0 `CRITICAL`/`HIGH`). |
+| **Fase 5** (Consolidação 10/10 & `git worktree`) | — | Planejada | `ARCHITECTURE.md` entregue; pendentes: helper único SQLite read-only em `src/infra/history/`, fatiamento de `process.rs` (499L) e `boundaries.rs` (498L), suporte a `.wiki/` via `--git-common-dir` no `quality_gate.sh` e script de `git worktree`. |
+| **Média das Entregas (Fases 0–4)** | **9.6 / 10** | — | Arquitetura geral evoluiu de **5.5/10** -> **7.0/10** -> **9.4/10** -> **9.6/10** (Fases 0–4 concluídas; 0 `CRITICAL`/`HIGH`). |
 
 ---
 
 ## 2. Apontamentos — Fase 0
 
 - [x] **Cobertura adicional em `tests/domains/architecture/boundaries.rs`** *(resolvida na Fase 2)*:
-  - `has_static_mutex_or_rwlock` (`boundaries.rs:148-173`) agora resolve aliases `type` e `use ... as ...` transitivos (`collect_lock_type_aliases`).
-  - `scan_core_violations` (`boundaries.rs:258-295`) bloqueia `CoreHardcodedStoragePath` (`opencode.db`, `history.db`, `conversation_summaries.db`, `antigravity-oauth-token`, `transcript.jsonl`).
-  - `scan_ui_violations` (`boundaries.rs:308-347`) bloqueia todos os paths de storage acima e `UiWildcardInfraReexport` (`pub use crate::infra::...*`).
+  - `has_static_mutex_or_rwlock` (`boundaries.rs:151-176`) agora resolve aliases `type` e `use ... as ...` transitivos (`collect_lock_type_aliases`).
+  - `scan_core_violations` (`boundaries.rs:261-301`) bloqueia `CoreHardcodedStoragePath` (`opencode.db`, `history.db`, `conversation_summaries.db`, `antigravity-oauth-token`, `transcript.jsonl`).
+  - `scan_ui_violations` (`boundaries.rs:397-441`) bloqueia todos os paths de storage acima e `UiWildcardInfraReexport` (`pub use crate::infra::...*`).
   - `LEGACY_ALLOWLIST` zerada (**0 entradas** — última entrada em `src/ui/app/respawn.rs` eliminada na Fase 3) e regras ampliadas (`UiBackendKindVariantBranch` cobrindo variantes, `BackendKind::parse(...)` e imports agrupados/wildcard, `CoreSesPrefixHeuristic`, `InfraSesPrefixOutsideBackends` e `strip_cfg_test_items` por profundidade de chaves).
 - [x] **Métricas reais de trabalho em `tests/domains/cache_and_markdown/scale_baseline.rs`** *(resolvida na Fase 4)*:
   - Adicionados `test_scale_baseline_coalesced_and_incremental_markdown_parse`, `test_scale_baseline_prefix_sum_lookup_and_memory_retention_bounds` e `test_scale_baseline_highlighter_cap_and_reference_link_consolidation` validando complexidade linear de bytes parseados ($O(M)$), burst coalescido (`<= 2` parses), tuplas exatas `(block_idx, local_line)` e equivalência de `visible_slice` via `block_index_at_line`, retenção exclusiva da largura ativa no `l2_cache`, teto `512` e eviction imediata de `code_highlighters` na consolidação, resolução de reference links cruzando fronteira de congelamento, zero recomputação de layout do `PromptEditor` em repouso e teto `MAX_SUSPENDED_EVENTS` (`512`).
@@ -36,7 +37,7 @@
 ### 3.1 Máquina de Estados `TurnState` (`src/ui/tab.rs`)
 - [x] Eliminar `waiting_for_response` paralelo e derivar `is_waiting_for_response()` de `TurnState::Submitting`.
 - [x] Fechar desvios de `transition_turn` em `stream.rs`, `clear_active_tab`, `close_or_reset_tab` e `cli.rs`, além de tratar `TurnState::Interrupting` em `StreamActivity` e limpar `in_flight_usage` em `TurnCompleted`.
-- [ ] *(Menor)* `TurnState::Streaming { started_at }` (`src/ui/tab.rs`) ainda não é lido externamente (a UI lê `tab.turn_started_at`).
+- [x] `TurnState::Streaming { started_at }` (`src/ui/tab.rs:123-126`) lido diretamente por `TabState::turn_started_at(&self)` (sem campo paralelo `turn_started_at`).
 
 ### 3.2 Centralização SQLite & Split-Brain de Histórico (`src/infra/history/`)
 - [x] Remover `agent_cache: Arc<RwLock<Vec<SessionRecord>>>` da UI (`PromptHistory`), mover para o worker e conectar `HistorySnapshot` (`sessions` + `agent_sessions`) em `resume.rs`, `respawn.rs` e `sessions.rs`.
@@ -48,7 +49,7 @@
 - [x] Eliminar todas as chamadas diretas a `libc::killpg` fora de `src/infra/engine/process.rs` e sinalizar `SIGTERM` na saída natural de `opencode.rs` e `clipboard/platform.rs`.
 - [x] Corrigir `AcpEngine::reconfigure` (`shutting_down = true` apenas após `Self::spawn` bem-sucedido).
 - [x] Eliminar duplicação dos 11 campos entre `SessionConfig` e `EngineConfig` (`SessionConfig(pub EngineConfig)`), usar `default_history_path()` em `App::new` e sincronizar `AGENTS.md` e `README.md`.
-- [x] Endurecer `ProcessGroupGuard::drop` (`src/infra/engine/process.rs:63-148`) com thread OS dedicada `"frontal-pgid-reaper"` + `BinaryHeap` de deadlines (independente do runtime Tokio, com fallback imediato para `SIGKILL` só se falhar envio/spawn) e adicionar `#[cfg(not(unix))]` kill explícito no timeout de `src/infra/usage/cli.rs:24-83`.
+- [x] Endurecer `ProcessGroupGuard::drop` (`src/infra/engine/process.rs:304`) com thread OS dedicada `"frontal-pgid-reaper"` + `BinaryHeap` de deadlines (independente do runtime Tokio, com fallback imediato para `SIGKILL` só se falhar envio/spawn) e adicionar `#[cfg(not(unix))]` kill explícito no timeout de `src/infra/usage/cli.rs:24-83`.
 - [x] *(Corrigido no fechamento da Fase 2)* Atualizar `.agents/docs/structure.md` e `.wiki/Frontal-Architecture.md` (ver item 4.4).
 
 ---
@@ -59,7 +60,7 @@
 - [x] `UserConfig` (`src/core/config.rs`), `ModelCatalog` (`src/core/model_catalog.rs`) e `SessionId::new()` (`src/core/protocol/mod.rs`) puros sem I/O (`std::fs` e `rusqlite` extraídos para `src/infra/config_store.rs` e `src/infra/model_catalog.rs`).
 - [x] `UsageService` instanciado em `src/infra/usage/` (`mod.rs`, `cli.rs`, `fetch.rs`, `opencode_api.rs`, `stats.rs`) + tipos/parsers puros em `src/core/usage/`, removendo `USAGE_CACHE`, `OPENCODE_USAGE_CACHE`, `OPENCODE_STATS_CACHE` e todo I/O/subprocesso/SQLite de `src/ui/modal/usage/`.
 - [x] `FileSearchIndex` (`src/infra/fs_search.rs`) migrado de `RwLock` para `tokio::sync::watch::Receiver`.
-- [x] Todos os 9 braços do `tokio::select!` (`src/ui/mod.rs:77-286`) livres de `.await` inline para `spawn`, `shutdown`, `respawn`, `hydrate`, `send_prompt`, `CopyClipboard` (`arboard` via `spawn_blocking`) e `PasteClipboard`; `AcpEngine::send_prompt` + `prep_worker` (`src/infra/engine/acp/coordinator.rs:423-453`) executando leitura de mídia e Base64 em `spawn_blocking` com `cancel_gen`.
+- [x] Todos os 9 braços do `tokio::select!` (`src/ui/mod.rs:67-299`) livres de `.await` inline para `spawn`, `shutdown`, `respawn`, `hydrate`, `send_prompt`, `CopyClipboard` (`arboard` via `spawn_blocking`) e `PasteClipboard`; `AcpEngine::send_prompt` + `prep_worker` (`src/infra/engine/acp/coordinator.rs:313-420`) executando leitura de mídia e Base64 em `spawn_blocking` com `cancel_gen`.
 
 ### 4.2 Bugs de Concorrência & Cancelamento (`OpToken`) — Corrigidos
 - [x] **Corrigir descarte obsoleto de `RespawnFinished` em `src/ui/mod.rs` (`handle_bg_event`):**
@@ -103,3 +104,16 @@
   - `l2_cache` retém apenas a largura ativa, `code_highlighters` e `frozen_lines` são liberados imediatamente em `consolidate_active_turn_with_meta` (teto de `512` checkpoints por highlighter durante streaming) e `TabState::suspended_events` usa `VecDeque::pop_front` com teto `MAX_SUSPENDED_EVENTS` (`512`).
   - `src/infra/clipboard/media_cache.rs` substitui CRC32 por SHA-256 em Rust puro com renovação de `mtime` em cache hit (LRU real, cota `128 MiB` / `256` arquivos) e limpeza de `.tmp_*.part` em falhas de escrita; `src/infra/clipboard/deflate.rs` isola o encoder PNG DEFLATE Fixed-Huffman LZ77 (mantendo `image_codec.rs` em 284 linhas) com testes de 1x1, payload incompressível, distâncias > 32 KiB e SHA-256 multi-bloco (56 bytes).
   - `.wiki/Frontal-Architecture.md` sincronizada e commitada no espelho `.wiki/`.
+
+---
+
+## 6. Escopo Aberto — Fase 5 (Consolidação 10/10 & `git worktree`)
+
+- [x] **Contrato arquitetural canônico (`ARCHITECTURE.md`):** criado na raiz com regras de camada, invariantes e ADRs 001–006, sincronizado com `AGENTS.md`, `README.md`, `.wiki/Frontal-Architecture.md`, `.agents/docs/multi_harness_architecture.md` e `.agents/skills/frontal-card-lifecycle/SKILL.md`.
+- [ ] **Consolidar aberturas SQLite read-only em `src/infra/history/`:** substituir aberturas ad-hoc em `hydrate.rs`, `messages.rs`, `telemetry.rs`, `agent.rs` e `opencode/mod.rs` por helper único padronizado (`SQLITE_OPEN_READ_ONLY` + `busy_timeout`).
+- [ ] **Abrir margem de linhas em arquivos no teto (`<= 500`):** particionar `src/infra/engine/process.rs` (499 linhas) e `tests/domains/architecture/boundaries.rs` (498 linhas).
+- [ ] **Habilitar fluxo de desenvolvimento paralelo via `git worktree` e CI em `develop`:**
+  - Atualizar `quality_gate.sh` e `wiki_sync.sh` para resolver `.wiki/` via `git rev-parse --git-common-dir` dentro de worktrees.
+  - Criar script leve `.agents/scripts/worktree.sh` (`create`/`list`/`clean`) posicionando worktrees fora da raiz (`../frontal-wt/<branch>`), com `target/` isolado do Cargo.
+  - Expandir `.github/workflows/ci.yml` para `push`/`pull_request` em `main` e `develop` com `concurrency` (`cancel-in-progress: true`), reutilizando `quality_gate.sh --full`.
+  - Opcional: integrar gatilho de auditoria a cada 10 bumps em `card_lifecycle.sh`.

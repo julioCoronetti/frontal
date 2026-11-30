@@ -1,7 +1,8 @@
 # Frontal Architecture Roadmap (Target 10/10) & 10-Bump Audit Protocol
 
 **Baseline:** `develop` (`11f512e`, v0.21.0, nota **5.5 / 10**) vs `main` (`2b7dc80`, v0.21.0, nota **4.8 / 10**)  
-**Escopo:** Plano de consolidação estrutural, escalabilidade e otimização 60 FPS, mais protocolo recorrente de auditoria a cada 10 bumps/atualizações.  
+**Estado atual:** `develop` (`f0d1a4b`, v0.21.0, Fases 0–4 concluídas, nota **9.5 / 10**; contrato normativo em [`ARCHITECTURE.md`](../../ARCHITECTURE.md))  
+**Escopo:** Plano de consolidação estrutural, escalabilidade, otimização 60 FPS, desenvolvimento paralelo via `git worktree` e protocolo recorrente de auditoria a cada 10 bumps/atualizações.  
 **Parte 2 (Apontamentos e Pendências por Fase):** [`architecture_audit_findings.md`](./architecture_audit_findings.md)
 
 ---
@@ -19,7 +20,7 @@ Pela especificação em `README.md` e `.wiki/Frontal-Architecture.md`, o Frontal
 ### Veredito sobre a Premissa
 A premissa original é **tecnicamente sólida e não requer reescrita**. A erosão observada após sucessivas correções decorreu de três lacunas de governança:
 
-- **Teto de 500 linhas sem fiscalização de dependências:** `tests/domains/architecture.rs` verifica limite de linhas, comentários e paridade documental, mas não proíbe violações de direção de dependência (`core` fazendo I/O ou `ui` abrindo SQLite/subprocessos). Com isso, o crescimento forçou fatiamentos horizontais mantendo o acoplamento cruzado.
+- **Teto de 500 linhas sem fiscalização de dependências:** `tests/domains/architecture/` verificava apenas limite de linhas, comentários e paridade documental, sem proibir violações de direção de dependência (`core` fazendo I/O ou `ui` abrindo SQLite/subprocessos). Com isso, o crescimento forçou fatiamentos horizontais mantendo o acoplamento cruzado.
 - **`App: Deref<TabState>` como invariante oficial:** a conveniência sintática de acessar a aba ativa via `Deref` diluiu a fronteira entre estado global do `App` e estado por aba, induzindo triplicação de estado (`App`, `TabState`, `SessionManager`) e regressões entre abas ativas e em background.
 - **Falsa abstração multi-backend:** `FrontalEngine` abstrai apenas o transporte de stream, enquanto catálogo de modelos, modos, effort, prefixo `ses_`, hidratação e quota vazaram como ramificações binárias (`Agy` vs `OpenCode`) por UI, histórico e configuração.
 
@@ -40,7 +41,7 @@ A premissa original é **tecnicamente sólida e não requer reescrita**. A eros�
 ### Fase 0 — Blindagem Mecânica de Fronteiras e Baseline de Escala *(Concluída)*
 *Pré-requisito para evitar novas regressões estruturais durante as refatorações.*
 
-1. **Matriz de fronteiras de camada em `tests/domains/architecture.rs`:**
+1. **Matriz de fronteiras de camada em `tests/domains/architecture/boundaries.rs`:**
    - Proibir em `src/core/**`: `rusqlite`, `tokio::process`, `std::process`, `libc`, `std::fs`, `crate::infra`, `crate::ui`.
    - Proibir em `src/ui/**`: `rusqlite`, `tokio::process`, `std::process`, `libc`, `std::fs`, caminhos hardcoded (`opencode.db`, `transcript.jsonl`), heurísticas `"ses_"` e globais `static` com `Mutex`/`RwLock`.
 2. **Baseline de escala em `tests/domains/cache_and_markdown/`:**
@@ -59,14 +60,14 @@ A premissa original é **tecnicamente sólida e não requer reescrita**. A eros�
    - No `Drop`, nunca executar `sleep` bloqueante em thread Tokio: disparar sinalização imediata não bloqueante ou delegar o escalonamento (`SIGINT` -> `SIGTERM` -> `SIGKILL`) a um reaper assíncrono dedicado.
 2. **Remover `App: Deref<TabState>` e consolidar estado:**
    - Substituir `Deref`/`DerefMut` em `src/ui/app/mod.rs` por acessores explícitos (`active_tab()`, `tab(id)`, `tab_mut(id)`), mantendo `active_tab_index` como única fonte de seleção.
-   - Unificar configuração ativa em `SessionConfig` (fonte única na aba/sessão), tornando `SessionMetadata` uma projeção somente-leitura para persistência e `/resume` (eliminando divergência com `EngineConfig` em `src/infra/session.rs`).
+   - Unificar configuração ativa em `SessionConfig` (fonte única na aba/sessão), tornando `SessionMetadata` uma projeção somente-leitura para persistência e `/resume` (eliminando divergência com `EngineConfig` em `src/infra/session/`).
    - Consolidar os 6 pontos de reset de turno/erro/interrupção (`src/ui/tab.rs`, `src/ui/app/stream.rs`, `modals.rs`, `keyboard.rs`) em uma máquina de estados única `TurnState` via `TabState::transition_turn(...)`, removendo caminhos duplicados de `Interrupt` e `SwitchTab`.
-3. **Centralizar histórico e título no worker WAL (`HistoryService`):**
+3. **Centralizar histórico e título no worker WAL (`PromptHistory` + `HydrationClient`):**
    - Remover conexões SQLite ad-hoc em `src/ui/history.rs` e eliminar caches/conjuntos duplicados na UI (`deleted_ids`, `sessions`, precedências divergentes `>` vs `>=`).
    - Operar a UI por comandos assíncronos e snapshots versionados imutáveis publicados pelo worker; restringir `flush()` estritamente ao shutdown gracioso com timeout limitado.
    - Substituir `ALTER TABLE` avulsos no startup por migrações idempotentes via `PRAGMA user_version` e adicionar índices em `sessions(conversation_id)` e `sessions(created_at)`.
 
-**Critério de pronto:** zero vazamentos em `ACTIVE_CHILD_PGIDS`, zero `Deref<TabState>`, estado único de turno/sessão e histórico acessado exclusivamente via `HistoryService`.
+**Critério de pronto:** zero vazamentos em `ACTIVE_CHILD_PGIDS`, zero `Deref<TabState>`, estado único de turno/sessão e histórico acessado exclusivamente via `PromptHistory` + `HydrationClient`.
 
 ---
 
@@ -76,9 +77,9 @@ A premissa original é **tecnicamente sólida e não requer reescrita**. A eros�
 1. **Extrair I/O de `src/core/` e `src/ui/` para `src/infra/`:**
    - Tornar `UserConfig` (`src/core/config.rs`) e `ModelCatalog` (`src/core/model_catalog.rs`) estruturas puras de domínio (sem `fs::read_to_string`/`save` em `Default` e sem `rusqlite` no `core`).
    - Mover subprocessos (`agy`, `curl`), leitura de token OAuth, queries em `opencode.db`, gestão de PGID e cache de `src/ui/modal/usage/*` para um serviço instanciado em `src/infra/usage/`, eliminando globais estáticos (`USAGE_CACHE`, `OPENCODE_USAGE_CACHE`, `OPENCODE_STATS_CACHE`).
-2. **Operações pesadas fora do `tokio::select!` com `generation_id`:**
+2. **Operações pesadas fora do `tokio::select!` com `OpToken`:**
    - Mover `spawn`, `shutdown`, `respawn`, `send_prompt` (incluindo leitura e codificação Base64 de imagens em `spawn_blocking`), `hydrate` e `quota fetch` para tarefas assíncronas em background (`src/ui/mod.rs`).
-   - Anexar `(tab_id, generation_id)` monotônico a toda operação em background para descartar respostas obsoletas caso o usuário feche a aba ou dispare novo `respawn`/`/model` antes da conclusão.
+   - Anexar `OpToken { tab_id, generation_id }` monotônico a toda operação em background para descartar respostas obsoletas caso o usuário feche a aba ou dispare novo `respawn`/`/model` antes da conclusão.
    - Eliminar aquisições síncronas de `std::sync::RwLock`/`Mutex` e flush síncrono de OSC 52 no loop da UI, trocando por canais ou snapshots `Arc`.
 
 **Critério de pronto:** nenhum `.await` de ciclo de vida de processo ou I/O síncrono dentro dos braços do `tokio::select!`; isolamento total em testes paralelos sem estado global mutável.
@@ -90,12 +91,12 @@ A premissa original é **tecnicamente sólida e não requer reescrita**. A eros�
 
 1. **Descritores em `core` + adaptadores em `infra/backends/`:**
    - Manter em `src/core/backend.rs` apenas identificadores e descritores de dados (`BackendKind`, capacidades, modos, políticas de effort e chave composta `SessionKey { backend, id }`).
-   - Isolar `agy` e `opencode` em `src/infra/backends/{agy,opencode}` sob um registry único responsável por: fábrica de engine, descoberta de catálogo de modelos, mapeamento de mode/effort, hidratação/deleção de histórico e provedor de quota.
+   - Isolar `agy` e `opencode` em `src/infra/backends/{mod.rs,agy.rs,opencode.rs}` sob um registry único responsável por: fábrica de engine, descoberta de catálogo de modelos, mapeamento de mode/effort, hidratação/deleção de histórico e provedor de quota/stats.
 2. **Migração e limpeza de heurísticas:**
    - Executar backfill idempotente no SQLite garantindo a coluna `backend` preenchida em registros legados antes de remover todas as heurísticas de prefixo `ses_` e `/` fora de `infra/backends/`.
    - Unificar registro de comandos e modais (`CommandRegistry`) e remover campos/estados mortos em `ModelEffortModal` (`models`, `ModelEffortStep::SelectEffort`).
 
-**Critério de pronto:** suportar um novo backend exige 1 módulo em `infra/backends/<novo>/` + 1 entrada no registry, sem alterar `ui/`, `core/model_catalog` ou `history/sessions`.
+**Critério de pronto:** suportar um novo backend exige 1 módulo adaptador em `src/infra/backends/<novo>.rs` + registro no `BackendRegistry`, sem alterar `ui/` ou `history/external.rs`.
 
 ---
 
@@ -118,6 +119,25 @@ A premissa original é **tecnicamente sólida e não requer reescrita**. A eros�
 
 ---
 
+### Fase 5 — Consolidação Final (Alvo 10/10), `ARCHITECTURE.md` & Fluxo Paralelo (`git worktree`) *(Planejada)*
+*Fecha o último residual técnico, abre margem nos arquivos no teto de 500 linhas e habilita desenvolvimento paralelo sem atrito.*
+
+1. **Contrato arquitetural canônico (`ARCHITECTURE.md`):** *(entregue na documentação pré-Fase 5)*
+   - Manter [`ARCHITECTURE.md`](../../ARCHITECTURE.md) na raiz como fonte normativa de camadas, invariantes e ADRs (sem duplicar `structure.md` ou `.wiki/Frontal-Architecture.md`).
+2. **Fechamento do residual SQLite read-only (`src/infra/history/`):**
+   - Padronizar/consolidar as aberturas SQLite read-only ad-hoc restantes (`hydrate.rs`, `messages.rs`, `telemetry.rs`, `agent.rs`, `opencode/mod.rs`) atrás de um helper único com flags `SQLITE_OPEN_READ_ONLY` + `busy_timeout` consistente.
+3. **Folga nos arquivos no teto de 500 linhas:**
+   - Fatiar `src/infra/engine/process.rs` (499 linhas) e `tests/domains/architecture/boundaries.rs` (498 linhas) em submódulos coesos para manter folga operacional antes de novas features.
+4. **Infraestrutura de desenvolvimento paralelo (`git worktree`) e CI em `develop`:**
+   - Ajustar `.agents/skills/frontal-quality-gate/scripts/quality_gate.sh` e `wiki_sync.sh` para resolver `.wiki/` via `git rev-parse --git-common-dir` (permitindo validação completa dentro de worktrees sem duplicar o repositório `.wiki/`).
+   - Adicionar script leve de ciclo de vida de worktrees (ex.: `.agents/scripts/worktree.sh` com `create <branch>`, `list`, `clean <branch>`) criando worktrees **fora** da raiz (`../frontal-wt/<branch>`), com `target/` próprio do Cargo e integração disciplinada em `develop`.
+   - Expandir `.github/workflows/ci.yml` para rodar em `push`/`pull_request` sobre `main` e `develop` com `concurrency` (`cancel-in-progress: true`), reutilizando o mesmo `quality_gate.sh --full` sem duplicar regras.
+   - Opcionalmente automatizar o contador de auditoria periódica (a cada 10 bumps) em `card_lifecycle.sh`.
+
+**Critério de pronto:** zero residuais técnicos abertos no tracker, folga `>= 40` linhas nos arquivos críticos, `quality_gate.sh --full` verde dentro de uma worktree paralela e nota consolidada `>= 9.7 / 10`.
+
+---
+
 ## 4. Protocolo de Auditoria Periódica (A Cada 10 Bumps / Releases)
 
 Para evitar que correções incrementais degradem a arquitetura entre entregas, adotar um marco obrigatório a cada **10 atualizações de versão**:
@@ -134,7 +154,7 @@ Critério mínimo de aprovação do marco: **zero achados `CRITICAL` e nota cons
    - Executar `domains::architecture` validando imports proibidos, zero I/O em `core/`, zero SQLite/processos/globais mutáveis em `ui/`.
    - Avaliar se o volume do repositório justifica migrar o crate único para Cargo workspace (`frontal-core`, `frontal-infra`, `frontal-ui`) para bloqueio em tempo de compilação.
 2. **Latência do Event Loop:**
-   - Auditar `src/ui/mod.rs` confirmando zero `.await` inline de spawn/shutdown/respawn/send_prompt no `tokio::select!` e cobertura de `generation_id` em toda nova tarefa assíncrona.
+   - Auditar `src/ui/mod.rs` confirmando zero `.await` inline de spawn/shutdown/respawn/send_prompt no `tokio::select!` e cobertura de `OpToken { tab_id, generation_id }` em toda nova tarefa assíncrona.
 3. **Complexidade e Consumo de Memória:**
    - Executar a suíte de escala (`cache_and_markdown`) validando `visible_slice` $O(\log B)$, parse coalescido no streaming, zero alocações do editor em repouso e teto de memória/disco nos caches.
 4. **Isolamento Multi-Backend:**

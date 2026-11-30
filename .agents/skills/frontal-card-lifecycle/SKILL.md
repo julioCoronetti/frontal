@@ -17,7 +17,7 @@ description: Validates commit messages and trailers, bumps SemVer versions, crea
 
 - Why: <technical justification or root cause>
 - What: <concise summary of structural or behavioral changes>
-- Invariants: <preserved invariants: L1/L2 cache, O(1) TabState Deref, POSIX pgid, etc.>
+- Invariants: <preserved invariants: L1/L2 cache, O(1) TabState indexing, POSIX pgid, etc.>
 
 Refs: #<card_or_issue>
 Card-Status: <In Progress | In Review | Done>
