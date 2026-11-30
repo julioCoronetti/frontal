@@ -26,6 +26,8 @@
 - Isolate test fixtures with `PromptHistory::open_in_memory()` and `SystemClipboard::new_isolated()`.
 
 ## Documentation & Knowledge Index
+- Architectural contract, layer rules, and ADRs: read `ARCHITECTURE.md` before structural changes.
+- Roadmap, 10-bump audit protocol, and open residuals: read `.agents/docs/architecture_roadmap.md` and `.agents/docs/architecture_audit_findings.md`.
 - Session refresh, file line counts, or Project Board #8 lookup: follow `.agents/skills/frontal-context/SKILL.md`.
 - Mid-edit checks, full gate, or parallel codebase audits: follow `.agents/skills/frontal-quality-gate/SKILL.md`.
 - Commits, SemVer bumps, release tags, or closing Board #8 cards: follow `.agents/skills/frontal-card-lifecycle/SKILL.md`.
