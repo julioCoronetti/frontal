@@ -366,3 +366,83 @@ fn test_dialog_select_truncates_narrow_rows_within_width() {
         assert_eq!(row.chars().count(), width as usize);
     }
 }
+
+#[tokio::test]
+async fn test_resume_modal_live_snapshot_boot_rename_and_delete_on_real_sqlite() {
+    use frontal::infra::history::{SessionRecord, TitleSource};
+    use frontal::protocol::SessionId;
+    use frontal::session::SessionManager;
+    use frontal::ui::app::App;
+
+    let dir = crate::common::TempDirGuard::new("resume_live_sqlite");
+    let db_path = dir.path().join("history.db");
+
+    {
+        let mut seed = PromptHistory::open_with_external_dbs(&db_path, None, None).unwrap();
+        seed.record_session(SessionRecord {
+            id: "sess-local-1".to_string(),
+            conversation_id: Some("conv-local-1".to_string()),
+            title: Some("Initial Local Title".to_string()),
+            title_source: TitleSource::Semantic,
+            backend: None,
+            model: None,
+            effort: None,
+            mode: None,
+            created_at: 1_700_000_100,
+        });
+        seed.flush();
+    }
+
+    let missing_ext = dir.path().join("nonexistent_agent.db");
+    let history = PromptHistory::open_with_external_dbs(&db_path, Some(missing_ext), None).unwrap();
+    let mut rx = history.subscribe();
+
+    let mut sm = SessionManager::new();
+    let sid = SessionId::new();
+    sm.register_mock_session(sid.clone());
+    let mut app = App::new_isolated(sm, sid);
+    app.history = history;
+
+    app.open_resume_modal(Some("Local"));
+    app.dirty = false;
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while app.history.snapshot().sessions.is_empty() {
+            let _ = rx.changed().await;
+        }
+    })
+    .await
+    .expect("local sessions published on boot");
+
+    assert!(app.refresh_open_resume_modal());
+    assert!(app.dirty);
+    let Modal::Select(sel) = app.modals.stack.last().unwrap() else {
+        panic!("expected select modal");
+    };
+    assert_eq!(sel.query, "Local");
+    assert!(sel
+        .items
+        .iter()
+        .any(|i| i.id == "conv-local-1" && i.title == "Initial Local Title"));
+
+    app.history.rename_session_with_source(
+        "conv-local-1",
+        "Renamed Live Title",
+        TitleSource::Custom,
+    );
+    assert!(app.refresh_open_resume_modal());
+    let Modal::Select(sel) = app.modals.stack.last().unwrap() else {
+        panic!("expected select modal");
+    };
+    assert!(sel
+        .items
+        .iter()
+        .any(|i| i.id == "conv-local-1" && i.title == "Renamed Live Title"));
+
+    app.history.delete_session("conv-local-1");
+    assert!(app.refresh_open_resume_modal());
+    let Modal::Select(sel) = app.modals.stack.last().unwrap() else {
+        panic!("expected select modal");
+    };
+    assert!(!sel.items.iter().any(|i| i.id == "conv-local-1"));
+}

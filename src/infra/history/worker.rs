@@ -85,6 +85,9 @@ pub(super) fn spawn_history_worker(
         };
         pinned_titles.extend(sync::load_pinned_titles(&bg_conn));
         let mut probed_empty = std::collections::HashSet::new();
+        if !sessions.is_empty() {
+            publish_snapshot(&bg_conn, &deleted_ids, true);
+        }
         if agent_db_path.is_some() || opencode_db_path.is_some() {
             let mut records = external::load_external_sql_conversations(
                 agent_db_path.as_deref(),
@@ -97,8 +100,6 @@ pub(super) fn spawn_history_worker(
                 *guard = records;
             }
             publish_snapshot(&bg_conn, &deleted_ids, true);
-        } else if !sessions.is_empty() {
-            publish_snapshot(&bg_conn, &deleted_ids, false);
         }
         let mut pending_deletes: Vec<thread::JoinHandle<()>> = Vec::new();
         while let Ok(cmd) = rx.recv() {

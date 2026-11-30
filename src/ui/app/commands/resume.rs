@@ -135,10 +135,15 @@ impl App {
         open_ids
     }
 
-    pub fn open_resume_modal(&mut self, initial_query: Option<&str>) {
-        let tab_session_ids: Vec<_> = self.tabs.iter().map(|t| t.session_id.clone()).collect();
-        for sid in tab_session_ids {
-            self.sync_session_to_history(&sid);
+    fn build_resume_modal_items(
+        &mut self,
+        request_refresh: bool,
+    ) -> Vec<crate::ui::modal::SelectItem<ModalAction>> {
+        if request_refresh {
+            let tab_session_ids: Vec<_> = self.tabs.iter().map(|t| t.session_id.clone()).collect();
+            for sid in tab_session_ids {
+                self.sync_session_to_history(&sid);
+            }
         }
 
         let snap = self.history.snapshot();
@@ -155,7 +160,7 @@ impl App {
                 .session_manager
                 .get_metadata(&tab.session_id)
                 .and_then(|m| m.conversation_id.clone());
-            if !tab.custom_title && tab.title_source < TitleSource::Semantic {
+            if request_refresh && !tab.custom_title && tab.title_source < TitleSource::Semantic {
                 if let Some(ref cid) = tab_conv {
                     refresh_cids.push(cid.clone());
                 }
@@ -236,10 +241,12 @@ impl App {
                     }
                 }
             }
-            for cid in refresh_cids {
-                self.history.request_agent_refresh(Some(cid));
+            if request_refresh {
+                for cid in refresh_cids {
+                    self.history.request_agent_refresh(Some(cid));
+                }
+                self.history.request_agent_refresh(None);
             }
-            self.history.request_agent_refresh(None);
         }
         past_sessions.sort_by_key(|a| std::cmp::Reverse(a.created_at));
 
@@ -282,11 +289,59 @@ impl App {
             );
         }
 
+        items
+    }
+
+    pub fn open_resume_modal(&mut self, initial_query: Option<&str>) {
+        let items = self.build_resume_modal_items(true);
         let mut select = crate::ui::modal::DialogSelect::new("Resume Session", items);
         if let Some(q) = initial_query {
             select.query = q.to_string();
         }
         self.modals.push(Modal::Select(select));
         self.dirty = true;
+    }
+
+    pub fn refresh_open_resume_modal(&mut self) -> bool {
+        let has_resume = self
+            .modals
+            .stack
+            .iter()
+            .any(|m| matches!(m, Modal::Select(select) if select.title == "Resume Session"));
+        if !has_resume {
+            return false;
+        }
+        let items = self.build_resume_modal_items(false);
+        for modal in &mut self.modals.stack {
+            if let Modal::Select(select) = modal {
+                if select.title != "Resume Session" {
+                    continue;
+                }
+                let prev_selected_id = select.selected_item().map(|i| i.id.clone());
+                let prev_idx = select.selected_idx;
+                let prev_pending_delete = select.pending_delete.clone();
+                select.items = items.clone();
+                let filtered = select.filtered_indices();
+                if filtered.is_empty() {
+                    select.selected_idx = 0;
+                    select.scroll_offset.set(0);
+                } else if let Some(ref target_id) = prev_selected_id {
+                    if let Some(pos) = filtered
+                        .iter()
+                        .position(|&idx| select.items[idx].id == *target_id)
+                    {
+                        select.selected_idx = pos;
+                    } else {
+                        select.selected_idx = prev_idx.min(filtered.len() - 1);
+                    }
+                } else {
+                    select.selected_idx = prev_idx.min(filtered.len() - 1);
+                }
+                select.pending_delete = prev_pending_delete
+                    .filter(|del_id| select.items.iter().any(|item| item.id == *del_id));
+            }
+        }
+        self.dirty = true;
+        true
     }
 }

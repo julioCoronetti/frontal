@@ -138,6 +138,25 @@ impl PromptHistory {
                 }
             }
         }
+        let optimistic = record.clone();
+        self.snapshot_tx.send_modify(|cur| {
+            let mut sessions = cur.sessions.clone();
+            if let Some(existing) = sessions.iter_mut().find(|s| {
+                s.id == optimistic.id
+                    || (optimistic.conversation_id.is_some()
+                        && s.conversation_id == optimistic.conversation_id)
+            }) {
+                *existing = optimistic.clone();
+            } else {
+                sessions.push(optimistic.clone());
+            }
+            sessions.sort_by_key(|s| std::cmp::Reverse(s.created_at));
+            *cur = std::sync::Arc::new(super::HistorySnapshot {
+                version: cur.version.saturating_add(1),
+                sessions,
+                agent_sessions: cur.agent_sessions.clone(),
+            });
+        });
         if let Some(ref tx) = self.write_tx {
             let _ = tx.send(HistoryCommand::RecordSession(record));
         }
@@ -214,11 +233,29 @@ impl PromptHistory {
             .find(|s| matches_id(s, key, norm))
             .and_then(|s| s.conversation_id.as_deref())
             .filter(|c| !c.trim().is_empty());
-        let target_norm = resolved_cid.unwrap_or(norm);
+        let target_norm = resolved_cid.unwrap_or(norm).to_string();
+        let new_title_owned = trimmed.to_string();
+        self.snapshot_tx.send_modify(|cur| {
+            let mut sessions = cur.sessions.clone();
+            let mut agent_sessions = cur.agent_sessions.clone();
+            for s in sessions.iter_mut().chain(agent_sessions.iter_mut()) {
+                if matches_id(s, key, &target_norm)
+                    && (source == TitleSource::Custom || source.can_override(s.title_source))
+                {
+                    s.title = Some(new_title_owned.clone());
+                    s.title_source = source;
+                }
+            }
+            *cur = std::sync::Arc::new(super::HistorySnapshot {
+                version: cur.version.saturating_add(1),
+                sessions,
+                agent_sessions,
+            });
+        });
         if let Some(ref tx) = self.write_tx {
             let _ = tx.send(HistoryCommand::RenameSession {
-                id: target_norm.to_string(),
-                title: trimmed.to_string(),
+                id: target_norm,
+                title: new_title_owned,
                 source,
             });
         }
@@ -244,10 +281,27 @@ impl PromptHistory {
             mem.publish(snapshot_tx);
             return;
         }
+        let norm_owned = norm.to_string();
+        let title_owned = trimmed.to_string();
+        self.snapshot_tx.send_modify(|cur| {
+            let mut sessions = cur.sessions.clone();
+            let mut agent_sessions = cur.agent_sessions.clone();
+            for s in sessions.iter_mut().chain(agent_sessions.iter_mut()) {
+                if matches_id(s, conv_id, &norm_owned) {
+                    s.title = Some(title_owned.clone());
+                    s.title_source = TitleSource::Custom;
+                }
+            }
+            *cur = std::sync::Arc::new(super::HistorySnapshot {
+                version: cur.version.saturating_add(1),
+                sessions,
+                agent_sessions,
+            });
+        });
         if let Some(ref tx) = self.write_tx {
             let _ = tx.send(HistoryCommand::RenameAgentTitle {
-                conv_id: norm.to_string(),
-                title: trimmed.to_string(),
+                conv_id: norm_owned,
+                title: title_owned,
             });
         }
     }
@@ -313,6 +367,17 @@ impl PromptHistory {
             mem.publish(snapshot_tx);
             return;
         }
+        self.snapshot_tx.send_modify(|cur| {
+            let mut sessions = cur.sessions.clone();
+            let mut agent_sessions = cur.agent_sessions.clone();
+            sessions.retain(|s| !is_deleted_record(s, &keys));
+            agent_sessions.retain(|s| !is_deleted_record(s, &keys));
+            *cur = std::sync::Arc::new(super::HistorySnapshot {
+                version: cur.version.saturating_add(1),
+                sessions,
+                agent_sessions,
+            });
+        });
         if let Some(ref tx) = self.write_tx {
             let _ = tx.send(HistoryCommand::DeleteSession {
                 keys: keys.into_iter().collect(),

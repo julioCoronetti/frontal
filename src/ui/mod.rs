@@ -54,6 +54,7 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
     let (bg_tx, mut bg_rx) = tokio::sync::mpsc::channel::<BgEvent>(16);
     let mut bg_tasks: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
     let (osc52_tx, mut osc52_rx) = tokio::sync::watch::channel::<(u64, String)>((0, String::new()));
+    let mut history_rx = app.history.subscribe();
     let mut applied_osc52_seq: u64 = 0;
     let mut pending_osc52: Option<(u64, String)> = None;
 
@@ -80,6 +81,10 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(()) = osc52_rx.changed() => {
                 sync_osc52_watch(&mut osc52_rx, &mut applied_osc52_seq, &mut pending_osc52, &app.clipboard);
+            }
+            Ok(()) = history_rx.changed() => {
+                let _ = history_rx.borrow_and_update();
+                app.refresh_open_resume_modal();
             }
             maybe_event = event_stream.next() => {
                 if let Some(Ok(event)) = maybe_event {
