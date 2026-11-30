@@ -42,7 +42,11 @@ fn merge_session_record(existing: &SessionRecord, incoming: &mut SessionRecord) 
     }
 }
 
-fn upsert_session_list(sessions: &mut Vec<SessionRecord>, mut incoming: SessionRecord) {
+fn upsert_session_list(
+    sessions: &mut Vec<SessionRecord>,
+    mut incoming: SessionRecord,
+    default_now: bool,
+) {
     let existing_pos = sessions.iter().position(|s| {
         s.id == incoming.id
             || (incoming.conversation_id.is_some()
@@ -53,7 +57,7 @@ fn upsert_session_list(sessions: &mut Vec<SessionRecord>, mut incoming: SessionR
         merge_session_record(&sessions[pos], &mut incoming);
         sessions.remove(pos);
     }
-    if incoming.created_at <= 0 {
+    if default_now && incoming.created_at <= 0 {
         incoming.created_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or(Duration::ZERO)
@@ -126,7 +130,7 @@ impl PromptHistory {
             if is_deleted_record(&record, &mem.deleted_ids) {
                 return;
             }
-            upsert_session_list(&mut mem.sessions, record);
+            upsert_session_list(&mut mem.sessions, record, true);
             mem.publish(snapshot_tx);
             return;
         }
@@ -146,7 +150,7 @@ impl PromptHistory {
         let optimistic = record.clone();
         self.snapshot_tx.send_modify(|cur| {
             let mut sessions = cur.sessions.clone();
-            upsert_session_list(&mut sessions, optimistic.clone());
+            upsert_session_list(&mut sessions, optimistic.clone(), false);
             *cur = std::sync::Arc::new(super::HistorySnapshot {
                 version: cur.version.saturating_add(1),
                 sessions,
