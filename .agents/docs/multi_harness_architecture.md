@@ -95,7 +95,7 @@ O contrato canônico é o enum `StreamEvent` definido em `src/core/protocol/even
    - `--auto` evita bloqueio por aprovação de ferramentas em execução não interativa.
    - Se `conversation_id` iniciar com `ses_...`, anexa `["--session", id]`. Omitir `--session` no Turno 1; capturar `sessionID` de qualquer evento subsequente e armazená-lo.
    - Instancia processo com `process_group(0)`, `PR_SET_PDEATHSIG(libc::SIGTERM)` e `stdin` em `Stdio::null()`.
-   - Gerencia o PGID exclusivamente via `ProcessGroupGuard` (`src/infra/engine/process.rs`), registrando em `ACTIVE_CHILD_PGIDS` no spawn e desarmando/sinalizando no teardown antes de zerar `active_pgid`.
+   - Gerencia o PGID exclusivamente via `ProcessGroupGuard` (`src/infra/engine/process/mod.rs`), registrando em `ACTIVE_CHILD_PGIDS` no spawn e desarmando/sinalizando no teardown antes de zerar `active_pgid`.
    - O `Child` pertence à task supervisora do turno; `interrupt()` lê `active_pgid: AtomicI32` com pareamento `SeqCst` (`pending_interrupt`) e sinaliza via `process::signal_pgid(pgid, libc::SIGINT)`, sem adquirir mutex na thread da UI.
 3. **Término Normal de Turno**:
    - Quando o processo encerra com código `0`, emite `StreamEvent::Result` sintetizado com o `TokenUsage` acumulado do turno (se o stream ainda não emitiu um terminal).
@@ -104,7 +104,7 @@ O contrato canônico é o enum `StreamEvent` definido em `src/core/protocol/even
    - Saída não-zero sem `StreamEvent::Error` prévio emite `StreamEvent::Error` com a cauda de `stderr`.
 4. **Interrupção e Encerramento**:
    - `interrupt()`: Envia `SIGINT` via `crate::infra::engine::process::signal_pgid` (ou arma `pending_interrupt` com `SeqCst`) e garante evento terminal para desbloquear a aba.
-   - `shutdown()`: Delega escalonamento `SIGTERM` -> `SIGKILL` ao `ProcessGroupGuard` / thread OS reaper `"frontal-pgid-reaper"` (`src/infra/engine/process.rs`), desregistrando o PGID.
+   - `shutdown()`: Delega escalonamento `SIGTERM` -> `SIGKILL` ao `ProcessGroupGuard` / thread OS reaper `"frontal-pgid-reaper"` (`src/infra/engine/process/{mod.rs,reaper.rs}`), desregistrando o PGID.
 5. **Invariante de Não-Bloqueio da Aba**:
    - `StreamEvent::Error` transiciona `SessionStatus::RunningTurn` -> `SessionStatus::Ready` em `SessionManager::recv()` e consolida os blocos parciais ativos no `TabState`.
    - `interrupt()` também restaura `SessionStatus::Ready`.

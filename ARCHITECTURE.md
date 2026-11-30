@@ -1,6 +1,6 @@
 # Frontal Architecture Contract & ADRs
 
-**Version:** `0.21.0` | **Status:** Canonical architectural reference (Phases 0–4 consolidated)  
+**Version:** `0.21.0` | **Status:** Canonical architectural reference (Phases 0–5 consolidated)  
 **Companion docs:** [AGENTS.md](./AGENTS.md) (guardrails & commands) · [.agents/docs/structure.md](./.agents/docs/structure.md) (module index) · [.wiki/Frontal-Architecture.md](./.wiki/Frontal-Architecture.md) (narrative overview) · [.agents/docs/architecture_roadmap.md](./.agents/docs/architecture_roadmap.md) (phases & 10-bump audit protocol) · [.agents/docs/architecture_audit_findings.md](./.agents/docs/architecture_audit_findings.md) (living tracker)
 
 ---
@@ -23,7 +23,7 @@ Frontal is a single Cargo crate organized into three strict layers with unidirec
 
 1. **Non-blocking 60 FPS Event Loop (`src/ui/mod.rs`):** Zero inline `.await` for process spawn/shutdown/respawn/hydration/prompt-send/clipboard and zero synchronous disk/SQLite/lock acquisitions inside `tokio::select!`. Background completions are guarded by monotonic `OpToken { tab_id, generation_id }`. Terminal escape writes (OSC 52, sensory notifications) are queued and flushed synchronously with `Terminal::draw` via `TerminalGuard::write_raw_sequences`.
 2. **Single Source of Truth per Tab (`src/ui/tab.rs`, `src/infra/session/`):** `App` accesses tabs via O(1) indexing and explicit `active_tab()` / `active_tab_mut()` / `tab()` / `tab_mut()` accessors (no `Deref<TabState>`, no `std::mem::swap`). Turn lifecycle is governed solely by `TabState::transition_turn` (`TurnState`), and active config is owned by `SessionConfig(pub EngineConfig)`.
-3. **POSIX Process-Group Isolation (`src/infra/engine/process.rs`):** Every child engine or helper subprocess spawns in its own process group (`setpgid(0, 0)`, `PR_SET_PDEATHSIG(libc::SIGTERM)`) owned by `ProcessGroupGuard`. All `killpg` calls are centralized in `process.rs`.
+3. **POSIX Process-Group Isolation (`src/infra/engine/process/`):** Every child engine or helper subprocess spawns in its own process group (`setpgid(0, 0)`, `PR_SET_PDEATHSIG(libc::SIGTERM)`) owned by `ProcessGroupGuard`. All `killpg` calls are centralized in `process/{mod.rs,reaper.rs}`.
 4. **Bounded Memory, Disk & Sublinear Rendering (`src/ui/cache/`, `src/ui/editor/`, `src/infra/clipboard/`):**
    - Streaming Markdown coalesces to at most 1 parse per render frame (60 Hz) with frozen-prefix incremental parsing (`streaming.rs`) and full re-parse on consolidation when reference definitions (`]:`) exist.
    - `has_unconsolidated_blocks()` is $O(1)$; `visible_slice` and mouse hit-testing use `cumulative_lines` prefix-sum in $O(\log B)$; clipboard extraction reads structured `LineExtractMeta` from L1 without visual prefix reverse-parsing.
@@ -42,7 +42,7 @@ Frontal is a single Cargo crate organized into three strict layers with unidirec
 
 ### ADR-002: Dedicated OS Thread PGID Reaper (`frontal-pgid-reaper`)
 - **Context:** Dropping `ProcessGroupGuard` inside Tokio worker threads cannot call blocking `thread::sleep` during `SIGINT -> SIGTERM -> SIGKILL` escalation, and Tokio tasks may not run during runtime teardown.
-- **Decision:** Escalate `SIGTERM -> SIGKILL` deadlines via a dedicated OS thread with a `BinaryHeap` scheduler (`src/infra/engine/process.rs`), falling back to immediate `SIGKILL` only if thread spawn or channel send fails.
+- **Decision:** Escalate `SIGTERM -> SIGKILL` deadlines via a dedicated OS thread with a `BinaryHeap` scheduler (`src/infra/engine/process/reaper.rs`), falling back to immediate `SIGKILL` only if thread spawn or channel send fails.
 
 ### ADR-003: UI-Owned `RefCell` State & `watch`/`mpsc` Snapshots
 - **Context:** Single-threaded Ratatui UI components (`UsageModal`, `PromptEditor`, `FileSearchIndex`, `PromptHistory`) previously acquired `std::sync::Mutex`/`RwLock` on hot render/tick paths.
@@ -57,6 +57,6 @@ Frontal is a single Cargo crate organized into three strict layers with unidirec
 - **Context:** Guardrail prohibits adding crate dependencies to `Cargo.toml` without authorization, while media caching required collision-resistant hashing, bounded disk usage, and compressed PNG output.
 - **Decision:** Implement FIPS 180-4 SHA-256 + `mtime`-renewed LRU eviction (`src/infra/clipboard/media_cache.rs`) and streaming RFC 1950/1951 Fixed-Huffman LZ77 DEFLATE (`src/infra/clipboard/deflate.rs`) in pure Rust with round-trip and NIST vector tests.
 
-### ADR-006: Parallel Development via External `git worktree` (Planned in Phase 5)
+### ADR-006: Parallel Development via External `git worktree`
 - **Context:** Parallel feature or agent development in the same working copy causes file contention and Cargo lock stalls.
-- **Decision:** Place parallel worktrees **outside** the repository root (e.g. `../frontal-wt/<branch>`) so `FileSearchIndex`, `tests/domains/architecture/`, and `git status` remain clean; keep per-worktree Cargo `target/` directories; resolve `.wiki/` read-only via `git rev-parse --git-common-dir` in `quality_gate.sh`, reserving `.wiki/` commits for integration into `develop`.
+- **Decision:** Place parallel worktrees **outside** the repository root via `.agents/scripts/worktree.sh` (e.g. `../frontal-wt/<branch>`) so `FileSearchIndex`, `tests/domains/architecture/`, and `git status` remain clean; keep per-worktree Cargo `target/` directories; resolve `.wiki/` read-only via `git rev-parse --git-common-dir` in `quality_gate.sh`, `wiki_sync.sh`, `bootstrap.sh`, and `card_lifecycle.sh`, reserving `.wiki/` commits for integration into `develop`.
