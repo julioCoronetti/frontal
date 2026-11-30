@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 
 use crate::config::BackendKind;
 
-use super::{SessionRecord, TitleSource};
+use super::{sqlite, SessionRecord, TitleSource};
 
 const AGENT_READ_BUSY_TIMEOUT: Duration = Duration::from_millis(500);
 const AGENT_WRITE_BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
@@ -72,9 +72,7 @@ pub fn query_agent_conversation_title_with_source_at(
     db_path: &Path,
     conv_id: &str,
 ) -> Option<(String, TitleSource)> {
-    let conn =
-        Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    let _ = conn.busy_timeout(AGENT_READ_BUSY_TIMEOUT);
+    let conn = sqlite::open_readonly_with_timeout(db_path, AGENT_READ_BUSY_TIMEOUT)?;
     query_agent_title_from_conn(&conn, conv_id)
 }
 
@@ -107,9 +105,7 @@ pub fn query_agent_conversation_timestamp(conv_id: &str) -> Option<i64> {
 }
 
 pub fn query_agent_conversation_timestamp_at(db_path: &Path, conv_id: &str) -> Option<i64> {
-    let conn =
-        Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    let _ = conn.busy_timeout(AGENT_READ_BUSY_TIMEOUT);
+    let conn = sqlite::open_readonly_with_timeout(db_path, AGENT_READ_BUSY_TIMEOUT)?;
     query_agent_timestamp_from_conn(&conn, conv_id)
 }
 
@@ -131,12 +127,9 @@ pub fn query_agent_summary_at(
     db_path: &Path,
     conv_id: &str,
 ) -> (Option<(String, TitleSource)>, i64) {
-    let Some(conn) =
-        Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
-    else {
+    let Some(conn) = sqlite::open_readonly_with_timeout(db_path, AGENT_READ_BUSY_TIMEOUT) else {
         return (None, 0);
     };
-    let _ = conn.busy_timeout(AGENT_READ_BUSY_TIMEOUT);
     let title = query_agent_title_from_conn(&conn, conv_id);
     let ts = query_agent_timestamp_from_conn(&conn, conv_id).unwrap_or(0);
     (title, ts)
@@ -170,12 +163,9 @@ pub fn load_agent_conversations() -> Vec<SessionRecord> {
 }
 
 pub fn load_agent_conversations_at(db_path: &Path) -> Vec<SessionRecord> {
-    let conn =
-        match Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
-            Ok(c) => c,
-            Err(_) => return Vec::new(),
-        };
-    let _ = conn.busy_timeout(AGENT_READ_BUSY_TIMEOUT);
+    let Some(conn) = sqlite::open_readonly_with_timeout(db_path, AGENT_READ_BUSY_TIMEOUT) else {
+        return Vec::new();
+    };
     let mut stmt = match conn.prepare(
         "SELECT conversation_id, title, preview, CAST(strftime('%s', last_modified_time) AS INTEGER)
          FROM conversation_summaries WHERE conversation_id != '' ORDER BY last_modified_time DESC LIMIT 100",

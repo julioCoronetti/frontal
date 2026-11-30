@@ -1,16 +1,15 @@
 mod messages;
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::config::BackendKind;
 use crate::protocol::TokenUsage;
 
-use super::{SessionRecord, TitleSource};
+use super::{sqlite, SessionRecord, TitleSource};
 
 pub use messages::{load_opencode_messages, load_opencode_messages_at};
 
@@ -389,12 +388,7 @@ pub(crate) fn load_opencode_hydration_at(
 }
 
 fn open_readonly(path: &Path) -> Option<Connection> {
-    if !path.is_file() {
-        return None;
-    }
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    let _ = conn.busy_timeout(Duration::from_millis(300));
-    Some(conn)
+    sqlite::open_readonly(path)
 }
 
 fn sanitize_part(value: &str) -> Option<&str> {
