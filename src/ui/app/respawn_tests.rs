@@ -400,11 +400,64 @@ async fn single_tab_reset_preserves_metadata_and_queues_prompt_until_finish() {
         SessionManager::spawn_engine_detached(cfg, app.session_manager.event_sender())
             .await
             .expect("spawn replacement opencode");
-    app.finish_tab_reset(pending, Ok((new_id.clone(), new_handle)));
+    let finished_id = app.finish_tab_reset(pending, Ok((new_id.clone(), new_handle)));
+    assert_eq!(finished_id, Some(new_id.clone()));
     assert!(app.tabs[0].pending_spawn_op.is_none());
     app.dispatch_queued_prompt_if_idle(&new_id);
     assert!(app.tabs[0].queued_prompts.is_empty());
     assert!(app.tabs[0].is_waiting_for_response());
+    app.session_manager
+        .shutdown_all(std::time::Duration::from_millis(50))
+        .await
+        .expect("shutdown");
+}
+
+#[tokio::test]
+async fn repeated_single_tab_reset_during_in_flight_spawn_does_not_deadlock() {
+    let mut manager = SessionManager::new();
+    let cfg = EngineConfig {
+        backend: BackendKind::OpenCode,
+        ..EngineConfig::default()
+    };
+    let (old_id, old_handle) =
+        SessionManager::spawn_engine_detached(cfg.clone(), manager.event_sender())
+            .await
+            .expect("spawn initial");
+    manager.attach_engine(old_id.clone(), old_handle, true);
+    let mut app = App::new_isolated(manager, old_id);
+    app.tabs[0].cache.push_user_message("seed");
+
+    let first_pending = app
+        .close_or_reset_tab_sync(0)
+        .expect("first reset yields pending");
+    assert_eq!(app.tabs[0].cache.blocks_count(), 0);
+    assert_eq!(app.tabs[0].pending_spawn_op, Some(first_pending.token));
+
+    let second_pending = app
+        .close_or_reset_tab_sync(0)
+        .expect("second Ctrl+W on empty in-flight tab spawns fresh reset");
+    assert_ne!(first_pending.token, second_pending.token);
+    assert_eq!(app.tabs[0].pending_spawn_op, Some(second_pending.token));
+
+    let (stale_id, stale_handle) =
+        SessionManager::spawn_engine_detached(cfg.clone(), app.session_manager.event_sender())
+            .await
+            .expect("spawn stale");
+    assert_eq!(
+        app.finish_tab_reset(first_pending, Ok((stale_id, stale_handle))),
+        None
+    );
+    assert_eq!(app.tabs[0].pending_spawn_op, Some(second_pending.token));
+
+    let (fresh_id, fresh_handle) =
+        SessionManager::spawn_engine_detached(cfg, app.session_manager.event_sender())
+            .await
+            .expect("spawn fresh");
+    assert_eq!(
+        app.finish_tab_reset(second_pending, Ok((fresh_id.clone(), fresh_handle))),
+        Some(fresh_id)
+    );
+    assert!(app.tabs[0].pending_spawn_op.is_none());
     app.session_manager
         .shutdown_all(std::time::Duration::from_millis(50))
         .await

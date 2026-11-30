@@ -387,8 +387,7 @@ fn handle_bg_event(app: &mut App, event: BgEvent) {
             }
         },
         BgEvent::TabResetSpawned { pending, res } => {
-            app.finish_tab_reset(*pending, res);
-            if let Some(sid) = app.tabs.first().map(|t| t.session_id.clone()) {
+            if let Some(sid) = app.finish_tab_reset(*pending, res) {
                 app.dispatch_queued_prompt_if_idle(&sid);
             }
         }

@@ -144,6 +144,7 @@ impl App {
         self.tabs[0].editor.clear();
         self.tabs[0].draft_snapshot = None;
         self.tabs[0].status_text = String::from("Ready");
+        self.tabs[0].pending_spawn_op = None;
         let _ = self.tabs[0].bump_generation();
         self.dirty = true;
         self.tabs[0].session_id.clone()
@@ -235,7 +236,10 @@ impl App {
         self.hovered_tab_index = None;
         self.hovered_new_tab = false;
 
-        if self.tabs[0].cache.blocks_count() == 0 && !self.tabs[0].is_waiting_for_response() {
+        if self.tabs[0].cache.blocks_count() == 0
+            && !self.tabs[0].is_waiting_for_response()
+            && self.tabs[0].pending_spawn_op.is_none()
+        {
             let _ = self.reset_single_tab_empty();
             return None;
         }
@@ -267,20 +271,20 @@ impl App {
         &mut self,
         pending: PendingTabReset,
         res: Result<(SessionId, SessionHandle), EngineError>,
-    ) {
+    ) -> Option<SessionId> {
         let Some(tab) = self.tabs.get_mut(0) else {
             if let Ok((_sid, handle)) = res {
                 self.session_manager
                     .push_closing_handle(handle, std::time::Duration::from_millis(500));
             }
-            return;
+            return None;
         };
         if tab.op_token() != pending.token {
             if let Ok((_sid, handle)) = res {
                 self.session_manager
                     .push_closing_handle(handle, std::time::Duration::from_millis(500));
             }
-            return;
+            return None;
         }
 
         let placeholder_id = tab.session_id.clone();
@@ -307,6 +311,7 @@ impl App {
         tab.pending_spawn_op = None;
         tab.session_id = new_id.clone();
         tab.backend = pending.prev_backend;
+        let succeeded = spawn_err.is_none();
         if let Some(err) = spawn_err {
             tab.queued_prompts.clear();
             tab.cache
@@ -316,9 +321,10 @@ impl App {
             tab.status_text = String::from("Ready");
         }
         if self.active_tab_index == 0 {
-            self.session_manager.set_active_session(new_id);
+            self.session_manager.set_active_session(new_id.clone());
         }
         self.dirty = true;
+        succeeded.then_some(new_id)
     }
 
     pub(crate) fn dispatch_queued_prompt_if_idle(&mut self, session_id: &SessionId) {
