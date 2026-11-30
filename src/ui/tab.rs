@@ -61,6 +61,7 @@ pub struct TabState {
     pub has_unread: bool,
     pub last_turn_usage: Option<TokenUsage>,
     pub in_flight_usage: Option<TokenUsage>,
+    pub context_used_in_turn: bool,
     pub accumulated_usage: TokenUsage,
     pub served_model: Option<String>,
     pub context_window_hint: Option<u64>,
@@ -95,6 +96,7 @@ impl TabState {
             has_unread: false,
             last_turn_usage: None,
             in_flight_usage: None,
+            context_used_in_turn: false,
             accumulated_usage: TokenUsage::default(),
             served_model: None,
             context_window_hint: None,
@@ -158,6 +160,7 @@ impl TabState {
                 self.turn_state = TurnState::Submitting {
                     started_at: std::time::Instant::now(),
                 };
+                self.context_used_in_turn = false;
             }
             TurnEvent::StreamActivity => match self.turn_state {
                 TurnState::Idle => {
@@ -173,6 +176,7 @@ impl TabState {
             TurnEvent::TurnCompleted => {
                 self.turn_state = TurnState::Idle;
                 self.in_flight_usage = None;
+                self.context_used_in_turn = false;
                 self.esc_armed_at = None;
                 self.last_step_index = None;
             }
@@ -180,6 +184,7 @@ impl TabState {
                 self.turn_state = TurnState::Idle;
                 self.esc_armed_at = None;
                 self.in_flight_usage = None;
+                self.context_used_in_turn = false;
                 self.last_step_index = None;
                 self.pending_danger = None;
                 self.suspended_events.clear();
@@ -191,6 +196,7 @@ impl TabState {
                     self.last_turn_usage = self.in_flight_usage;
                 }
                 self.in_flight_usage = None;
+                self.context_used_in_turn = false;
                 self.last_step_index = None;
                 self.esc_armed_at = None;
                 self.pending_danger = None;
@@ -207,6 +213,7 @@ impl TabState {
                 } else {
                     self.in_flight_usage = None;
                 }
+                self.context_used_in_turn = false;
                 self.last_step_index = None;
                 self.esc_armed_at = None;
             }
@@ -216,6 +223,7 @@ impl TabState {
                 self.suspended_events.clear();
                 self.queued_prompts.clear();
                 self.in_flight_usage = None;
+                self.context_used_in_turn = false;
                 self.last_step_index = None;
                 self.esc_armed_at = None;
             }
@@ -224,6 +232,7 @@ impl TabState {
                 self.pending_danger = None;
                 self.suspended_events.clear();
                 self.in_flight_usage = None;
+                self.context_used_in_turn = false;
                 self.last_step_index = None;
                 self.esc_armed_at = None;
             }
@@ -279,6 +288,14 @@ impl TabState {
                             self.in_flight_usage.get_or_insert_with(TokenUsage::default);
                         in_flight.accumulate(usage);
                         self.last_turn_usage = self.in_flight_usage;
+                    }
+                    if let Some(used) = data.context_used {
+                        self.in_flight_usage = None;
+                        self.context_used_in_turn = true;
+                        self.last_turn_usage = Some(TokenUsage {
+                            total_tokens: used,
+                            ..TokenUsage::default()
+                        });
                     }
                     if let Some(delta) = &data.text_delta {
                         self.transition_turn(TurnEvent::StreamActivity);
@@ -355,7 +372,9 @@ impl TabState {
                 let consolidated = turn_usage.or(in_flight);
                 if let Some(usage) = consolidated {
                     self.accumulated_usage.accumulate(&usage);
-                    self.last_turn_usage = Some(usage);
+                    if !self.context_used_in_turn {
+                        self.last_turn_usage = Some(usage);
+                    }
                 }
                 let tokens = self.last_turn_usage.map(|u| u.output_tokens);
                 self.transition_turn(TurnEvent::TurnCompleted);

@@ -175,6 +175,8 @@ pub struct StepUpdateData {
     pub model: Option<String>,
     #[serde(default, alias = "max_context_tokens", alias = "context_length")]
     pub context_window: Option<u64>,
+    #[serde(default)]
+    pub context_used: Option<u64>,
 }
 
 impl StepUpdateData {

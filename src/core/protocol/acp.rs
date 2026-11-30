@@ -359,13 +359,20 @@ pub fn parse_session_update(params: &Value, state: &mut AcpStreamState) -> Optio
             }))
         }
         "usage_update" => {
-            let size = update.get("size").and_then(Value::as_u64)?;
-            state.context_window_hint = Some(size);
+            let size = update.get("size").and_then(Value::as_u64);
+            let used = update.get("used").and_then(Value::as_u64);
+            if size.is_none() && used.is_none() {
+                return None;
+            }
+            if let Some(window) = size {
+                state.context_window_hint = Some(window);
+            }
             Some(StreamEvent::StepUpdate(StepUpdateEvent {
                 conversation_id: session_id.clone(),
                 step_update: Some(StepUpdateData {
                     conversation_id: session_id,
-                    context_window: Some(size),
+                    context_window: size,
+                    context_used: used,
                     ..Default::default()
                 }),
             }))
