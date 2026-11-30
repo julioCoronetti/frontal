@@ -1,6 +1,48 @@
-use super::{
-    sanitize_paste_text, EditGroup, Extmark, ExtmarkId, ExtmarkKind, PasteId, PromptEditor,
-};
+use std::sync::Arc;
+
+use super::{EditGroup, Extmark, ExtmarkId, ExtmarkKind, PasteId, PromptEditor};
+
+pub fn sanitize_paste_text(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            if let Some(&'[') = chars.peek() {
+                chars.next();
+                while let Some(&c) = chars.peek() {
+                    chars.next();
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            } else if let Some(&']') = chars.peek() {
+                chars.next();
+                while let Some(&c) = chars.peek() {
+                    chars.next();
+                    if c == '\x07' {
+                        break;
+                    }
+                    if c == '\x1b' {
+                        if chars.peek() == Some(&'\\') {
+                            chars.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            clean.push('\n');
+        } else if ch == '\n' || ch == '\t' || !ch.is_control() {
+            clean.push(ch);
+        }
+    }
+    clean
+}
 
 impl PromptEditor {
     pub(crate) fn delete_char_range(&mut self, start: usize, end: usize) {
@@ -40,8 +82,11 @@ impl PromptEditor {
             }
             !inside
         });
-        for id in removed_pill_ids {
-            self.paste_registry.remove(&id);
+        if !removed_pill_ids.is_empty() {
+            let reg = Arc::make_mut(&mut self.paste_registry);
+            for id in removed_pill_ids {
+                reg.remove(&id);
+            }
         }
 
         self.rope.remove(exp_start..exp_end);
@@ -49,6 +94,7 @@ impl PromptEditor {
         self.shift_extmarks_after(exp_start, -(removed_len as isize));
         self.cursor_char = exp_start;
         self.selection = None;
+        self.bump_revision();
     }
 
     pub fn delete_to_line_start(&mut self) -> bool {
@@ -86,6 +132,7 @@ impl PromptEditor {
         self.rope.insert_char(self.cursor_char, ch);
         self.shift_extmarks_after(self.cursor_char, 1);
         self.cursor_char += 1;
+        self.bump_revision();
     }
 
     pub fn insert_str(&mut self, text: &str) {
@@ -101,6 +148,7 @@ impl PromptEditor {
         self.rope.insert(self.cursor_char, text);
         self.shift_extmarks_after(self.cursor_char, char_count as isize);
         self.cursor_char += char_count;
+        self.bump_revision();
     }
 
     pub fn insert_newline(&mut self) {
@@ -147,6 +195,7 @@ impl PromptEditor {
             kind,
         });
         self.cursor_char = end;
+        self.bump_revision();
         id
     }
 
@@ -161,7 +210,7 @@ impl PromptEditor {
         if line_count > 5 {
             let id = PasteId(self.next_paste_id);
             self.next_paste_id += 1;
-            self.paste_registry.insert(id, normalized);
+            Arc::make_mut(&mut self.paste_registry).insert(id, Arc::from(normalized));
             let pill = format!("[Pasted #{}: ~{} lines]", id.0, line_count);
             let start = self.cursor_char;
             let char_count = pill.chars().count();
@@ -183,6 +232,7 @@ impl PromptEditor {
             self.shift_extmarks_after(self.cursor_char, char_count as isize);
             self.cursor_char += char_count;
         }
+        self.bump_revision();
     }
 
     pub fn backspace(&mut self) {
@@ -213,16 +263,18 @@ impl PromptEditor {
             let len = ext.end_char - ext.start_char;
             self.rope.remove(ext.start_char..ext.end_char);
             if let ExtmarkKind::PastePill { id, .. } = ext.kind {
-                self.paste_registry.remove(&id);
+                Arc::make_mut(&mut self.paste_registry).remove(&id);
             }
             self.shift_extmarks_after(ext.start_char, -(len as isize));
             self.cursor_char = ext.start_char;
+            self.bump_revision();
             return;
         }
 
         self.rope.remove((self.cursor_char - 1)..self.cursor_char);
         self.shift_extmarks_after(self.cursor_char - 1, -1);
         self.cursor_char -= 1;
+        self.bump_revision();
     }
 
     pub fn delete_forward(&mut self) {
@@ -253,15 +305,17 @@ impl PromptEditor {
             let len = ext.end_char - ext.start_char;
             self.rope.remove(ext.start_char..ext.end_char);
             if let ExtmarkKind::PastePill { id, .. } = ext.kind {
-                self.paste_registry.remove(&id);
+                Arc::make_mut(&mut self.paste_registry).remove(&id);
             }
             self.shift_extmarks_after(ext.start_char, -(len as isize));
             self.cursor_char = ext.start_char;
+            self.bump_revision();
             return;
         }
 
         self.rope.remove(self.cursor_char..(self.cursor_char + 1));
         self.shift_extmarks_after(self.cursor_char, -1);
+        self.bump_revision();
     }
 
     pub fn replace_range_with_extmark(
@@ -294,8 +348,11 @@ impl PromptEditor {
             }
             keep
         });
-        for id in removed_pill_ids {
-            self.paste_registry.remove(&id);
+        if !removed_pill_ids.is_empty() {
+            let reg = Arc::make_mut(&mut self.paste_registry);
+            for id in removed_pill_ids {
+                reg.remove(&id);
+            }
         }
         self.rope.remove(safe_start..safe_end);
         self.shift_extmarks_after(safe_start, -(removed_len as isize));
@@ -319,6 +376,7 @@ impl PromptEditor {
             self.shift_extmarks_after(self.cursor_char, 1);
             self.cursor_char += 1;
         }
+        self.bump_revision();
     }
 
     pub(crate) fn shift_extmarks_after(&mut self, threshold: usize, delta: isize) {

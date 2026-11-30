@@ -88,9 +88,8 @@ impl App {
             self.render_popover(frame, input_area, area, true);
         } else {
             let inner_w = main_width.saturating_sub(4) as usize;
-            let input_lines = (input::visual_line_count(&self.active_tab().editor.text(), inner_w)
-                as u16)
-                .clamp(1, 8);
+            let input_lines =
+                (self.active_tab().editor.cached_visual_line_count(inner_w) as u16).clamp(1, 8);
             let bottom_height = input_lines + 3;
             let body_chunks = Layout::default()
                 .direction(Direction::Vertical)

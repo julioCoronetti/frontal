@@ -59,35 +59,6 @@ fn style_at_char(
     style
 }
 
-pub(crate) fn visual_line_count(text: &str, inner_width: usize) -> usize {
-    if inner_width == 0 {
-        return text.split('\n').count().max(1);
-    }
-    text.split('\n')
-        .map(|line| (line.chars().count() / inner_width) + 1)
-        .sum()
-}
-
-pub(crate) fn visual_cursor_position(
-    text: &str,
-    cur_line: usize,
-    cur_col: usize,
-    inner_width: usize,
-) -> (usize, usize) {
-    if inner_width == 0 {
-        return (cur_line, cur_col);
-    }
-    let mut vis_row = 0usize;
-    for (idx, line) in text.split('\n').enumerate() {
-        if idx < cur_line {
-            vis_row += (line.chars().count() / inner_width) + 1;
-        } else {
-            return (vis_row + (cur_col / inner_width), cur_col % inner_width);
-        }
-    }
-    (vis_row, 0)
-}
-
 pub(crate) fn build_input_text(
     full_text: &str,
     extmarks: &[Extmark],
@@ -173,11 +144,9 @@ impl App {
             format!(" {} ({}) ", model_name, effort_name)
         };
         let tab = self.active_tab();
-        let display_content = tab.editor.text();
-        let (cur_line, cur_col) = tab.editor.cursor_coordinates();
         let inner_width = input_area.width.saturating_sub(4) as usize;
-        let (vis_row, vis_col) =
-            visual_cursor_position(&display_content, cur_line, cur_col, inner_width);
+        let display_content = tab.editor.cached_text(inner_width);
+        let (vis_row, vis_col) = tab.editor.cached_visual_cursor_position(inner_width);
 
         let max_visible = input_area.height.saturating_sub(2) as usize;
         let scroll_y = if max_visible > 0 && vis_row >= max_visible {

@@ -1,5 +1,7 @@
 use ropey::Rope;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use crate::protocol::{MediaItem, PromptPayload};
 
@@ -7,6 +9,8 @@ pub use crate::core::media::{extract_pasted_image_path, image_mime_for_path};
 
 mod mutations;
 mod navigation;
+
+pub use mutations::sanitize_paste_text;
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum EditGroup {
@@ -45,11 +49,20 @@ pub enum TriggerKind {
 }
 
 #[derive(Clone, Debug)]
+pub struct EditorLayoutCache {
+    pub revision: u64,
+    pub width: usize,
+    pub text: Arc<str>,
+    pub visual_line_count: usize,
+    pub line_visual_rows: Vec<usize>,
+}
+
+#[derive(Clone, Debug)]
 pub struct EditorSnapshot {
     pub rope: Rope,
     pub cursor_char: usize,
     pub extmarks: Vec<Extmark>,
-    pub paste_registry: HashMap<PasteId, String>,
+    pub paste_registry: Arc<HashMap<PasteId, Arc<str>>>,
     pub next_paste_id: u64,
     pub next_extmark_id: u64,
     pub next_media_id: u64,
@@ -59,31 +72,111 @@ pub struct EditorSnapshot {
 #[derive(Clone, Default)]
 pub struct PromptEditor {
     pub(crate) rope: Rope,
+    pub(crate) rope_revision: u64,
     pub(crate) cursor_char: usize,
     pub(crate) extmarks: Vec<Extmark>,
-    pub(crate) paste_registry: HashMap<PasteId, String>,
+    pub(crate) paste_registry: Arc<HashMap<PasteId, Arc<str>>>,
     pub(crate) next_paste_id: u64,
     pub(crate) next_extmark_id: u64,
     pub(crate) next_media_id: u64,
     pub(crate) undo_stack: VecDeque<EditorSnapshot>,
     pub(crate) selection: Option<(usize, usize)>,
     pub(crate) last_edit_group: EditGroup,
+    layout_cache: RefCell<Option<EditorLayoutCache>>,
+    layout_recompute_count: Cell<u64>,
 }
 
 impl PromptEditor {
     pub fn new() -> Self {
         Self {
             rope: Rope::new(),
+            rope_revision: 1,
             cursor_char: 0,
             extmarks: Vec::new(),
-            paste_registry: HashMap::new(),
+            paste_registry: Arc::new(HashMap::new()),
             next_paste_id: 1,
             next_extmark_id: 1,
             next_media_id: 1,
             undo_stack: VecDeque::new(),
             selection: None,
             last_edit_group: EditGroup::None,
+            layout_cache: RefCell::new(None),
+            layout_recompute_count: Cell::new(0),
         }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.rope_revision
+    }
+
+    pub fn layout_recompute_count(&self) -> u64 {
+        self.layout_recompute_count.get()
+    }
+
+    pub(crate) fn bump_revision(&mut self) {
+        self.rope_revision = self.rope_revision.wrapping_add(1);
+    }
+
+    fn ensure_layout_cache(&self, inner_width: usize) {
+        let needs_rebuild = match self.layout_cache.borrow().as_ref() {
+            Some(cached) => cached.revision != self.rope_revision || cached.width != inner_width,
+            None => true,
+        };
+        if !needs_rebuild {
+            return;
+        }
+        let raw = self.rope.to_string();
+        let mut line_visual_rows = Vec::new();
+        let mut total = 0usize;
+        for line in raw.split('\n') {
+            line_visual_rows.push(total);
+            total += line.chars().count().checked_div(inner_width).unwrap_or(0) + 1;
+        }
+        total = total.max(1);
+        *self.layout_cache.borrow_mut() = Some(EditorLayoutCache {
+            revision: self.rope_revision,
+            width: inner_width,
+            text: Arc::from(raw),
+            visual_line_count: total,
+            line_visual_rows,
+        });
+        self.layout_recompute_count
+            .set(self.layout_recompute_count.get().saturating_add(1));
+    }
+
+    pub fn cached_visual_line_count(&self, inner_width: usize) -> usize {
+        self.ensure_layout_cache(inner_width);
+        self.layout_cache
+            .borrow()
+            .as_ref()
+            .map(|c| c.visual_line_count)
+            .unwrap_or(1)
+    }
+
+    pub fn cached_visual_cursor_position(&self, inner_width: usize) -> (usize, usize) {
+        let (cur_line, cur_col) = self.cursor_coordinates();
+        if inner_width == 0 {
+            return (cur_line, cur_col);
+        }
+        self.ensure_layout_cache(inner_width);
+        let cache = self.layout_cache.borrow();
+        let Some(c) = cache.as_ref() else {
+            return (0, 0);
+        };
+        if let Some(&base_row) = c.line_visual_rows.get(cur_line) {
+            (base_row + (cur_col / inner_width), cur_col % inner_width)
+        } else {
+            (c.visual_line_count, 0)
+        }
+    }
+
+    pub fn cached_text(&self, inner_width: usize) -> Arc<str> {
+        self.ensure_layout_cache(inner_width);
+        self.layout_cache
+            .borrow()
+            .as_ref()
+            .map(|c| Arc::clone(&c.text))
+            .unwrap_or_else(|| Arc::from(""))
     }
 
     pub fn snapshot(&self) -> EditorSnapshot {
@@ -91,7 +184,7 @@ impl PromptEditor {
             rope: self.rope.clone(),
             cursor_char: self.cursor_char,
             extmarks: self.extmarks.clone(),
-            paste_registry: self.paste_registry.clone(),
+            paste_registry: Arc::clone(&self.paste_registry),
             next_paste_id: self.next_paste_id,
             next_extmark_id: self.next_extmark_id,
             next_media_id: self.next_media_id,
@@ -108,6 +201,7 @@ impl PromptEditor {
         self.next_extmark_id = snap.next_extmark_id;
         self.next_media_id = snap.next_media_id;
         self.selection = snap.selection;
+        self.bump_revision();
     }
 
     pub fn undo(&mut self) -> bool {
@@ -323,53 +417,12 @@ impl PromptEditor {
         self.rope = Rope::new();
         self.cursor_char = 0;
         self.extmarks.clear();
-        self.paste_registry.clear();
+        self.paste_registry = Arc::new(HashMap::new());
         self.next_media_id = 1;
         self.selection = None;
         self.last_edit_group = EditGroup::None;
+        self.bump_revision();
     }
-}
-
-pub fn sanitize_paste_text(text: &str) -> String {
-    let mut clean = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\x1b' {
-            if let Some(&'[') = chars.peek() {
-                chars.next();
-                while let Some(&c) = chars.peek() {
-                    chars.next();
-                    if ('@'..='~').contains(&c) {
-                        break;
-                    }
-                }
-            } else if let Some(&']') = chars.peek() {
-                chars.next();
-                while let Some(&c) = chars.peek() {
-                    chars.next();
-                    if c == '\x07' {
-                        break;
-                    }
-                    if c == '\x1b' {
-                        if chars.peek() == Some(&'\\') {
-                            chars.next();
-                        }
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-        if ch == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            clean.push('\n');
-        } else if ch == '\n' || ch == '\t' || !ch.is_control() {
-            clean.push(ch);
-        }
-    }
-    clean
 }
 
 fn char_range_to_byte_range(
