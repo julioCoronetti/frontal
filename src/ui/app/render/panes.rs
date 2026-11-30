@@ -31,74 +31,84 @@ impl App {
             tab.viewport
                 .sync_dimensions(total_with_spinner, chat_area.height as usize);
             let mut visible_lines = tab.viewport.visible_slice(&tab.cache);
+            let offset = tab.viewport.effective_offset();
+            let visible_end = offset.saturating_add(chat_area.height as usize);
+            let mut next_footer_abs = total_lines;
 
             let status_margin = if chat_area.width > 4 { "  " } else { "" };
             if show_turn_indicator {
-                let mut spans = Vec::new();
-                if !status_margin.is_empty() {
-                    spans.push(Span::raw(status_margin));
-                }
-                spans.push(Span::styled(
-                    format!("{} ", spinner_char),
-                    Style::default()
-                        .fg(ACCENT_PRIMARY)
-                        .add_modifier(Modifier::BOLD),
-                ));
-                if armed_interrupt {
-                    let width = chat_area.width as usize;
-                    if width >= 39 {
+                let spinner_abs = next_footer_abs;
+                next_footer_abs += 1;
+                if spinner_abs >= offset && spinner_abs < visible_end {
+                    let mut spans = Vec::new();
+                    if !status_margin.is_empty() {
+                        spans.push(Span::raw(status_margin));
+                    }
+                    spans.push(Span::styled(
+                        format!("{} ", spinner_char),
+                        Style::default()
+                            .fg(ACCENT_PRIMARY)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                    if armed_interrupt {
+                        let width = chat_area.width as usize;
+                        if width >= 39 {
+                            spans.push(Span::styled(
+                                "Thinking...",
+                                Style::default()
+                                    .fg(TEXT_MUTED)
+                                    .add_modifier(Modifier::ITALIC),
+                            ));
+                            spans.push(Span::raw("  "));
+                            spans.push(Span::styled(
+                                "esc again to interrupt",
+                                Style::default()
+                                    .fg(TEXT_INTERRUPT_HINT)
+                                    .add_modifier(Modifier::BOLD),
+                            ));
+                        } else if width >= 26 {
+                            spans.push(Span::styled(
+                                "esc again to interrupt",
+                                Style::default()
+                                    .fg(TEXT_INTERRUPT_HINT)
+                                    .add_modifier(Modifier::BOLD),
+                            ));
+                        } else {
+                            spans.push(Span::styled(
+                                "esc×2",
+                                Style::default()
+                                    .fg(TEXT_INTERRUPT_HINT)
+                                    .add_modifier(Modifier::BOLD),
+                            ));
+                        }
+                    } else {
                         spans.push(Span::styled(
                             "Thinking...",
                             Style::default()
                                 .fg(TEXT_MUTED)
                                 .add_modifier(Modifier::ITALIC),
                         ));
-                        spans.push(Span::raw("  "));
-                        spans.push(Span::styled(
-                            "esc again to interrupt",
-                            Style::default()
-                                .fg(TEXT_INTERRUPT_HINT)
-                                .add_modifier(Modifier::BOLD),
-                        ));
-                    } else if width >= 26 {
-                        spans.push(Span::styled(
-                            "esc again to interrupt",
-                            Style::default()
-                                .fg(TEXT_INTERRUPT_HINT)
-                                .add_modifier(Modifier::BOLD),
-                        ));
-                    } else {
-                        spans.push(Span::styled(
-                            "esc×2",
-                            Style::default()
-                                .fg(TEXT_INTERRUPT_HINT)
-                                .add_modifier(Modifier::BOLD),
-                        ));
                     }
-                } else {
+                    visible_lines.push(Line::from(spans));
+                }
+            }
+
+            if queued_count > 0 {
+                let queued_abs = next_footer_abs;
+                if queued_abs >= offset && queued_abs < visible_end {
+                    let mut spans = Vec::new();
+                    if !status_margin.is_empty() {
+                        spans.push(Span::raw(status_margin));
+                    }
+                    spans.push(Span::styled("⏳ ", Style::default().fg(ACCENT_PRIMARY)));
                     spans.push(Span::styled(
-                        "Thinking...",
+                        format!("Queued ({} pending)...", queued_count),
                         Style::default()
                             .fg(TEXT_MUTED)
                             .add_modifier(Modifier::ITALIC),
                     ));
+                    visible_lines.push(Line::from(spans));
                 }
-                visible_lines.push(Line::from(spans));
-            }
-
-            if queued_count > 0 {
-                let mut spans = Vec::new();
-                if !status_margin.is_empty() {
-                    spans.push(Span::raw(status_margin));
-                }
-                spans.push(Span::styled("⏳ ", Style::default().fg(ACCENT_PRIMARY)));
-                spans.push(Span::styled(
-                    format!("Queued ({} pending)...", queued_count),
-                    Style::default()
-                        .fg(TEXT_MUTED)
-                        .add_modifier(Modifier::ITALIC),
-                ));
-                visible_lines.push(Line::from(spans));
             }
 
             frame.render_widget(Clear, chat_area);

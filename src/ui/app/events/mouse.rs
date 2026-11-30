@@ -84,8 +84,13 @@ impl App {
                     let tab = self.active_tab_mut();
                     let offset = tab.viewport.effective_offset();
                     let line = offset + (row.saturating_sub(vy) as usize);
-                    let col = column.saturating_sub(vx) as usize;
-                    tab.viewport.start_selection(line, col);
+                    let cache_total = tab.cache.total_lines();
+                    if line < cache_total {
+                        let col = column.saturating_sub(vx) as usize;
+                        tab.viewport.start_selection(line, col);
+                    } else {
+                        tab.viewport.clear_selection();
+                    }
                     self.dirty = true;
                 } else if self.active_tab().viewport.selection.is_some() {
                     self.active_tab_mut().viewport.clear_selection();
@@ -96,11 +101,18 @@ impl App {
                 let (vx, vy, vw, vh) = self.viewport_bounds;
                 if column >= vx && column < vx + vw && row >= vy && row < vy + vh {
                     let tab = self.active_tab_mut();
-                    let offset = tab.viewport.effective_offset();
-                    let line = offset + (row.saturating_sub(vy) as usize);
-                    let col = column.saturating_sub(vx) as usize;
-                    tab.viewport.update_selection(line, col);
-                    self.dirty = true;
+                    let cache_total = tab.cache.total_lines();
+                    if cache_total > 0 {
+                        let offset = tab.viewport.effective_offset();
+                        let raw_line = offset + (row.saturating_sub(vy) as usize);
+                        let (line, col) = if raw_line >= cache_total {
+                            (cache_total - 1, usize::MAX)
+                        } else {
+                            (raw_line, column.saturating_sub(vx) as usize)
+                        };
+                        tab.viewport.update_selection(line, col);
+                        self.dirty = true;
+                    }
                 }
             }
             MouseEventKind::Up(MouseButton::Left) => {
@@ -112,7 +124,9 @@ impl App {
                         let tab = self.active_tab_mut();
                         let offset = tab.viewport.effective_offset();
                         let line = offset + (row.saturating_sub(vy) as usize);
-                        let _ = tab.cache.toggle_collapsible_at_line(line);
+                        if line < tab.cache.total_lines() {
+                            let _ = tab.cache.toggle_collapsible_at_line(line);
+                        }
                     }
                 }
             }
