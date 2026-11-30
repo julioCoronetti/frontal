@@ -1,7 +1,7 @@
 # Frontal Architecture Audit Findings & Follow-Up Tracker (Parte 2)
 
 **Documento complementar de:** [`architecture_roadmap.md`](./architecture_roadmap.md)  
-**Última atualização:** Fase 4 implementada na `develop` (`quality_gate.sh --full` aprovado: 333 testes de suíte + 16 unitários, 0 `CRITICAL`/`HIGH`).  
+**Última atualização:** Fase 4 implementada e endurecida na `develop` (pós-auditoria Fase 4: 1 `HIGH`, 5 `MEDIUM` e 4 `LOW` remediados; `quality_gate.sh --full` aprovado).  
 **Finalidade:** Registrar apontamentos abertos, débitos parciais e riscos verificados por fase para impedir que itens críticos sejam esquecidos ao avançar para as próximas etapas.
 
 ---
@@ -27,7 +27,7 @@
   - `scan_ui_violations` (`boundaries.rs:308-347`) bloqueia todos os paths de storage acima e `UiWildcardInfraReexport` (`pub use crate::infra::...*`).
   - `LEGACY_ALLOWLIST` zerada (**0 entradas** — última entrada em `src/ui/app/respawn.rs` eliminada na Fase 3) e regras ampliadas (`UiBackendKindVariantBranch` cobrindo variantes, `BackendKind::parse(...)` e imports agrupados/wildcard, `CoreSesPrefixHeuristic`, `InfraSesPrefixOutsideBackends` e `strip_cfg_test_items` por profundidade de chaves).
 - [x] **Métricas reais de trabalho em `tests/domains/cache_and_markdown/scale_baseline.rs`** *(resolvida na Fase 4)*:
-  - Adicionados `test_scale_baseline_coalesced_and_incremental_markdown_parse` e `test_scale_baseline_prefix_sum_lookup_and_memory_retention_bounds` validando complexidade linear de bytes parseados ($O(M)$), burst coalescido (`<= 2` parses), lookup $O(\log B)$ via `block_index_at_line`, retenção exclusiva da largura ativa no `l2_cache`, eviction de `code_highlighters` consolidados, zero recomputação de layout do `PromptEditor` em repouso e teto `MAX_SUSPENDED_EVENTS` (512).
+  - Adicionados `test_scale_baseline_coalesced_and_incremental_markdown_parse`, `test_scale_baseline_prefix_sum_lookup_and_memory_retention_bounds` e `test_scale_baseline_highlighter_cap_and_reference_link_consolidation` validando complexidade linear de bytes parseados ($O(M)$), burst coalescido (`<= 2` parses), tuplas exatas `(block_idx, local_line)` e equivalência de `visible_slice` via `block_index_at_line`, retenção exclusiva da largura ativa no `l2_cache`, teto `512` e eviction imediata de `code_highlighters` na consolidação, resolução de reference links cruzando fronteira de congelamento, zero recomputação de layout do `PromptEditor` em repouso e teto `MAX_SUSPENDED_EVENTS` (`512`).
 
 ---
 
@@ -87,7 +87,7 @@
 
 ---
 
-## 5. Apontamentos — Fase 3 & Pré-Mapeamento Fase 4
+## 5. Apontamentos — Fase 3 & Fase 4 (Concluídas)
 
 - **Fase 3 (`BackendAdapter`) — Concluída:**
   - `UsageModal::load_for_backend` respeita `allow_network = false` em backends com stats; `handle_delete_session` consulta o `backend` salvo antes do `DELETE` e filtra deleções externas via `SessionKey` + `BackendRegistry::should_delete_external_session`.
@@ -95,10 +95,11 @@
   - Histórico externo (`ExternalStoragePaths`), `UsageService` (`HashMap<BackendKind, ...>`), `UsageModal` (rótulos via `BackendDescriptor`), `FrontalEngine` (métodos centralizados) e `BackendRegistry` desacoplados de ramificações binárias.
   - `ModelEffortModal::back_to_providers` preserva o provedor secundário selecionado; `CommandRegistry` centraliza `allows_args`; `prepare_respawn` consulta `sessions` + `agent_sessions`.
   - Cobertura de migrações ampliada (`0 -> 2`, `1 -> 2` com `NULL`/vazio -> `'agy'` e idempotência ao reabrir `v2`).
-- **Fase 4 (Otimização 60 FPS & Memória Limitada) — Concluída:**
-  - `src/ui/cache/streaming.rs` congela segmentos Markdown completos anteriores a `\n\n` seguro fora de code fences em L1, reduzindo streaming de $O(M^2)$ para $O(M)$ e coalescendo bursts para 1 parse/frame; `has_unconsolidated_blocks()` usa contador `unconsolidated_count` em $O(1)$.
+- **Fase 4 (Otimização 60 FPS & Memória Limitada) — Concluída e Endurecida:**
+  - `src/ui/cache/streaming.rs` congela segmentos Markdown completos anteriores a `\n\n` seguro fora de code fences em L1 (guardando também listas delimitadas por `\t`), re-parseia `block.content` inteiro na consolidação quando há definições de referência (`]:`) para preservar reference links, e `has_unconsolidated_blocks()` usa `unconsolidated_count` em $O(1)$.
   - `RenderCache` mantém `cumulative_lines` para `total_lines()` $O(1)$ e `block_index_at_line`/`visible_slice`/`toggle_collapsible_at_line` $O(\log B)$, além de `LineExtractMeta` em `CachedBlockLines` eliminando reverse-parse de prefixos visuais em `src/ui/cache/slice.rs`.
   - `src/ui/app/render/panes.rs` e `src/ui/app/events/mouse.rs` alinham linhas sintéticas de rodapé/spinner com o espaço de coordenadas do viewport e limitam hit-test/seleção a `cache.total_lines()`.
   - `PromptEditor` cacheia layout/texto por `(rope_revision, width)` via `RefCell` e compartilha `paste_registry` em `Arc<HashMap<PasteId, Arc<str>>>` nos snapshots de undo.
-  - `l2_cache` retém apenas a largura ativa, `code_highlighters` são liberados após consolidação (com teto de 512 checkpoints por highlighter) e `TabState::suspended_events` é limitado a `MAX_SUSPENDED_EVENTS` (512).
-  - `src/infra/clipboard/media_cache.rs` substitui CRC32 por SHA-256 em Rust puro com cota LRU (128 MiB / 256 arquivos) e `src/infra/clipboard/image_codec.rs` comprime scanlines diretamente via DEFLATE Fixed-Huffman LZ77 sem buffer `filtered` intermediário.
+  - `l2_cache` retém apenas a largura ativa, `code_highlighters` e `frozen_lines` são liberados imediatamente em `consolidate_active_turn_with_meta` (teto de `512` checkpoints por highlighter durante streaming) e `TabState::suspended_events` usa `VecDeque::pop_front` com teto `MAX_SUSPENDED_EVENTS` (`512`).
+  - `src/infra/clipboard/media_cache.rs` substitui CRC32 por SHA-256 em Rust puro com renovação de `mtime` em cache hit (LRU real, cota `128 MiB` / `256` arquivos) e limpeza de `.tmp_*.part` em falhas de escrita; `src/infra/clipboard/deflate.rs` isola o encoder PNG DEFLATE Fixed-Huffman LZ77 (mantendo `image_codec.rs` em 284 linhas) com testes de 1x1, payload incompressível, distâncias > 32 KiB e SHA-256 multi-bloco (56 bytes).
+  - `.wiki/Frontal-Architecture.md` sincronizada e commitada no espelho `.wiki/`.
