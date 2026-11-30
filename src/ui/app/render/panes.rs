@@ -4,7 +4,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 use ratatui::Frame;
 
-use crate::core::model_spec::format_compact_tokens;
+use crate::core::model_spec::{format_compact_tokens, ContextSemaphore};
 use crate::ui::app::render::semaphore_color;
 use crate::ui::app::App;
 use crate::ui::theme::{ACCENT_PRIMARY, BG_SIDEBAR, TEXT_INTERRUPT_HINT, TEXT_MUTED, TEXT_PRIMARY};
@@ -174,12 +174,12 @@ impl App {
         ];
         match (spec.occupancy_pct(used_tokens), spec.semaphore(used_tokens)) {
             (Some(pct), Some(sem)) => {
-                let summary = match spec.compaction_threshold() {
-                    Some(threshold) => format!(
+                let summary = match spec.usable() {
+                    Some(usable) => format!(
                         " {:.0}% used ({}/{})",
                         pct,
                         format_compact_tokens(used_tokens),
-                        format_compact_tokens(threshold)
+                        format_compact_tokens(usable)
                     ),
                     None => format!(" {:.0}% used", pct),
                 };
@@ -192,6 +192,14 @@ impl App {
                     ),
                     Span::styled(summary, Style::default().fg(TEXT_MUTED).bg(BG_SIDEBAR)),
                 ]));
+                if sem == ContextSemaphore::Red {
+                    sb_lines.push(sidebar_line(
+                        "Run /compact",
+                        semaphore_color(sem),
+                        true,
+                        bar_style,
+                    ));
+                }
             }
             _ => sb_lines.push(sidebar_line("window unknown", TEXT_MUTED, false, bar_style)),
         }

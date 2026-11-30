@@ -4,7 +4,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
-use crate::core::model_spec::format_compact_tokens;
+use crate::core::model_spec::{format_compact_tokens, ContextSemaphore};
 use crate::ui::app::render::semaphore_color;
 use crate::ui::app::{App, HitAction, HitRegion};
 use crate::ui::editor::TriggerKind;
@@ -305,19 +305,31 @@ impl App {
             (spec.occupancy_pct(used_tokens), spec.semaphore(used_tokens))
         {
             let dot_color = semaphore_color(sem);
-            let label = match spec.compaction_threshold() {
-                Some(threshold) if footer_width >= 56 => format!(
+            let label = match spec.usable() {
+                Some(usable) if footer_width >= 56 => format!(
                     " {:.0}% ({}/{})",
                     pct,
                     format_compact_tokens(used_tokens),
-                    format_compact_tokens(threshold)
+                    format_compact_tokens(usable)
                 ),
                 _ => format!(" {:.0}%", pct),
             };
-            return vec![
+            let mut spans = vec![
                 Span::styled("●", Style::default().fg(dot_color)),
                 Span::styled(label, Style::default().fg(TEXT_MUTED)),
             ];
+            if sem == ContextSemaphore::Red {
+                let hint = if footer_width >= 72 {
+                    " · run /compact"
+                } else {
+                    " · /compact"
+                };
+                spans.push(Span::styled(
+                    hint,
+                    Style::default().fg(dot_color).add_modifier(Modifier::BOLD),
+                ));
+            }
+            return spans;
         }
         if used_tokens > 0 {
             return vec![

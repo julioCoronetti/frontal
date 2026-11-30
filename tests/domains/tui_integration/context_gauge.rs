@@ -45,21 +45,21 @@ fn test_footer_context_gauge_visibility_and_sidebar_coupling() {
     assert!(!wide_footer.contains("●"));
     let sidebar_gauge_row = (0..wide_buf.area.height)
         .map(|y| row_text(wide_buf, y))
-        .find(|line| line.contains("● 40% used (400k/750k)"))
+        .find(|line| line.contains("● 40% used (400k/1M)"))
         .expect("expected semaphore gauge in sidebar");
-    assert!(sidebar_gauge_row.contains("● 40% used (400k/750k)"));
+    assert!(sidebar_gauge_row.contains("● 40% used (400k/1M)"));
 
     let mut narrow_terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     narrow_terminal.draw(|f| app.render(f)).unwrap();
     let narrow_footer = row_text(narrow_terminal.backend().buffer(), 23);
     assert!(narrow_footer.contains("Ctrl+P: Commands"));
-    assert!(narrow_footer.contains("● 40% (400k/750k)"));
+    assert!(narrow_footer.contains("● 40% (400k/1M)"));
 
     app.sidebar_visible = false;
     wide_terminal.draw(|f| app.render(f)).unwrap();
     let hidden_sb_footer = row_text(wide_terminal.backend().buffer(), 23);
     assert!(hidden_sb_footer.contains("Ctrl+P: Commands"));
-    assert!(hidden_sb_footer.contains("● 40% (400k/750k)"));
+    assert!(hidden_sb_footer.contains("● 40% (400k/1M)"));
 }
 
 #[test]
@@ -92,7 +92,121 @@ fn test_footer_context_gauge_semaphore_green_yellow_red() {
         let footer = row_text(buf, 23);
         assert!(footer.contains(expected_pct), "footer was: {}", footer);
         assert_eq!(find_dot_color_on_row(buf, 23), Some(expected_color));
+        if expected_color == Color::Red {
+            assert!(
+                footer.contains("/compact"),
+                "expected /compact hint in red footer, got: {}",
+                footer
+            );
+        } else {
+            assert!(
+                !footer.contains("/compact"),
+                "unexpected /compact hint in non-red footer: {}",
+                footer
+            );
+        }
+
+        let mut wide = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        wide.draw(|f| app.render(f)).unwrap();
+        let wide_buf = wide.backend().buffer();
+        let screen: String = (0..wide_buf.area.height)
+            .map(|y| row_text(wide_buf, y))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if expected_color == Color::Red {
+            assert!(
+                screen.contains("Run /compact"),
+                "expected Run /compact in red sidebar"
+            );
+        } else {
+            assert!(
+                !screen.contains("Run /compact"),
+                "unexpected Run /compact in non-red sidebar"
+            );
+        }
     }
+}
+
+#[test]
+fn test_acp_usage_update_used_updates_context_gauge_after_compact() {
+    use frontal::core::protocol::acp::{parse_session_update, AcpStreamState};
+    use frontal::protocol::{ResultData, ResultEvent, ResultStatus, StreamEvent};
+
+    let (mut app, _) = test_app();
+    app.active_tab_mut().cache.push_user_message("/compact");
+    app.active_tab_mut().last_turn_usage = Some(TokenUsage {
+        input_tokens: 800_000,
+        output_tokens: 0,
+        thinking_tokens: 0,
+        cache_read_tokens: 0,
+        total_tokens: 800_000,
+    });
+
+    let mut state = AcpStreamState::default();
+    let params = serde_json::json!({
+        "sessionId": "acp-compact-1",
+        "update": {
+            "sessionUpdate": "usage_update",
+            "size": 1_048_576,
+            "used": 48_000
+        }
+    });
+    let event = parse_session_update(&params, &mut state).expect("usage_update event");
+    app.active_tab_mut()
+        .apply_stream_event(&event, "auto", "gemini-3.8-flash", true);
+    assert_eq!(
+        app.active_tab()
+            .last_turn_usage
+            .map(|u| u.effective_total()),
+        Some(48_000)
+    );
+    assert_eq!(app.active_tab().context_window_hint, Some(1_048_576));
+
+    let result_event = StreamEvent::Result(ResultEvent {
+        conversation_id: Some("acp-compact-1".into()),
+        result: Some(ResultData {
+            status: Some(ResultStatus::Success),
+            usage: Some(TokenUsage {
+                input_tokens: 800_000,
+                output_tokens: 5_000,
+                thinking_tokens: 0,
+                cache_read_tokens: 0,
+                total_tokens: 805_000,
+            }),
+            ..Default::default()
+        }),
+    });
+    app.active_tab_mut()
+        .apply_stream_event(&result_event, "auto", "gemini-3.8-flash", true);
+    assert_eq!(
+        app.active_tab()
+            .last_turn_usage
+            .map(|u| u.effective_total()),
+        Some(48_000)
+    );
+    assert_eq!(
+        app.active_tab().accumulated_usage.effective_total(),
+        805_000
+    );
+
+    let mut wide = Terminal::new(TestBackend::new(120, 24)).unwrap();
+    wide.draw(|f| app.render(f)).unwrap();
+    let wide_buf = wide.backend().buffer();
+    let sidebar_text: String = (0..wide_buf.area.height)
+        .map(|y| row_text(wide_buf, y))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(sidebar_text.contains("48,000 tokens"));
+    assert!(sidebar_text.contains("(48k/1M)"));
+    assert!(!sidebar_text.contains("Run /compact"));
+
+    let mut narrow = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    narrow.draw(|f| app.render(f)).unwrap();
+    let narrow_buf = narrow.backend().buffer();
+    let footer = row_text(narrow_buf, 23);
+    assert!(footer.contains("(48k/1M)"), "footer was: {}", footer);
+    assert!(!footer.contains("/compact"), "footer was: {}", footer);
+    assert_eq!(find_dot_color_on_row(narrow_buf, 23), Some(Color::Green));
 }
 
 #[test]
