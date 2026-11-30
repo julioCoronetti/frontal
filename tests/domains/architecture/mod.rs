@@ -1,5 +1,6 @@
 pub mod boundaries;
 pub mod boundaries_tests;
+mod boundary_matchers;
 pub mod invariants;
 pub mod lexer;
 
