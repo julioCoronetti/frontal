@@ -1,7 +1,7 @@
 # Frontal Architecture Audit Findings & Follow-Up Tracker (Parte 2)
 
 **Documento complementar de:** [`architecture_roadmap.md`](./architecture_roadmap.md)  
-**Última atualização:** Fase 3 implementada e endurecida na `develop` (pós-auditoria Fase 3; `quality_gate.sh --full` aprovado com 0 `CRITICAL`/`HIGH`).  
+**Última atualização:** Fase 4 implementada na `develop` (`quality_gate.sh --full` aprovado: 333 testes de suíte + 16 unitários, 0 `CRITICAL`/`HIGH`).  
 **Finalidade:** Registrar apontamentos abertos, débitos parciais e riscos verificados por fase para impedir que itens críticos sejam esquecidos ao avançar para as próximas etapas.
 
 ---
@@ -10,11 +10,12 @@
 
 | Escopo | Nota | Estado | Resumo Objetivo |
 | :--- | :---: | :--- | :--- |
-| **Fase 0** (Blindagem & Scale Baseline) | **9.4 / 10** | Endurecida na Fase 3 | `boundaries.rs` zerou `LEGACY_ALLOWLIST` (0 entradas), bloqueia `BackendKind::parse(...)`/`BackendKind::{...}`/`BackendKind::*` e isola `#[cfg(test)]` por escopo de bloco; resta apenas trabalho real em `scale_baseline.rs` (Fase 4). |
+| **Fase 0** (Blindagem & Scale Baseline) | **9.8 / 10** | Concluída na Fase 4 | `boundaries.rs` zerou `LEGACY_ALLOWLIST` (0 entradas) e `scale_baseline.rs` valida trabalho real de parse incremental/coalescido, prefix-sum $O(\log B)$, cache do editor e tetos de retenção. |
 | **Fase 1** (Ciclo de Vida & Estado Único) | **9.4 / 10** | Consolidada na Fase 2 | `ProcessGroupGuard` migrado para thread OS reaper dedicada, `#[cfg(not(unix))]` adicionado em `usage/cli.rs`, `self.sessions`/`deleted_ids` e abertura síncrona removidos de `PromptHistory`; restam conexões read-only avulsas e `started_at` não lido. |
 | **Fase 2** (Event Loop & Separação de Camadas) | **9.6 / 10** | Concluída | Event loop 100% não bloqueante, `OpToken` em respawns/clipboard, limpeza de `dormant_metadata`, remoção de `Mutex` na UI e no `interrupt`, teardown de `pgid_guard` validado por `pgid` antes de zerar `active_pgid`, startup/histórico sem bloqueio e docs/wiki sincronizados. |
-| **Fase 3** (Contrato Único Multi-Backend) | **9.3 / 10** | Concluída (pronta p/ Fase 4) | `BackendDescriptor`/`ModelIdFormat`/`SessionKey` em `src/core/backend.rs`, `BackendAdapter`/`BackendRegistry` unificando spawn, descoberta de modelos, catálogo, histórico externo, deleção isolada por storage e uso/stats; `App::backend_models` e `UsageService` parametrizados por `BackendKind`; migração SQLite v2 com cobertura `0->2`, `1->2` e idempotência; `LEGACY_ALLOWLIST` zerada (0 entradas); `CommandRegistry` unificado com `allows_args`; limpeza de estados mortos em `ModelEffortModal` e remoção de `is_opencode` em `UsageModal`. |
-| **Média das Entregas (Fases 0–3)** | **9.4 / 10** | — | Arquitetura geral evoluiu de **5.5/10** -> **7.0/10** -> **9.4/10** (0 `CRITICAL`/`HIGH`; pronta para iniciar a Fase 4). |
+| **Fase 3** (Contrato Único Multi-Backend) | **9.3 / 10** | Concluída | `BackendDescriptor`/`ModelIdFormat`/`SessionKey` em `src/core/backend.rs`, `BackendAdapter`/`BackendRegistry` unificando spawn, descoberta de modelos, catálogo, histórico externo, deleção isolada por storage e uso/stats; `App::backend_models` e `UsageService` parametrizados por `BackendKind`; migração SQLite v2 com cobertura `0->2`, `1->2` e idempotência; `LEGACY_ALLOWLIST` zerada (0 entradas); `CommandRegistry` unificado com `allows_args`; limpeza de estados mortos em `ModelEffortModal` e remoção de `is_opencode` em `UsageModal`. |
+| **Fase 4** (Otimização 60 FPS & Memória) | **9.6 / 10** | Concluída | Streaming Markdown incremental com congelamento de prefixos seguros (`src/ui/cache/streaming.rs`), `has_unconsolidated_blocks()` $O(1)$, prefix-sum `cumulative_lines` $O(\log B)$, extração clipboard via `LineExtractMeta` L1 sem reverse-parse, alinhamento de rodapé/spinner em `panes.rs`/`mouse.rs`, cache de layout `(revision, width)` e `Arc<HashMap<PasteId, Arc<str>>>` no `PromptEditor`, eviction de `l2_cache`/`code_highlighters`/`suspended_events`, SHA-256 + cota LRU e encoder PNG DEFLATE comprimido em Rust puro. |
+| **Média das Entregas (Fases 0–4)** | **9.5 / 10** | — | Arquitetura geral evoluiu de **5.5/10** -> **7.0/10** -> **9.4/10** -> **9.5/10** (todas as fases do roadmap concluídas; 0 `CRITICAL`/`HIGH`). |
 
 ---
 
@@ -25,9 +26,8 @@
   - `scan_core_violations` (`boundaries.rs:258-295`) bloqueia `CoreHardcodedStoragePath` (`opencode.db`, `history.db`, `conversation_summaries.db`, `antigravity-oauth-token`, `transcript.jsonl`).
   - `scan_ui_violations` (`boundaries.rs:308-347`) bloqueia todos os paths de storage acima e `UiWildcardInfraReexport` (`pub use crate::infra::...*`).
   - `LEGACY_ALLOWLIST` zerada (**0 entradas** — última entrada em `src/ui/app/respawn.rs` eliminada na Fase 3) e regras ampliadas (`UiBackendKindVariantBranch` cobrindo variantes, `BackendKind::parse(...)` e imports agrupados/wildcard, `CoreSesPrefixHeuristic`, `InfraSesPrefixOutsideBackends` e `strip_cfg_test_items` por profundidade de chaves).
-- [ ] **Métricas reais de trabalho em `tests/domains/cache_and_markdown/scale_baseline.rs`** *(cobrar na Fase 4)*:
-  - Os 4 testes verificam apenas `cache_misses() <= 1` e contagem total de linhas, passando mesmo com re-parse $O(M^2)$ no streaming e scans $O(B)$ em `visible_slice` / `has_unconsolidated_blocks`.
-  - Adicionar contadores/asserções para: número de invocações ao parser Markdown por burst de deltas (parse coalescido 60 Hz), tempo/operações em `visible_slice` para sessão grande ($O(\log B)$) e teto de entradas retidas no `l2_cache` após sequência de resizes.
+- [x] **Métricas reais de trabalho em `tests/domains/cache_and_markdown/scale_baseline.rs`** *(resolvida na Fase 4)*:
+  - Adicionados `test_scale_baseline_coalesced_and_incremental_markdown_parse` e `test_scale_baseline_prefix_sum_lookup_and_memory_retention_bounds` validando complexidade linear de bytes parseados ($O(M)$), burst coalescido (`<= 2` parses), lookup $O(\log B)$ via `block_index_at_line`, retenção exclusiva da largura ativa no `l2_cache`, eviction de `code_highlighters` consolidados, zero recomputação de layout do `PromptEditor` em repouso e teto `MAX_SUSPENDED_EVENTS` (512).
 
 ---
 
@@ -95,4 +95,10 @@
   - Histórico externo (`ExternalStoragePaths`), `UsageService` (`HashMap<BackendKind, ...>`), `UsageModal` (rótulos via `BackendDescriptor`), `FrontalEngine` (métodos centralizados) e `BackendRegistry` desacoplados de ramificações binárias.
   - `ModelEffortModal::back_to_providers` preserva o provedor secundário selecionado; `CommandRegistry` centraliza `allows_args`; `prepare_respawn` consulta `sessions` + `agent_sessions`.
   - Cobertura de migrações ampliada (`0 -> 2`, `1 -> 2` com `NULL`/vazio -> `'agy'` e idempotência ao reabrir `v2`).
-- **Fase 4 (Otimização 60 FPS):** validar o ganho diretamente no `scale_baseline.rs` evoluído (parse coalescido 1x/frame + prefix-sum $O(\log B)$ + `has_unconsolidated_blocks()` $O(1)$ + cache de layout no `PromptEditor` + eviction do `l2_cache`/highlighters/undo `paste_registry` + cota/hash forte no cache de mídia/PNG + extração clipboard via L1 com correção de coordenadas do rodapé/spinner).
+- **Fase 4 (Otimização 60 FPS & Memória Limitada) — Concluída:**
+  - `src/ui/cache/streaming.rs` congela segmentos Markdown completos anteriores a `\n\n` seguro fora de code fences em L1, reduzindo streaming de $O(M^2)$ para $O(M)$ e coalescendo bursts para 1 parse/frame; `has_unconsolidated_blocks()` usa contador `unconsolidated_count` em $O(1)$.
+  - `RenderCache` mantém `cumulative_lines` para `total_lines()` $O(1)$ e `block_index_at_line`/`visible_slice`/`toggle_collapsible_at_line` $O(\log B)$, além de `LineExtractMeta` em `CachedBlockLines` eliminando reverse-parse de prefixos visuais em `src/ui/cache/slice.rs`.
+  - `src/ui/app/render/panes.rs` e `src/ui/app/events/mouse.rs` alinham linhas sintéticas de rodapé/spinner com o espaço de coordenadas do viewport e limitam hit-test/seleção a `cache.total_lines()`.
+  - `PromptEditor` cacheia layout/texto por `(rope_revision, width)` via `RefCell` e compartilha `paste_registry` em `Arc<HashMap<PasteId, Arc<str>>>` nos snapshots de undo.
+  - `l2_cache` retém apenas a largura ativa, `code_highlighters` são liberados após consolidação (com teto de 512 checkpoints por highlighter) e `TabState::suspended_events` é limitado a `MAX_SUSPENDED_EVENTS` (512).
+  - `src/infra/clipboard/media_cache.rs` substitui CRC32 por SHA-256 em Rust puro com cota LRU (128 MiB / 256 arquivos) e `src/infra/clipboard/image_codec.rs` comprime scanlines diretamente via DEFLATE Fixed-Huffman LZ77 sem buffer `filtered` intermediário.

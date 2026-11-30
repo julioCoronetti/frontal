@@ -99,7 +99,7 @@ A premissa original é **tecnicamente sólida e não requer reescrita**. A eros�
 
 ---
 
-### Fase 4 — Otimização 60 FPS Real e Memória Limitada
+### Fase 4 — Otimização 60 FPS Real e Memória Limitada *(Concluída)*
 *Elimina complexidade $O(M^2)$ / $O(B)$ e crescimento ilimitado em sessões longas.*
 
 1. **Streaming incremental e coalescido no `RenderCache`:**

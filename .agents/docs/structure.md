@@ -23,7 +23,7 @@ Reference documentation for on-demand inspection of repository modules.
 - `src/infra/engine/`: High-level agentic engines (`AcpEngine` over `agy acp --stdio`, and `OpenCodeEngine` per-turn supervisor) partitioned into `mod.rs`, `opencode.rs`, `acp/{mod.rs,coordinator.rs,handshake.rs,setup.rs}`, `process.rs`, and `process_tests.rs`, with shared POSIX pgid registry, dedicated reaper thread, and streaming channels.
 - `src/infra/transport/`: `EngineTransport` implementations (`EngineConfig`, `EngineError`, `OpenCode` helpers, and `FixtureReplayEngine`) partitioned into `mod.rs`, `opencode.rs`, and `replay.rs`.
 - `src/infra/session/`: Session multiplexing and management (`mod.rs`, `config.rs`, `lifecycle.rs`) via `SessionId`, `SessionConfig`, and `SessionManager`.
-- `src/infra/clipboard/`: System clipboard integration via `arboard` (`mod.rs`), zero-dep PNG encoding (`image_codec.rs`), platform media fallbacks (`platform.rs`), isolated in-memory buffer, and OSC 52 fallback.
+- `src/infra/clipboard/`: System clipboard integration via `arboard` (`mod.rs`), zero-dep fixed-Huffman LZ77 PNG encoding (`image_codec.rs`), pure-Rust SHA-256 + LRU quota media cache (`media_cache.rs`), platform media fallbacks (`platform.rs`), isolated in-memory buffer, and OSC 52 fallback.
 - `src/infra/history/`: Command history and unified session persistence in SQLite WAL (`mod.rs`, `PromptHistory`) with dedicated background worker (`worker.rs`), public hydration/history API (`api.rs`, `hydrate.rs`), versioned SQLite migrations (`migrations.rs`), partitioned session types & operations (`session_types.rs`, `sessions.rs`), local sync & external Agy/OpenCode discovery (`sync.rs`, `external.rs`), RAII `Drop` flush, non-blocking external `conversation_summaries.db` cache (`agent.rs`), JSONL transcript block & telemetry parser (`transcript.rs`), OpenCode SQLite discovery/hydration/message reader (`opencode/{mod.rs,messages.rs}`), and per-conversation message/telemetry storage (`messages.rs`, `telemetry.rs`) for cross-engine resume.
 
 ## Terminal Interface (`src/ui/`)
@@ -38,7 +38,7 @@ Reference documentation for on-demand inspection of repository modules.
   - `src/ui/app/render/`: 60 FPS drawing methods, layout calculation, and TUI widgets partitioned into `mod.rs`, `chrome.rs`, `input.rs`, `panes.rs`, and `welcome.rs`.
 - `src/ui/tab.rs`: Tab state management (`TabState`, `OpToken`, `TurnState`) and unified stream event handling (`apply_stream_event`).
 - `src/ui/history.rs`: Visual cache hydration and telemetry/model resolution bridge (`hydrate_session_blocking`, `resolve_session_telemetry`, `hydrate_conversation`) with Agy transcript, OpenCode SQLite, and Frontal store persistence.
-- `src/ui/cache/`: Partitioned 2-level render cache (`mod.rs`, `format.rs`, `slice.rs`, `user_format.rs`).
+- `src/ui/cache/`: Partitioned 2-level render cache (`mod.rs`, `format.rs`, `slice.rs`, `streaming.rs`, `user_format.rs`) with incremental frozen-prefix streaming, $O(\log B)$ prefix-sum lookup, and structured L1 text extraction.
 - `src/ui/commands_registry.rs`: Single-source-of-truth command registry (`CommandDef`, `CommandRegistry`) feeding palette, autocomplete, `/help`, and command dispatch.
 - `src/ui/viewport.rs`: Conversation viewport with state machine for sticky scroll and clean text selection.
 - `src/ui/markdown/`: Partitioned incremental `pulldown-cmark` parser (`mod.rs`, `normalize.rs`, `parse.rs`, `render.rs`, `wrap.rs`).
