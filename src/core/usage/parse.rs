@@ -196,16 +196,13 @@ fn build_quota_bucket(
     }
 }
 
-fn make_bucket(name: &str, raw: Option<&RawQuota>) -> QuotaBucket {
-    match raw {
-        Some(r) => build_quota_bucket(
-            name.to_string(),
-            r.remaining_fraction,
-            r.disabled,
-            r.reset_time.as_deref(),
-        ),
-        None => build_quota_bucket(name.to_string(), Some(1.0), false, None),
-    }
+fn make_bucket(name: &str, raw: &RawQuota) -> QuotaBucket {
+    build_quota_bucket(
+        name.to_string(),
+        raw.remaining_fraction,
+        raw.disabled,
+        raw.reset_time.as_deref(),
+    )
 }
 
 pub fn parse_available_models(val: &serde_json::Value) -> Option<Vec<QuotaGroup>> {
@@ -221,6 +218,10 @@ pub fn parse_available_models(val: &serde_json::Value) -> Option<Vec<QuotaGroup>
     let pro = raws.iter().find(|r| {
         let s = format!("{} {}", r.id, r.name).to_lowercase();
         s.contains("pro") && (r.provider.contains("GOOGLE") || s.contains("gemini"))
+    });
+    let gemini_any = raws.iter().find(|r| {
+        let s = format!("{} {}", r.id, r.name).to_lowercase();
+        (r.provider.contains("GOOGLE") || s.contains("gemini")) && !s.contains("argon")
     });
     let argon = raws.iter().find(|r| {
         format!("{} {}", r.id, r.name)
@@ -246,45 +247,47 @@ pub fn parse_available_models(val: &serde_json::Value) -> Option<Vec<QuotaGroup>
         s.contains("gpt-oss") || s.contains("120b") || r.provider.contains("OPENAI")
     });
 
-    let gemini_weekly = match pro.or(flash) {
-        Some(r) if r.remaining_fraction.unwrap_or(1.0) < 1.0 => {
-            make_bucket("Weekly Limit Remaining", Some(r))
-        }
-        _ => make_bucket("Weekly Limit Remaining", None),
-    };
-    let gemini_five = make_bucket("Five Hour Limit Remaining", flash);
-    let gemini_group = QuotaGroup {
-        name: "GEMINI MODELS".to_string(),
-        description: Some("Models within this group: Gemini Flash, Gemini Pro".to_string()),
-        buckets: vec![gemini_weekly, gemini_five],
-    };
+    let mut groups = Vec::new();
 
-    let claude_weekly = make_bucket("Weekly Limit Remaining", sonnet);
-    let claude_five = make_bucket("Five Hour Limit Remaining", gpt.or(opus));
-    let claude_group = QuotaGroup {
-        name: "CLAUDE AND GPT MODELS".to_string(),
-        description: Some(
-            "Models within this group: Claude Opus, Claude Sonnet, GPT-OSS".to_string(),
-        ),
-        buckets: vec![claude_weekly, claude_five],
-    };
+    let mut gemini_buckets = Vec::new();
+    if let Some(r) = pro.or(gemini_any) {
+        gemini_buckets.push(make_bucket("Weekly Limit Remaining", r));
+    }
+    if let Some(r) = flash {
+        gemini_buckets.push(make_bucket("Five Hour Limit Remaining", r));
+    }
+    if !gemini_buckets.is_empty() {
+        groups.push(QuotaGroup {
+            name: "GEMINI MODELS".to_string(),
+            description: None,
+            buckets: gemini_buckets,
+        });
+    }
 
-    let argon_b = match argon {
-        Some(r) => make_bucket("Gemini 4 Argon Weekly Limit", Some(r)),
-        None => QuotaBucket {
-            name: "Gemini 4 Argon Weekly Limit".to_string(),
-            remaining_pct: 100.0,
-            reset_label: "Quota available (Weekly)".to_string(),
-            exhausted: false,
-        },
-    };
-    let argon_group = QuotaGroup {
-        name: "GEMINI 4 ARGON".to_string(),
-        description: Some("For paid Pro plans, Argon quota is separate.".to_string()),
-        buckets: vec![argon_b],
-    };
+    let mut claude_buckets = Vec::new();
+    if let Some(r) = sonnet {
+        claude_buckets.push(make_bucket("Weekly Limit Remaining", r));
+    }
+    if let Some(r) = gpt.or(opus) {
+        claude_buckets.push(make_bucket("Five Hour Limit Remaining", r));
+    }
+    if !claude_buckets.is_empty() {
+        groups.push(QuotaGroup {
+            name: "CLAUDE AND GPT MODELS".to_string(),
+            description: None,
+            buckets: claude_buckets,
+        });
+    }
 
-    Some(vec![gemini_group, claude_group, argon_group])
+    if let Some(r) = argon {
+        groups.push(QuotaGroup {
+            name: "GEMINI 4 ARGON".to_string(),
+            description: None,
+            buckets: vec![make_bucket("Gemini 4 Argon Weekly Limit", r)],
+        });
+    }
+
+    (!groups.is_empty()).then_some(groups)
 }
 
 pub fn parse_quota_summary_groups(val: &serde_json::Value) -> Vec<QuotaGroup> {
@@ -345,30 +348,20 @@ pub fn parse_quota_summary_groups(val: &serde_json::Value) -> Vec<QuotaGroup> {
         .collect()
 }
 
-fn merge_quota_groups(api_groups: Vec<QuotaGroup>, fallback: &[QuotaGroup]) -> Vec<QuotaGroup> {
-    fallback
-        .iter()
-        .map(|fb| {
-            api_groups
-                .iter()
-                .find(|ag| ag.name.eq_ignore_ascii_case(&fb.name))
-                .cloned()
-                .unwrap_or_else(|| fb.clone())
-        })
-        .collect()
-}
-
 pub fn build_usage_summary(
     plan_json: Option<&serde_json::Value>,
     quota_json: Option<&serde_json::Value>,
     models_json: &serde_json::Value,
     email: Option<String>,
 ) -> Option<UsageSummary> {
-    let fallback_groups = parse_available_models(models_json)?;
     let api_groups = quota_json
         .map(parse_quota_summary_groups)
         .unwrap_or_default();
-    let groups = merge_quota_groups(api_groups, &fallback_groups);
+    let groups = if !api_groups.is_empty() {
+        api_groups
+    } else {
+        parse_available_models(models_json)?
+    };
     let plan = parse_plan_info(plan_json, email);
     Some(UsageSummary { plan, groups })
 }

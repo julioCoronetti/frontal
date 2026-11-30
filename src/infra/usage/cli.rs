@@ -101,11 +101,28 @@ pub fn run_bounded_command(
     }
 }
 
+pub fn parse_agy_cli_usage_summary(
+    val: &serde_json::Value,
+    email: Option<String>,
+) -> Result<UsageSummary, String> {
+    let groups = parse_quota_summary_groups(val);
+    if groups.is_empty() {
+        return Err("agy /usage returned no quota groups".to_string());
+    }
+    let plan = UsagePlanInfo {
+        tier_name: "Google AI Pro".to_string(),
+        account_email: email,
+        upgrade_url: None,
+        manage_url: None,
+    };
+    Ok(UsageSummary { plan, groups })
+}
+
 pub fn fetch_agy_cli_quota() -> Result<UsageSummary, String> {
     let agy_bin = EngineConfig::resolve_agy_binary();
     let mut cmd = Command::new(&agy_bin);
     cmd.args(["-p", "/usage", "--output-format", "json"]);
-    let output = run_bounded_command(cmd, None, Duration::from_secs(5)).map_err(|err| {
+    let output = run_bounded_command(cmd, None, Duration::from_secs(12)).map_err(|err| {
         if err == "command timed out" {
             "timeout executing agy /usage".to_string()
         } else {
@@ -119,21 +136,7 @@ pub fn fetch_agy_cli_quota() -> Result<UsageSummary, String> {
 
     let val: serde_json::Value =
         serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-
-    let groups = parse_quota_summary_groups(&val);
-    if groups.len() < 3 {
-        return Err("agy /usage returned incomplete groups".to_string());
-    }
-
-    let email = read_oauth_email();
-    let plan = UsagePlanInfo {
-        tier_name: "Google AI Pro".to_string(),
-        account_email: email,
-        upgrade_url: None,
-        manage_url: None,
-    };
-
-    Ok(UsageSummary { plan, groups })
+    parse_agy_cli_usage_summary(&val, read_oauth_email())
 }
 
 fn read_oauth_email() -> Option<String> {
