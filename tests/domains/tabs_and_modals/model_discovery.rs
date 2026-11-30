@@ -51,6 +51,17 @@ fn test_set_backend_models_updates_open_modal_live_and_marks_dirty() {
         BackendKind::OpenCode,
         vec![("openai/gpt-5.4".to_string(), "gpt-5.4".to_string())],
     );
+    if let Some(Modal::ModelEffort(modal)) = app.modals.top_mut() {
+        modal.set_query("zzz-no-match");
+    }
+    app.set_backend_models(
+        BackendKind::OpenCode,
+        vec![("openai/gpt-5.4".to_string(), "gpt-5.4".to_string())],
+    );
+    let Some(Modal::ModelEffort(modal)) = app.modals.top() else {
+        panic!("expected open ModelEffort modal");
+    };
+    assert_eq!(modal.query, "zzz-no-match");
     app.modals.pop();
     app.active_tab_mut().editor.insert_str("/model");
     app.handle_terminal_event(press_key(KeyCode::Enter, KeyModifiers::NONE));

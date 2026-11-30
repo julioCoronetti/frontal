@@ -260,7 +260,7 @@ impl super::ModelEffortModal {
             preserved_model = preserved_idx.is_some();
             self.selected_model_idx = preserved_idx
                 .unwrap_or_else(|| self.selected_model_idx.min(visible.len().saturating_sub(1)));
-            if !preserved_model && visible.is_empty() {
+            if !preserved_model && visible.is_empty() && !self.searching() {
                 self.query.clear();
                 self.step = ModelEffortStep::SelectProvider;
             }
