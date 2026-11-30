@@ -2,16 +2,31 @@
 set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
+COMMON_ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
+WIKI_DIR="$COMMON_ROOT/.wiki"
 cd "$ROOT_DIR"
 
 PROJECT_ID="PVT_kwHOC8mDy84Blf4U"
 STATUS_FIELD_ID="PVTSSF_lAHOC8mDy84Blf4UzhkMioY"
 DONE_OPTION_ID="98236657"
-DEFAULT_COMMIT_MSG_FILE="$ROOT_DIR/.git/FRONTAL_COMMIT_EDITMSG"
+DEFAULT_COMMIT_MSG_FILE="$(git rev-parse --git-path FRONTAL_COMMIT_EDITMSG)"
 
 usage() {
-  echo "Usage: $0 {check|bump-patch|bump-minor|tag <version>|close-board <item_id>|validate-commit <file|--head>|commit [--file <path> | --header ... --why ... --what ... --invariants ... --refs ... --status ... --advisor ...]}" >&2
+  echo "Usage: $0 {check|audit-status|bump-patch|bump-minor|tag <version>|close-board <item_id>|validate-commit <file|--head>|commit [--file <path> | --header ... --why ... --what ... --invariants ... --refs ... --status ... --advisor ...]}" >&2
   exit 1
+}
+
+report_audit_cadence() {
+  local tag_count
+  tag_count=$(git for-each-ref --format='%(refname:short)' 'refs/tags/v*' | wc -l)
+  if [[ "$tag_count" -gt 0 ]] && [[ $((tag_count % 10)) -eq 0 ]]; then
+    local latest_tag
+    latest_tag=$(git for-each-ref --sort=-v:refname --format='%(refname:short)' 'refs/tags/v*' | head -n 1)
+    echo "10-bump audit cadence: $tag_count release tags (MILESTONE DUE — run chore(audit): structural health audit ${latest_tag:-vX.Y.Z})"
+  else
+    local remaining=$((10 - (tag_count % 10)))
+    echo "10-bump audit cadence: $tag_count release tags ($remaining release(s) until next mandatory audit)"
+  fi
 }
 
 replace_literal() {
@@ -42,15 +57,15 @@ apply_version_bump() {
     echo "Error: Root repository has uncommitted tracked changes; commit or stash before bumping version." >&2
     exit 1
   fi
-  if [[ -d ".wiki/.git" ]] && [[ -n "$(git -C .wiki status --porcelain)" ]]; then
+  if [[ -d "$WIKI_DIR/.git" ]] && [[ -n "$(git -C "$WIKI_DIR" status --porcelain)" ]]; then
     echo "Error: .wiki mirror has uncommitted changes; commit .wiki before bumping version." >&2
     exit 1
   fi
 
   rollback_version_bump() {
     git checkout -- Cargo.toml Cargo.lock AGENTS.md README.md 2>/dev/null || true
-    if [[ -d ".wiki/.git" ]]; then
-      git -C .wiki checkout -- . 2>/dev/null || true
+    if [[ -d "$WIKI_DIR/.git" ]]; then
+      git -C "$WIKI_DIR" checkout -- . 2>/dev/null || true
     fi
   }
   trap rollback_version_bump EXIT
@@ -65,9 +80,9 @@ apply_version_bump() {
   replace_literal "README.md" "\`$current_version\`" "\`$new_version\`"
   replace_literal "README.md" "(v$current_version)" "(v$new_version)"
 
-  if [[ -d ".wiki" ]]; then
-    replace_literal ".wiki/Home.md" "\`$current_version\`" "\`$new_version\`"
-    replace_literal ".wiki/Frontal-Architecture.md" "\`$current_version\`" "\`$new_version\`"
+  if [[ -d "$WIKI_DIR" ]]; then
+    replace_literal "$WIKI_DIR/Home.md" "\`$current_version\`" "\`$new_version\`"
+    replace_literal "$WIKI_DIR/Frontal-Architecture.md" "\`$current_version\`" "\`$new_version\`"
   fi
 
   local agents_ver_count
@@ -80,9 +95,9 @@ apply_version_bump() {
     echo "Error: Version bump verification failed in README.md." >&2
     exit 1
   fi
-  if [[ -d ".wiki" ]]; then
+  if [[ -d "$WIKI_DIR" ]]; then
     local wdoc
-    for wdoc in ".wiki/Home.md" ".wiki/Frontal-Architecture.md"; do
+    for wdoc in "$WIKI_DIR/Home.md" "$WIKI_DIR/Frontal-Architecture.md"; do
       if [[ -f "$wdoc" ]] && ! grep -Fq "$new_version" "$wdoc"; then
         echo "Error: Version bump verification failed in $wdoc." >&2
         exit 1
@@ -92,7 +107,7 @@ apply_version_bump() {
 
   cargo check --quiet
 
-  if [[ -d ".wiki/.git" ]]; then
+  if [[ -d "$WIKI_DIR/.git" ]]; then
     "$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" commit "bump version to v$new_version"
   fi
 
@@ -131,7 +146,7 @@ validate_commit_msg() {
 
   local first_line
   first_line=$(printf '%s\n' "$commit_msg" | head -n 1)
-  local header_regex="^(feat|fix|refactor|test|docs|chore|perf)\((config|protocol|transport|engine|session|cli|ui/app|ui/cache|ui/editor|ui/markdown|ui/modal|ui/tab|ui/viewport|tests|agents|wiki)\): .{1,72}$"
+  local header_regex="^(feat|fix|refactor|test|docs|chore|perf)\((config|protocol|transport|engine|session|cli|ui/app|ui/cache|ui/editor|ui/markdown|ui/modal|ui/tab|ui/viewport|tests|agents|wiki|audit)\): .{1,72}$"
   if ! [[ "$first_line" =~ $header_regex ]]; then
     echo "Error: Invalid commit header format." >&2
     echo "Header: '$first_line'" >&2
@@ -170,7 +185,7 @@ validate_commit_msg() {
   fi
 
   if printf '%s\n' "$commit_msg" | grep -qE "^Card-Status: (In Review|Done)"; then
-    if [[ -d ".wiki/.git" ]] && [[ -n "$(git -C .wiki status --porcelain 2>/dev/null)" ]]; then
+    if [[ -d "$WIKI_DIR/.git" ]] && [[ -n "$(git -C "$WIKI_DIR" status --porcelain 2>/dev/null)" ]]; then
       echo "Error: Uncommitted changes detected in .wiki/ mirror." >&2
       exit 1
     fi
@@ -183,7 +198,11 @@ case "$cmd" in
   check)
     current_version=$(grep '^version = ' Cargo.toml | cut -d '"' -f 2)
     echo "Active Cargo.toml version: $current_version"
+    report_audit_cadence
     git status -s
+    ;;
+  audit-status)
+    report_audit_cadence
     ;;
   bump-patch)
     current_version=$(grep '^version = ' Cargo.toml | cut -d '"' -f 2)
@@ -217,6 +236,7 @@ case "$cmd" in
     fi
     git tag -a "v$version" -m "Release v$version"
     echo "Created annotated git tag v$version"
+    report_audit_cadence
     ;;
   close-board)
     item_id="${2:-}"

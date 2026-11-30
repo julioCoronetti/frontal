@@ -2,9 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "develop" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "develop" ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,7 +22,7 @@ jobs:
 
       - name: Agent Hooks, Workflow & Script Syntax Check
         run: |
-          bash -n .agents/hooks/*.sh .agents/skills/*/scripts/*.sh
+          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh
           python3 -c '
           import json, sys
           json.load(open(".agents/hooks.json", encoding="utf-8"))
