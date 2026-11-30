@@ -307,7 +307,7 @@ impl App {
                         chat_display.as_str()
                     };
                     self.history.record_prompt(history_entry);
-                    if self.is_turn_active() {
+                    if self.is_turn_active() || self.active_tab().pending_spawn_op.is_some() {
                         let tab = self.active_tab_mut();
                         tab.queued_prompts.push_back(p);
                         tab.status_text = format!("Queued ({} pending)", tab.queued_prompts.len());

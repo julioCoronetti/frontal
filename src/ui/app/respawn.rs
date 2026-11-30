@@ -182,6 +182,7 @@ impl App {
             None
         };
 
+        self.tabs[tab_idx].pending_spawn_op = Some(token);
         let plan = RespawnPlan {
             token,
             old_id,
@@ -269,6 +270,7 @@ impl App {
                     } else {
                         true
                     };
+                    self.tabs[tab_idx].pending_spawn_op = None;
                     self.tabs[tab_idx].transition_turn(TurnEvent::RespawnReset);
                     if !dormant_ok {
                         all_warnings.push(format!(
@@ -325,6 +327,7 @@ impl App {
         if is_active_tab {
             self.session_manager.set_active_session(new_id.clone());
         }
+        self.tabs[tab_idx].pending_spawn_op = None;
         self.tabs[tab_idx].session_id = new_id.clone();
         self.tabs[tab_idx].backend = plan.target_backend;
         if plan.is_different_conv {

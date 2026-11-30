@@ -73,6 +73,7 @@ pub struct TabState {
     pub queued_prompts: std::collections::VecDeque<crate::protocol::PromptPayload>,
     pub persisted_block_id: u64,
     pub esc_armed_at: Option<std::time::Instant>,
+    pub pending_spawn_op: Option<OpToken>,
 }
 
 impl TabState {
@@ -106,6 +107,7 @@ impl TabState {
             queued_prompts: std::collections::VecDeque::new(),
             persisted_block_id: 0,
             esc_armed_at: None,
+            pending_spawn_op: None,
         }
     }
 

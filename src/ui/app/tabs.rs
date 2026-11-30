@@ -188,9 +188,23 @@ impl App {
             config.model = model.clone();
             config.effort = effort.clone();
             config.mode = mode.clone();
-            let mut fresh_tab = TabState::new(SessionId::new(), String::from("New session"));
+            let fresh_id = SessionId::new();
+            let mut fresh_tab = TabState::new(fresh_id.clone(), String::from("New session"));
             fresh_tab.backend = prev_backend;
             let token = fresh_tab.op_token();
+            fresh_tab.pending_spawn_op = Some(token);
+            let placeholder_meta = crate::infra::session::SessionConfig::from_engine(&config)
+                .to_metadata(
+                    fresh_id.clone(),
+                    0,
+                    None,
+                    crate::infra::session::SessionStatus::Initializing,
+                );
+            let _ = self.session_manager.save_dormant_metadata(
+                fresh_id,
+                placeholder_meta,
+                config.clone(),
+            );
             let pending = PendingTabReset {
                 token,
                 prev_backend,
@@ -269,6 +283,10 @@ impl App {
             return;
         }
 
+        let placeholder_id = tab.session_id.clone();
+        self.session_manager
+            .remove_dormant_metadata(&placeholder_id);
+
         let (new_id, spawn_err) = match res {
             Ok((id, handle)) => (self.session_manager.attach_engine(id, handle, false), None),
             Err(err) => {
@@ -286,9 +304,11 @@ impl App {
         };
 
         let tab = &mut self.tabs[0];
+        tab.pending_spawn_op = None;
         tab.session_id = new_id.clone();
         tab.backend = pending.prev_backend;
         if let Some(err) = spawn_err {
+            tab.queued_prompts.clear();
             tab.cache
                 .push_error(&format!("Failed to start session: {}", err));
             tab.status_text = format!("Session error: {}", err);
@@ -299,6 +319,36 @@ impl App {
             self.session_manager.set_active_session(new_id);
         }
         self.dirty = true;
+    }
+
+    pub(crate) fn dispatch_queued_prompt_if_idle(&mut self, session_id: &SessionId) {
+        let Some(tab_idx) = self.tabs.iter().position(|t| {
+            &t.session_id == session_id
+                && t.pending_spawn_op.is_none()
+                && matches!(t.turn_state, crate::ui::tab::TurnState::Idle)
+        }) else {
+            return;
+        };
+        let Some(next_prompt) = self.tabs[tab_idx].queued_prompts.pop_front() else {
+            return;
+        };
+        let chat_display = next_prompt.display_for_chat();
+        self.session_manager
+            .set_session_prompt(session_id, &next_prompt.summary_text());
+        self.sync_session_to_history(session_id);
+        self.history.touch_session_timestamp(session_id.as_str());
+        let tab = &mut self.tabs[tab_idx];
+        tab.cache.push_user_message(&chat_display);
+        tab.viewport.scroll_to_bottom();
+        tab.transition_turn(crate::ui::tab::TurnEvent::Submit);
+        tab.status_text = String::from("Thinking...");
+        self.dirty = true;
+        if let Err(err) = self
+            .session_manager
+            .dispatch_prompt_sync(session_id, next_prompt)
+        {
+            self.handle_prompt_failure(session_id, &err.to_string());
+        }
     }
 
     pub async fn close_or_reset_tab(&mut self, index: usize) -> Option<SessionId> {

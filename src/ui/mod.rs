@@ -91,31 +91,41 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(action) = app.handle_terminal_event(event) {
                         match action {
                             AppAction::SubmitPrompt(prompt) => {
-                                let session_id = app.active_session_id().clone();
-                                if app.session_manager.is_dormant(&session_id) {
-                                    let (plan, io_input) =
-                                        app.prepare_respawn(None, None, None, None);
+                                if app.active_tab().pending_spawn_op.is_some() {
                                     let tab = app.active_tab_mut();
-                                    tab.transition_turn(crate::ui::tab::TurnEvent::Submit);
-                                    tab.status_text = String::from("Resuming session...");
+                                    tab.queued_prompts.push_back(prompt);
+                                    tab.status_text =
+                                        format!("Queued ({} pending)", tab.queued_prompts.len());
                                     app.dirty = true;
-                                    let tx = bg_tx.clone();
-                                    bg_tasks.spawn(async move {
-                                        let outcome = Box::new(app::run_respawn_io(io_input).await);
-                                        send_bg_or_discard(
-                                            &tx,
-                                            BgEvent::RespawnFinished {
-                                                plan: Box::new(plan),
-                                                outcome,
-                                                follow_up_prompt: Some(prompt),
-                                            },
-                                        )
-                                        .await;
-                                    });
-                                } else if let Err(err) =
-                                    app.session_manager.dispatch_prompt_sync(&session_id, prompt)
-                                {
-                                    app.handle_prompt_failure(&session_id, &err.to_string());
+                                } else {
+                                    let session_id = app.active_session_id().clone();
+                                    if app.session_manager.is_dormant(&session_id) {
+                                        let (plan, io_input) =
+                                            app.prepare_respawn(None, None, None, None);
+                                        let tab = app.active_tab_mut();
+                                        tab.transition_turn(crate::ui::tab::TurnEvent::Submit);
+                                        tab.status_text = String::from("Resuming session...");
+                                        app.dirty = true;
+                                        let tx = bg_tx.clone();
+                                        bg_tasks.spawn(async move {
+                                            let outcome =
+                                                Box::new(app::run_respawn_io(io_input).await);
+                                            send_bg_or_discard(
+                                                &tx,
+                                                BgEvent::RespawnFinished {
+                                                    plan: Box::new(plan),
+                                                    outcome,
+                                                    follow_up_prompt: Some(prompt),
+                                                },
+                                            )
+                                            .await;
+                                        });
+                                    } else if let Err(err) = app
+                                        .session_manager
+                                        .dispatch_prompt_sync(&session_id, prompt)
+                                    {
+                                        app.handle_prompt_failure(&session_id, &err.to_string());
+                                    }
                                 }
                             }
                             AppAction::PasteClipboard => {
@@ -374,6 +384,9 @@ fn handle_bg_event(app: &mut App, event: BgEvent) {
         },
         BgEvent::TabResetSpawned { pending, res } => {
             app.finish_tab_reset(*pending, res);
+            if let Some(sid) = app.tabs.first().map(|t| t.session_id.clone()) {
+                app.dispatch_queued_prompt_if_idle(&sid);
+            }
         }
         BgEvent::RespawnFinished {
             plan,
@@ -395,6 +408,8 @@ fn handle_bg_event(app: &mut App, event: BgEvent) {
                         {
                             app.handle_prompt_failure(&new_id, &err.to_string());
                         }
+                    } else {
+                        app.dispatch_queued_prompt_if_idle(&new_id);
                     }
                 }
                 Ok(None) => {}
