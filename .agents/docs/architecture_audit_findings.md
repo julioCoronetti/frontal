@@ -117,3 +117,11 @@
   - `.agents/scripts/worktree.sh` (`create`/`list`/`clean`) criado posicionando worktrees fora da raiz (`../frontal-wt/<branch>`) com `target/` isolado.
   - `.github/workflows/ci.yml` expandido para `push`/`pull_request` em `main` e `develop` com `concurrency` (`cancel-in-progress: true`), sintaxe de `.agents/scripts/*.sh` e `quality_gate.sh --full`.
   - Gatilho/contador de auditoria a cada 10 bumps integrado em `card_lifecycle.sh` (`audit-status`, `check` e `tag`).
+
+---
+
+## 7. Bloqueio Pré-Merge (`develop` -> `main`) — Estabilização de Runtime
+
+- [x] **9 itens de estabilização de runtime implementados e cobertos por testes automatizados** (`120f0ea`..`c0c5860`; `quality_gate.sh --full` aprovado com 360 testes — 21 unitários + 339 integração — sem `ATOMIC_OVERRIDE`).
+- [ ] **Validação manual interativa em TTY real (`cargo run --release`)** pendente para liberação final do merge `develop` -> `main`.
+- **Checklist executável com causas raiz, arquivos/linhas, correções objetivas e critérios de teste:** [`runtime_stabilization_checklist.md`](./runtime_stabilization_checklist.md).
