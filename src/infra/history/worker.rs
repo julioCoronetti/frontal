@@ -117,6 +117,7 @@ pub(super) fn spawn_history_worker(
                 }
                 HistoryCommand::RecordSession(record) => {
                     if is_deleted_record(&record, &deleted_ids) {
+                        publish_snapshot(&bg_conn, &deleted_ids, true);
                         continue;
                     }
                     sync::handle_record_session(

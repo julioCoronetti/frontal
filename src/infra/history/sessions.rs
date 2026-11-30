@@ -11,6 +11,61 @@ use super::session_types::{
 pub(super) use super::session_types::{is_deleted_key, is_deleted_record, normalize_title_source};
 use super::{HistoryCommand, PromptHistory};
 
+fn merge_session_record(existing: &SessionRecord, incoming: &mut SessionRecord) {
+    incoming.id = existing.id.clone();
+    if incoming.conversation_id.is_none() {
+        incoming.conversation_id = existing.conversation_id.clone();
+    }
+    if incoming.backend.is_none() {
+        incoming.backend = existing.backend;
+    }
+    if incoming.model.is_none() {
+        incoming.model = existing.model.clone();
+    }
+    if incoming.mode.is_none() {
+        incoming.mode = existing.mode.clone();
+    }
+    if incoming.effort.is_none() {
+        incoming.effort = existing.effort.clone();
+    }
+    let existing_source = normalize_title_source(&existing.title, existing.title_source);
+    if existing.title.is_some()
+        && (!incoming.title_source.can_override(existing_source)
+            || existing_source == incoming.title_source
+            || incoming.title.is_none())
+    {
+        incoming.title = existing.title.clone();
+        incoming.title_source = existing_source;
+    }
+    if incoming.created_at <= 0 {
+        incoming.created_at = existing.created_at;
+    }
+}
+
+fn upsert_session_list(sessions: &mut Vec<SessionRecord>, mut incoming: SessionRecord) {
+    let existing_pos = sessions.iter().position(|s| {
+        s.id == incoming.id
+            || (incoming.conversation_id.is_some()
+                && s.conversation_id.is_some()
+                && s.conversation_id == incoming.conversation_id)
+    });
+    if let Some(pos) = existing_pos {
+        merge_session_record(&sessions[pos], &mut incoming);
+        sessions.remove(pos);
+    }
+    if incoming.created_at <= 0 {
+        incoming.created_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or(Duration::ZERO)
+            .as_secs() as i64;
+    }
+    sessions.push(incoming);
+    sessions.sort_by_key(|s| std::cmp::Reverse(s.created_at));
+    if sessions.len() > 500 {
+        sessions.truncate(500);
+    }
+}
+
 impl PromptHistory {
     pub(super) fn load_recent_sessions(
         conn: &Connection,
@@ -71,57 +126,7 @@ impl PromptHistory {
             if is_deleted_record(&record, &mem.deleted_ids) {
                 return;
             }
-            let existing_pos = mem.sessions.iter().position(|s| {
-                s.id == record.id
-                    || (record.conversation_id.is_some()
-                        && s.conversation_id.is_some()
-                        && s.conversation_id == record.conversation_id)
-            });
-            if let Some(pos) = existing_pos {
-                let existing = &mem.sessions[pos];
-                record.id = existing.id.clone();
-                if record.conversation_id.is_none() {
-                    record.conversation_id = existing.conversation_id.clone();
-                }
-                if record.backend.is_none() {
-                    record.backend = existing.backend;
-                }
-                if record.model.is_none() {
-                    record.model = existing.model.clone();
-                }
-                if record.mode.is_none() {
-                    record.mode = existing.mode.clone();
-                }
-                if record.effort.is_none() {
-                    record.effort = existing.effort.clone();
-                }
-                let existing_source =
-                    normalize_title_source(&existing.title, existing.title_source);
-                if existing.title.is_some()
-                    && (!record.title_source.can_override(existing_source)
-                        || existing_source == record.title_source
-                        || record.title.is_none())
-                {
-                    record.title = existing.title.clone();
-                    record.title_source = existing_source;
-                }
-                if record.created_at <= 0 {
-                    record.created_at = existing.created_at;
-                }
-                mem.sessions.remove(pos);
-            }
-            if record.created_at <= 0 {
-                record.created_at = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or(Duration::ZERO)
-                    .as_secs() as i64;
-            }
-            mem.sessions.push(record);
-            mem.sessions
-                .sort_by_key(|s| std::cmp::Reverse(s.created_at));
-            if mem.sessions.len() > 500 {
-                mem.sessions.truncate(500);
-            }
+            upsert_session_list(&mut mem.sessions, record);
             mem.publish(snapshot_tx);
             return;
         }
@@ -141,16 +146,7 @@ impl PromptHistory {
         let optimistic = record.clone();
         self.snapshot_tx.send_modify(|cur| {
             let mut sessions = cur.sessions.clone();
-            if let Some(existing) = sessions.iter_mut().find(|s| {
-                s.id == optimistic.id
-                    || (optimistic.conversation_id.is_some()
-                        && s.conversation_id == optimistic.conversation_id)
-            }) {
-                *existing = optimistic.clone();
-            } else {
-                sessions.push(optimistic.clone());
-            }
-            sessions.sort_by_key(|s| std::cmp::Reverse(s.created_at));
+            upsert_session_list(&mut sessions, optimistic.clone());
             *cur = std::sync::Arc::new(super::HistorySnapshot {
                 version: cur.version.saturating_add(1),
                 sessions,

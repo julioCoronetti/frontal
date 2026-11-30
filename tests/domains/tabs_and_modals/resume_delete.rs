@@ -430,6 +430,17 @@ async fn test_resume_modal_live_snapshot_boot_rename_and_delete_on_real_sqlite()
         "Renamed Live Title",
         TitleSource::Custom,
     );
+    app.history.record_session(SessionRecord {
+        id: "sess-local-1".to_string(),
+        conversation_id: Some("conv-local-1".to_string()),
+        title: Some("Prompt Fallback".to_string()),
+        title_source: TitleSource::Semantic,
+        backend: None,
+        model: None,
+        effort: None,
+        mode: None,
+        created_at: 0,
+    });
     assert!(app.refresh_open_resume_modal());
     let Modal::Select(sel) = app.modals.stack.last().unwrap() else {
         panic!("expected select modal");
@@ -440,6 +451,18 @@ async fn test_resume_modal_live_snapshot_boot_rename_and_delete_on_real_sqlite()
         .any(|i| i.id == "conv-local-1" && i.title == "Renamed Live Title"));
 
     app.history.delete_session("conv-local-1");
+    app.history.record_session(SessionRecord {
+        id: "sess-local-1".to_string(),
+        conversation_id: Some("conv-local-1".to_string()),
+        title: Some("Ghost Resurrection".to_string()),
+        title_source: TitleSource::Semantic,
+        backend: None,
+        model: None,
+        effort: None,
+        mode: None,
+        created_at: 1_700_000_200,
+    });
+    app.history.flush();
     assert!(app.refresh_open_resume_modal());
     let Modal::Select(sel) = app.modals.stack.last().unwrap() else {
         panic!("expected select modal");
