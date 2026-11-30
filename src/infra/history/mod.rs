@@ -15,6 +15,7 @@ mod migrations;
 pub mod opencode;
 mod session_types;
 mod sessions;
+mod sqlite;
 mod sync;
 pub mod telemetry;
 pub mod transcript;

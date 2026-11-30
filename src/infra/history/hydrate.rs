@@ -1,12 +1,12 @@
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
-use std::time::Duration;
 
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection};
 
 use super::{
-    messages, telemetry, transcript, StoredMessage, TelemetrySnapshot, TitleSource, TranscriptBlock,
+    messages, sqlite, telemetry, transcript, StoredMessage, TelemetrySnapshot, TitleSource,
+    TranscriptBlock,
 };
 use crate::core::backend::BackendKind;
 use crate::infra::backends::BackendRegistry;
@@ -41,12 +41,7 @@ pub fn resolve_session_telemetry(
     conv_id: &str,
     db_path: Option<&Path>,
 ) -> Option<TelemetrySnapshot> {
-    let conn = db_path
-        .filter(|path| path.is_file())
-        .and_then(|path| Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok())
-        .inspect(|c| {
-            let _ = c.busy_timeout(Duration::from_millis(300));
-        });
+    let conn = db_path.and_then(sqlite::open_readonly);
     let backend = resolve_backend_from_conn(conn.as_ref(), conv_id);
     let local = conn
         .as_ref()
@@ -56,12 +51,7 @@ pub fn resolve_session_telemetry(
 }
 
 pub fn conversation_title(conv_id: &str, db_path: Option<&Path>) -> Option<String> {
-    let conn = db_path
-        .filter(|path| path.is_file())
-        .and_then(|path| Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok())
-        .inspect(|c| {
-            let _ = c.busy_timeout(Duration::from_millis(300));
-        });
+    let conn = db_path.and_then(sqlite::open_readonly);
     let backend = resolve_backend_from_conn(conn.as_ref(), conv_id);
     let external = BackendRegistry::external_title(backend, conv_id).map(|(title, _)| title);
     external.or_else(|| {
@@ -86,12 +76,7 @@ pub fn load_transcript_blocks_and_usage(
 }
 
 pub fn load_hydration_data(conv_id: &str, db_path: Option<&Path>) -> HydrationData {
-    let conn = db_path
-        .filter(|path| path.is_file())
-        .and_then(|path| Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok())
-        .inspect(|c| {
-            let _ = c.busy_timeout(Duration::from_millis(300));
-        });
+    let conn = db_path.and_then(sqlite::open_readonly);
     load_hydration_data_with_conn(conn.as_ref(), conv_id)
 }
 

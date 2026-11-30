@@ -51,13 +51,10 @@ pub fn upsert(
 }
 
 pub fn load(path: &Path, conversation_id: &str) -> Option<TelemetrySnapshot> {
-    if conversation_id.trim().is_empty() || !path.is_file() {
+    if conversation_id.trim().is_empty() {
         return None;
     }
-    let conn =
-        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    conn.busy_timeout(std::time::Duration::from_millis(300))
-        .ok()?;
+    let conn = super::sqlite::open_readonly(path)?;
     load_from_conn(&conn, conversation_id)
 }
 

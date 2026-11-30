@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection};
+
+use super::sqlite;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredMessage {
@@ -91,11 +93,7 @@ fn read_connection<T>(
     path: &Path,
     read: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>,
 ) -> Option<T> {
-    if !path.is_file() {
-        return None;
-    }
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    let _ = conn.busy_timeout(std::time::Duration::from_millis(200));
+    let conn = sqlite::open_readonly(path)?;
     read(&conn).ok()
 }
 
