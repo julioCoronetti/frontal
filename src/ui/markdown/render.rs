@@ -23,8 +23,17 @@ pub fn render_segments_to_lines(
     width: usize,
     highlighters: &mut Vec<IncrementalCodeHighlighter>,
 ) -> Vec<Line<'static>> {
+    render_segments_to_lines_from(segments, width, highlighters, 0)
+}
+
+pub fn render_segments_to_lines_from(
+    segments: &[MarkdownSegment],
+    width: usize,
+    highlighters: &mut Vec<IncrementalCodeHighlighter>,
+    start_code_block_idx: usize,
+) -> Vec<Line<'static>> {
     let mut output_lines = Vec::new();
-    let mut code_block_idx = 0;
+    let mut code_block_idx = start_code_block_idx;
 
     for (idx, segment) in segments.iter().enumerate() {
         if idx > 0

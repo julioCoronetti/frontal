@@ -8,12 +8,14 @@ use crate::ui::markdown::MarkdownSegment;
 
 pub mod format;
 pub mod slice;
+mod streaming;
 mod user_format;
 
 pub use format::{
     clamp_tool_output, wrap_text_utf8, TOOL_OUTPUT_HEAD_LINES, TOOL_OUTPUT_MAX_LINE_CHARS,
     TOOL_OUTPUT_TAIL_LINES,
 };
+use streaming::StreamingMarkdownState;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TurnMeta {
@@ -45,6 +47,7 @@ pub struct MessageBlock {
     pub step_index: Option<u64>,
     pub code_highlighters: Vec<IncrementalCodeHighlighter>,
     pub markdown_ast: Option<Vec<MarkdownSegment>>,
+    pub(crate) streaming_state: Option<StreamingMarkdownState>,
     pub turn_meta: Option<TurnMeta>,
 }
 
@@ -62,6 +65,9 @@ pub struct RenderCache {
     cache_hits: u64,
     cache_misses: u64,
     last_width: u16,
+    unconsolidated_count: usize,
+    markdown_parse_count: u64,
+    markdown_parsed_bytes: u64,
 }
 
 impl RenderCache {
@@ -73,7 +79,18 @@ impl RenderCache {
             cache_hits: 0,
             cache_misses: 0,
             last_width: 80,
+            unconsolidated_count: 0,
+            markdown_parse_count: 0,
+            markdown_parsed_bytes: 0,
         }
+    }
+
+    pub fn markdown_parse_count(&self) -> u64 {
+        self.markdown_parse_count
+    }
+
+    pub fn markdown_parsed_bytes(&self) -> u64 {
+        self.markdown_parsed_bytes
     }
 
     pub fn is_empty(&self) -> bool {
@@ -110,6 +127,7 @@ impl RenderCache {
             step_index: None,
             code_highlighters: Vec::new(),
             markdown_ast: None,
+            streaming_state: None,
             turn_meta,
         });
         id
@@ -141,6 +159,7 @@ impl RenderCache {
             step_index: None,
             code_highlighters: Vec::new(),
             markdown_ast: None,
+            streaming_state: None,
             turn_meta: None,
         });
         id
@@ -169,6 +188,7 @@ impl RenderCache {
             step_index,
             code_highlighters: Vec::new(),
             markdown_ast: None,
+            streaming_state: None,
             turn_meta: None,
         });
         id
@@ -188,6 +208,7 @@ impl RenderCache {
             step_index: None,
             code_highlighters: Vec::new(),
             markdown_ast: None,
+            streaming_state: None,
             turn_meta: None,
         });
         id
@@ -216,8 +237,10 @@ impl RenderCache {
             step_index: None,
             code_highlighters: Vec::new(),
             markdown_ast: None,
+            streaming_state: None,
             turn_meta: None,
         });
+        self.unconsolidated_count += 1;
         id
     }
 
@@ -280,8 +303,10 @@ impl RenderCache {
             step_index,
             code_highlighters: Vec::new(),
             markdown_ast: None,
+            streaming_state: None,
             turn_meta: None,
         });
+        self.unconsolidated_count += 1;
         id
     }
 
@@ -359,6 +384,7 @@ impl RenderCache {
             step_index: None,
             code_highlighters: Vec::new(),
             markdown_ast: None,
+            streaming_state: None,
             turn_meta: None,
         });
         id
@@ -386,6 +412,7 @@ impl RenderCache {
                     last_assistant_idx = Some(i);
                 }
                 block.consolidated = true;
+                self.unconsolidated_count = self.unconsolidated_count.saturating_sub(1);
             }
         }
         if !has_assistant_content {
@@ -404,6 +431,7 @@ impl RenderCache {
                         step_index: None,
                         code_highlighters: Vec::new(),
                         markdown_ast: None,
+                        streaming_state: None,
                         turn_meta: meta.clone(),
                     });
                     return;
@@ -423,12 +451,13 @@ impl RenderCache {
     }
 
     pub fn has_unconsolidated_blocks(&self) -> bool {
-        self.blocks.iter().any(|b| !b.consolidated)
+        self.unconsolidated_count > 0
     }
 
     pub fn clear(&mut self) {
         self.blocks.clear();
         self.l2_cache.clear();
+        self.unconsolidated_count = 0;
     }
 }
 

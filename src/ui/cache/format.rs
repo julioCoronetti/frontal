@@ -2,11 +2,12 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::protocol::StepState;
+use crate::ui::cache::streaming::{
+    finalize_assistant_ast, render_assistant_streaming_lines, ParseMetrics,
+};
 use crate::ui::cache::user_format::format_user_block_lines;
 use crate::ui::cache::{BlockKind, CachedBlockLines, MessageBlock, RenderCache};
-use crate::ui::markdown::{
-    parse_markdown_segments, render_markdown_to_lines, render_segments_to_lines,
-};
+use crate::ui::markdown::render_segments_to_lines;
 use crate::ui::theme::{ACCENT_HIGHLIGHT, ACCENT_PRIMARY, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
 
 pub const TOOL_OUTPUT_HEAD_LINES: usize = 100;
@@ -167,6 +168,8 @@ impl RenderCache {
         self.last_width = safe_width;
         let mut total = 0;
 
+        let mut metrics = ParseMetrics::default();
+
         for block in &mut self.blocks {
             let hit = if let Some(entry) = self.l2_cache.get(&block.id) {
                 entry.width == safe_width && entry.revision == block.revision
@@ -179,7 +182,7 @@ impl RenderCache {
                 total += self.l2_cache.get(&block.id).unwrap().lines.len();
             } else {
                 self.cache_misses += 1;
-                let generated_lines = Self::format_block_lines(block, safe_width);
+                let generated_lines = Self::format_block_lines(block, safe_width, &mut metrics);
                 total += generated_lines.len();
                 self.l2_cache.insert(
                     block.id,
@@ -192,10 +195,17 @@ impl RenderCache {
             }
         }
 
+        self.markdown_parse_count += metrics.parse_count;
+        self.markdown_parsed_bytes += metrics.parsed_bytes;
+
         total
     }
 
-    pub(crate) fn format_block_lines(block: &mut MessageBlock, width: u16) -> Vec<Line<'static>> {
+    pub(crate) fn format_block_lines(
+        block: &mut MessageBlock,
+        width: u16,
+        metrics: &mut ParseMetrics,
+    ) -> Vec<Line<'static>> {
         let mut result = Vec::new();
         let margin = if width > 4 { "  " } else { "" };
         match &block.kind {
@@ -205,21 +215,14 @@ impl RenderCache {
             BlockKind::Assistant => {
                 let content_width = (width as usize).saturating_sub(margin.len());
                 let lines = if block.consolidated {
-                    if block.markdown_ast.is_none() {
-                        block.markdown_ast = Some(parse_markdown_segments(&block.content, true));
-                    }
+                    finalize_assistant_ast(block, metrics);
                     render_segments_to_lines(
                         block.markdown_ast.as_ref().unwrap(),
                         content_width,
                         &mut block.code_highlighters,
                     )
                 } else {
-                    render_markdown_to_lines(
-                        &block.content,
-                        content_width,
-                        false,
-                        &mut block.code_highlighters,
-                    )
+                    render_assistant_streaming_lines(block, content_width, metrics)
                 };
                 for line in lines {
                     result.push(with_left_margin(margin, line.spans));
