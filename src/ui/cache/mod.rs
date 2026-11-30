@@ -409,6 +409,17 @@ impl RenderCache {
                     last_assistant_idx = Some(i);
                 }
                 block.consolidated = true;
+                if !block.code_highlighters.is_empty() {
+                    block.code_highlighters.clear();
+                    block.code_highlighters.shrink_to_fit();
+                }
+                if let Some(state) = block.streaming_state.as_mut() {
+                    state.frozen_lines.clear();
+                    state.frozen_lines.shrink_to_fit();
+                }
+                if block.content.contains("]:") {
+                    block.streaming_state = None;
+                }
                 self.unconsolidated_count = self.unconsolidated_count.saturating_sub(1);
             }
         }

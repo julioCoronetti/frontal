@@ -278,7 +278,7 @@ fn test_approve_danger_enqueues_pending_engine_prompts_and_reject_clears_state()
         .push_back(frontal::protocol::PromptPayload::from_text("queued-1"));
     app.active_tab_mut()
         .suspended_events
-        .push(frontal::protocol::StreamEvent::Result(Default::default()));
+        .push_back(frontal::protocol::StreamEvent::Result(Default::default()));
     app.dispatch_modal_action(frontal::ui::modal::ModalAction::ApproveDanger);
     assert_eq!(app.pending_engine_prompts.len(), 1);
     assert_eq!(app.pending_engine_prompts[0].0, sid);

@@ -70,8 +70,11 @@ fn is_safe_top_level_start(line: &str) -> bool {
         return false;
     }
     if trimmed_end.starts_with("- ")
+        || trimmed_end.starts_with("-\t")
         || trimmed_end.starts_with("* ")
+        || trimmed_end.starts_with("*\t")
         || trimmed_end.starts_with("+ ")
+        || trimmed_end.starts_with("+\t")
         || trimmed_end == "-"
         || trimmed_end == "*"
         || trimmed_end == "+"
@@ -91,7 +94,7 @@ fn is_safe_top_level_start(line: &str) -> bool {
     if digit_end > 0
         && digit_end < bytes.len()
         && matches!(bytes[digit_end], b'.' | b')')
-        && bytes.get(digit_end + 1).copied() == Some(b' ')
+        && matches!(bytes.get(digit_end + 1).copied(), Some(b' ' | b'\t'))
     {
         return false;
     }
@@ -243,8 +246,10 @@ pub(crate) fn finalize_assistant_ast(block: &mut MessageBlock, metrics: &mut Par
         block.streaming_state = None;
         return;
     }
+    let has_ref_def = block.content.contains("]:");
     if let Some(mut state) = block.streaming_state.take() {
-        if state.frozen_byte_len <= block.content.len() && state.frozen_byte_len > 0 {
+        if !has_ref_def && state.frozen_byte_len <= block.content.len() && state.frozen_byte_len > 0
+        {
             let tail = &block.content[state.frozen_byte_len..];
             if !tail.is_empty() {
                 metrics.parse_count += 1;

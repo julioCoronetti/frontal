@@ -68,7 +68,7 @@ pub struct TabState {
     pub turns_completed: u64,
     pub last_turn_duration_seconds: Option<f64>,
     pub pending_danger: Option<crate::security::DangerAssessment>,
-    pub suspended_events: Vec<StreamEvent>,
+    pub suspended_events: std::collections::VecDeque<StreamEvent>,
     pub queued_prompts: std::collections::VecDeque<crate::protocol::PromptPayload>,
     pub persisted_block_id: u64,
     pub esc_armed_at: Option<std::time::Instant>,
@@ -101,7 +101,7 @@ impl TabState {
             turns_completed: 0,
             last_turn_duration_seconds: None,
             pending_danger: None,
-            suspended_events: Vec::new(),
+            suspended_events: std::collections::VecDeque::new(),
             queued_prompts: std::collections::VecDeque::new(),
             persisted_block_id: 0,
             esc_armed_at: None,
@@ -228,9 +228,9 @@ impl TabState {
     ) -> Option<StreamOutcome> {
         if self.pending_danger.is_some() {
             if self.suspended_events.len() >= MAX_SUSPENDED_EVENTS {
-                self.suspended_events.remove(0);
+                self.suspended_events.pop_front();
             }
-            self.suspended_events.push(event.clone());
+            self.suspended_events.push_back(event.clone());
             return None;
         }
         let mut outcome = None;
