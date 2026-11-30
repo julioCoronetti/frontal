@@ -2,9 +2,10 @@
 set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
+COMMON_ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 cd "$ROOT_DIR"
 
-WIKI_DIR="$ROOT_DIR/.wiki"
+WIKI_DIR="$COMMON_ROOT/.wiki"
 
 usage() {
   echo "Usage: $0 {status|check|check-invariants|commit <summary>}" >&2
@@ -82,6 +83,10 @@ case "$cmd" in
     echo "Wiki invariant checks passed for version $(grep '^version = ' Cargo.toml | cut -d '"' -f 2)."
     ;;
   commit)
+    if [[ "$ROOT_DIR" != "$COMMON_ROOT" ]] && [[ "${WIKI_WORKTREE_ALLOW:-0}" != "1" ]]; then
+      echo "Error: Committing .wiki from a linked worktree is blocked to prevent mirror races. Commit .wiki from $COMMON_ROOT on develop (or set WIKI_WORKTREE_ALLOW=1)." >&2
+      exit 1
+    fi
     summary="${2:-}"
     if [[ -z "$summary" ]]; then
       echo "Error: Commit summary required (e.g. 'update architecture for card #25')." >&2

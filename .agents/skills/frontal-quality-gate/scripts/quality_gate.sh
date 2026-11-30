@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
+COMMON_ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
+WIKI_DIR="$COMMON_ROOT/.wiki"
 cd "$ROOT_DIR"
 
 MODE="full"
@@ -67,6 +69,12 @@ for h in session_start.sh pre_tool_use.sh post_tool_use.sh stop_cleanup.sh; do
   fi
 done
 
+for spath in "$ROOT_DIR"/.agents/scripts/*.sh "$ROOT_DIR"/.agents/skills/*/scripts/*.sh; do
+  if [[ -f "$spath" ]] && ! bash -n "$spath"; then
+    errors=$((errors + 1))
+  fi
+done
+
 wf_script="$ROOT_DIR/.agents/skills/frontal-quality-gate/scripts/audit_workflow.py"
 if [[ ! -f "$wf_script" ]] || ! python3 -c '
 import sys
@@ -127,7 +135,7 @@ if ! cargo fmt --check; then
   errors=$((errors + 1))
 fi
 
-if [[ "$MODE" == "full" ]] && [[ -d "$ROOT_DIR/.wiki/.git" ]]; then
+if [[ "$MODE" == "full" ]] && [[ -d "$WIKI_DIR/.git" ]]; then
   if ! "$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" check-invariants; then
     errors=$((errors + 1))
   fi

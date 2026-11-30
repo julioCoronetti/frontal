@@ -74,9 +74,11 @@ if [[ -f "$ROOT_DIR/.agents/hooks.json" ]] \
   && [[ -x "$ROOT_DIR/.agents/hooks/stop_cleanup.sh" ]]; then
   HOOK_STATE="active"
 fi
+COMMON_ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
+WIKI_DIR="$COMMON_ROOT/.wiki"
 WIKI_STATE="missing"
-if [[ -d ".wiki/.git" ]]; then
-  WIKI_DIRTY=$(git -C .wiki status --porcelain)
+if [[ -d "$WIKI_DIR/.git" ]]; then
+  WIKI_DIRTY=$(git -C "$WIKI_DIR" status --porcelain)
   if [[ -z "$WIKI_DIRTY" ]]; then
     WIKI_STATE="clean"
   else
