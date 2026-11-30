@@ -155,7 +155,8 @@ fn test_multisession_tabs_ui_rendering_on_test_backend() {
         .join("");
 
     assert!(rendered_usage.contains("Model Quotas"));
-    assert!(rendered_usage.contains("GEMINI MODELS"));
+    assert!(rendered_usage.contains("Quota data unavailable"));
+    assert!(!rendered_usage.contains("GEMINI 4 ARGON"));
 }
 
 #[test]

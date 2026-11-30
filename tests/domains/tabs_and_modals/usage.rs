@@ -86,35 +86,30 @@ fn test_usage_modal_sections_and_offline_fallback() {
 
     let state = modal.state.borrow().clone();
     match state {
-        UsageState::Ready(summary) => {
-            assert!(summary.plan.tier_name.contains("Google AI Pro"));
-            assert_eq!(summary.groups.len(), 3);
-
-            assert_eq!(summary.groups[0].name, "GEMINI MODELS");
-            assert_eq!(summary.groups[0].buckets.len(), 2);
-            assert_eq!(summary.groups[0].buckets[0].name, "Weekly Limit Remaining");
-            assert_eq!(
-                summary.groups[0].buckets[1].name,
-                "Five Hour Limit Remaining"
-            );
-
-            assert_eq!(summary.groups[1].name, "CLAUDE AND GPT MODELS");
-            assert_eq!(summary.groups[1].buckets.len(), 2);
-            assert_eq!(summary.groups[1].buckets[0].name, "Weekly Limit Remaining");
-            assert_eq!(
-                summary.groups[1].buckets[1].name,
-                "Five Hour Limit Remaining"
-            );
-
-            assert_eq!(summary.groups[2].name, "GEMINI 4 ARGON");
-            assert_eq!(summary.groups[2].buckets.len(), 1);
-            assert_eq!(
-                summary.groups[2].buckets[0].name,
-                "Gemini 4 Argon Weekly Limit"
-            );
+        UsageState::Unavailable(msg) => {
+            assert!(msg.contains("unavailable"));
         }
-        _ => panic!("Expected UsageState::Ready in offline fallback"),
+        other => panic!(
+            "Expected UsageState::Unavailable in offline fallback, got {:?}",
+            other
+        ),
     }
+
+    let backend = TestBackend::new(80, 20);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| modal.render(f, Rect::new(0, 0, 80, 20)))
+        .unwrap();
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(rendered.contains("Quota data unavailable"));
+    assert!(!rendered.contains("GEMINI 4 ARGON"));
+    assert!(!rendered.contains("100%"));
 }
 
 #[test]

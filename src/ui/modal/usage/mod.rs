@@ -13,7 +13,6 @@ use ratatui::layout::Rect;
 use ratatui::Frame;
 
 use crate::core::backend::BackendKind;
-use crate::core::usage::offline_summary;
 use crate::infra::backends::BackendRegistry;
 use crate::infra::usage::UsageService;
 
@@ -302,7 +301,25 @@ impl UsageModal {
     }
 
     pub fn offline_fallback() -> Self {
-        Self::with_data(offline_summary())
+        Self {
+            state: RefCell::new(UsageState::Unavailable(
+                "Quota data unavailable (offline)".to_string(),
+            )),
+            scroll_offset: 0,
+            max_scroll: Cell::new(0),
+            allow_network: false,
+            allow_stats_cli: false,
+            backend: BackendKind::default(),
+            page: UsagePage::Main,
+            stats_state: RefCell::new(StatsState::Idle),
+            service: UsageService::new(),
+            usage_req_id: 0,
+            stats_req_id: 0,
+            opencode_fallback: None,
+            rx: RefCell::new(None),
+            stats_rx: RefCell::new(None),
+            body_cache: Default::default(),
+        }
     }
 
     pub fn refresh(&mut self) {
