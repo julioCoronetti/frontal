@@ -311,8 +311,15 @@ impl App {
         }
     }
 
-    pub fn take_model_discovery_retry(&mut self) -> bool {
-        std::mem::take(&mut self.model_discovery_retry_pending)
+    pub fn take_model_discovery_retry(&mut self) -> Vec<crate::config::BackendKind> {
+        if !std::mem::take(&mut self.model_discovery_retry_pending) {
+            return Vec::new();
+        }
+        crate::config::BackendKind::ALL
+            .iter()
+            .copied()
+            .filter(|kind| !self.backend_models_discovered.contains(kind))
+            .collect()
     }
 
     pub fn models_for_backend(&self, backend: crate::config::BackendKind) -> &[(String, String)] {

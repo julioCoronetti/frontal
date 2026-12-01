@@ -192,8 +192,16 @@ impl BackendRegistry {
         base_config: Option<EngineConfig>,
         tx: mpsc::Sender<(BackendKind, Vec<(String, String)>)>,
     ) {
+        Self::spawn_model_discovery_for(BackendKind::ALL, base_config, tx);
+    }
+
+    pub fn spawn_model_discovery_for(
+        backends: &[BackendKind],
+        base_config: Option<EngineConfig>,
+        tx: mpsc::Sender<(BackendKind, Vec<(String, String)>)>,
+    ) {
         let base = base_config.unwrap_or_default();
-        for &kind in BackendKind::ALL {
+        for &kind in backends {
             let tx_clone = tx.clone();
             let cfg = base.clone();
             tokio::spawn(async move {

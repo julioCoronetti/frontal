@@ -12,7 +12,10 @@ fn test_set_backend_models_updates_open_modal_live_and_marks_dirty() {
 
     app.active_tab_mut().editor.insert_str("/model");
     app.handle_terminal_event(press_key(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(app.take_model_discovery_retry());
+    assert_eq!(
+        app.take_model_discovery_retry(),
+        vec![BackendKind::Agy, BackendKind::OpenCode]
+    );
     app.dirty = false;
 
     let live_models = vec![
@@ -47,6 +50,12 @@ fn test_set_backend_models_updates_open_modal_live_and_marks_dirty() {
     }));
     assert!(scoped.iter().any(|m| m.id == "gemini-pro-orchestrator"));
 
+    app.request_model_discovery_if_incomplete();
+    assert_eq!(
+        app.take_model_discovery_retry(),
+        vec![BackendKind::OpenCode]
+    );
+
     app.set_backend_models(
         BackendKind::OpenCode,
         vec![("openai/gpt-5.4".to_string(), "gpt-5.4".to_string())],
@@ -65,7 +74,7 @@ fn test_set_backend_models_updates_open_modal_live_and_marks_dirty() {
     app.modals.pop();
     app.active_tab_mut().editor.insert_str("/model");
     app.handle_terminal_event(press_key(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(!app.take_model_discovery_retry());
+    assert!(app.take_model_discovery_retry().is_empty());
 }
 
 #[test]

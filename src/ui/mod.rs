@@ -21,6 +21,7 @@ use futures_util::StreamExt;
 use std::time::Duration;
 use tokio::time::{interval, MissedTickBehavior};
 
+use crate::infra::backends::BackendRegistry;
 use crate::ui::app::{App, AppAction};
 use crate::ui::terminal::TerminalGuard;
 
@@ -35,10 +36,7 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
     let engine_config = app
         .session_manager
         .get_engine_config(app.active_session_id());
-    crate::infra::backends::BackendRegistry::spawn_model_discovery(
-        engine_config,
-        backend_models_tx.clone(),
-    );
+    BackendRegistry::spawn_model_discovery(engine_config, backend_models_tx.clone());
 
     let (catalog_tx, mut catalog_rx) = tokio::sync::mpsc::channel(1);
     tokio::spawn(async move {
@@ -256,9 +254,11 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     app.flush_pending_engine_prompts();
-                    if app.take_model_discovery_retry() {
+                    let retry = app.take_model_discovery_retry();
+                    if !retry.is_empty() {
                         let cfg = app.session_manager.get_engine_config(app.active_session_id());
-                        crate::infra::backends::BackendRegistry::spawn_model_discovery(cfg, backend_models_tx.clone());
+                        let tx = backend_models_tx.clone();
+                        BackendRegistry::spawn_model_discovery_for(&retry, cfg, tx);
                     }
                 }
             }
