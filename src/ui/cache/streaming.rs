@@ -91,14 +91,10 @@ fn is_safe_top_level_start(line: &str) -> bool {
     while digit_end < bytes.len() && bytes[digit_end].is_ascii_digit() {
         digit_end += 1;
     }
-    if digit_end > 0
+    !(digit_end > 0
         && digit_end < bytes.len()
         && matches!(bytes[digit_end], b'.' | b')')
-        && matches!(bytes.get(digit_end + 1).copied(), Some(b' ' | b'\t'))
-    {
-        return false;
-    }
-    true
+        && matches!(bytes.get(digit_end + 1).copied(), Some(b' ' | b'\t')))
 }
 
 pub(crate) fn find_safe_freeze_boundary(content: &str, start_offset: usize) -> usize {
