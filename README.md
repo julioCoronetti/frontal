@@ -1,123 +1,117 @@
 # Frontal
 
-Decoupled, asynchronous, high-performance Terminal User Interface (TUI) harness developed in **Rust** (version `0.22.0`) for the Antigravity CLI (`agy`) over ACP (JSON-RPC 2.0) and agentic engines with `stream-json` replay support.
+Asynchronous, decoupled Terminal User Interface (TUI) harness in **Rust** (`0.22.0`) for driving agentic CLI backends — **Antigravity CLI (`agy`)** over ACP (JSON-RPC 2.0) and **OpenCode (`opencode`)** over NDJSON — at a stable **60 FPS** with zero external runtime dependencies.
 
 ---
 
 ## 1. Overview
 
-Frontal provides a high-performance terminal presentation layer designed for the stable, responsive rendering of continuous LLM token streams. The harness consumes structured events (NDJSON) over process pipes (`stdin`/`stdout`), fully decoupling the AI engine lifecycle from the visual interface. Architectural stability is verified by a unified integration suite across **8 hermetic domains**.
+Frontal isolates terminal rendering from AI engine execution by communicating with child CLI processes over structured pipes (`stdin`/`stdout`). The presentation layer consumes canonical `StreamEvent` envelopes on a non-blocking `tokio::select!` loop, keeping scrolling, editing, and tab switching responsive under continuous token streams.
 
-The design is informed by comparative analysis of two reference harnesses:
-- **Antigravity CLI (`agy`)**: Benchmark for operational simplicity, process stability, and a streamlined ACP (JSON-RPC 2.0) protocol.
-- **OpenCode**: Benchmark for terminal ergonomics, message chunking, tool cards, and context management.
+### Supported Backends
+- **Antigravity (`agy`, default):** Persistent bidirectional `agy acp --stdio` JSON-RPC 2.0 process (`AcpEngine`) with RFC 4648 Base64 multimodal image attachments, async permission handling, and live `usage_update` context telemetry.
+- **OpenCode (`opencode`):** Lazy-spawned per-turn supervisor (`OpenCodeEngine`) executing `opencode run --format json --thinking` with `--file` attachments, `#variant` reasoning effort mapping, and native `opencode.db` session hydration.
+- **Fixture Replay (`--replay-file`):** Deterministic in-process `.ndjson` replay (`FixtureReplayEngine`) for offline testing.
 
 ---
 
-## 2. Official Technology Stack (Rust)
+## 2. Capabilities
 
-Frontal's architecture delivers deterministic 60 FPS execution with minimal resource utilization and zero external runtime dependencies:
+- **60 FPS Incremental Rendering:** Two-level `RenderCache` (L1 immutable `MessageBlock` AST + active-width L2 visual line cache with $O(\log B)$ prefix-sum lookup), incremental frozen-prefix Markdown streaming (`pulldown-cmark`), and checkpointed `syntect` syntax highlighting.
+- **Multi-Session Tabs:** Independent `TabState` per tab with $O(1)$ switching, background streaming indicators, queued prompt handling during active turns or respawns, and isolated cross-backend `conversation_id` tracking.
+- **Multiline Prompt Editor & Multimodal Input:** `ropey` B-Tree buffer with layout caching, atomic `@file` / `/command` / `[Image #N]` extmarks, automatic paste folding (`> 5` lines), native clipboard RGBA-to-PNG capture (`Ctrl+V` / `Alt+V`) backed by a pure-Rust DEFLATE encoder and SHA-256 LRU media cache (`~/.frontal/cache/media/`), drag-and-drop image paths, and OSC 52 copy fallback.
+- **Context Telemetry & `/compact` Indicator:** Responsive Context Sidebar (`>= 100` cols, `Ctrl+B` toggle) and narrow-screen footer gauge displaying real token usage against the model's usable context window, semaphore status (`< 50%` green, `50–74%` yellow, `>= 75%` red with explicit `Run /compact` warning), and live updates from ACP `usage_update.used`.
+- **Unified Multi-Backend Workflows:** Runtime model discovery (`agy models`, `opencode models`) with live modal refresh and effort selector (`/model`), backend-aware execution modes (`/mode`), real CLI/API quota and OpenCode stats (`/quota`), and unified SQLite WAL + external session history (`/resume`, `/rename`, two-step deletion).
+- **Process Isolation & Safety Guardian:** Every child engine spawns in its own POSIX process group (`setpgid(0, 0)`, `PR_SET_PDEATHSIG(SIGTERM)`) with dedicated reaper escalation (`SIGINT` -> `SIGTERM` -> `SIGKILL`). Destructive shell/SQL tool calls trigger an interactive containment modal before execution.
 
-| Layer | Crate / Library | Role and Technical Justification |
+---
+
+## 3. Commands & Keybindings
+
+### Slash Commands
+
+| Command | Action |
+| :--- | :--- |
+| `/new` | Open a new session tab |
+| `/model` | Select backend provider, model, and reasoning effort |
+| `/mode` | Switch execution mode (`auto`, `plan`, `accept-edits` on Agy; `auto`, `plan` on OpenCode) |
+| `/resume` | Browse, search, resume, or delete past sessions across Agy and OpenCode |
+| `/rename <title>` | Set a custom title for the active session |
+| `/quota` | View live backend quota and OpenCode usage/tool statistics |
+| `/clear` | Clear the active conversation viewport |
+| `/help` | Display version and command reference |
+| `/quit` / `/exit` | Exit Frontal cleanly |
+
+### Keybindings
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Enter` / `Shift+Enter` (`Alt+Enter`, `Ctrl+J`) | Submit prompt / insert newline |
+| `Esc` (×2 within `1500 ms`) | Interrupt active turn |
+| `Ctrl+C` | Copy selection, clear input, or quit when empty |
+| `Ctrl+Q` | Quit |
+| `Ctrl+P` | Open command palette |
+| `Ctrl+T` / `Ctrl+W` / `Alt+1..9` | New tab / close or reset tab / switch tab |
+| `Ctrl+B` | Toggle Context Sidebar |
+| `Ctrl+V` / `Alt+V` | Paste text or clipboard image |
+
+---
+
+## 4. Architecture & Technology Stack
+
+Frontal is organized into a single Cargo crate with mechanically enforced unidirectional layers (`ui -> infra -> core`):
+
+| Layer | Responsibility | Key Crates |
 | :--- | :--- | :--- |
-| **Presentation & TUI** | `ratatui` + `crossterm` | Immediate-mode rendering with double-buffering and microsecond cell diffing. |
-| **Async Runtime & IPC** | `tokio` + `tokio-util` | Asynchronous subprocess orchestration (`tokio::process`), MPSC channels, and NDJSON decoding via `LinesCodec`. |
-| **Serialization** | `serde` + `serde_json` | Strict, typed deserialization of JSON-RPC 2.0 ACP (`agy acp --stdio`) multimodal payloads and `stream-json` replay fixtures. |
-| **Prompt Editor** | `ropey` + Token Registry | B-Tree (Rope) buffer for fast multiline navigation, atomic mention and media extmarks (`@`, `/`, `[Image #N]`), and large paste collapse (`[Pasted ~N lines]`). |
-| **Markdown Parsing** | `pulldown-cmark` | High-performance CommonMark event parser building an internal AST of modular blocks (`MessageBlock`). |
-| **Syntax Highlighting** | `syntect` | Line-incremental highlighting with 150+ bundled grammars without native C compilation. |
-| **Local Persistence** | `rusqlite` (WAL mode) | Embedded lightweight SQLite for session metadata, command history, and cache. |
-| **System Clipboard** | `arboard` + OSC 52 | Native text and RGBA image capture (`Ctrl+V` / `Alt+V`) with zero-dependency PNG encoding in `~/.frontal/cache/media/` and OSC 52 escape fallback for remote SSH sessions. |
-| **Process Isolation & POSIX** | `libc` | POSIX process groups (`setpgid` / `killpg`) and orphan prevention (`PR_SET_PDEATHSIG`). |
-| **Buffers & Async Utils** | `bytes` + `futures-util` | Network buffer management and async stream combinators with minimal allocations. |
+| **Core (`src/core/`)** | Pure domain types, NDJSON/ACP parsers, backend descriptors, `ModelSpec`, risk matrix, config/usage schemas (zero I/O) | `serde`, `serde_json` |
+| **Infra (`src/infra/`)** | `BackendRegistry`, `AcpEngine`, `OpenCodeEngine`, POSIX process reaper, `SessionManager`, SQLite WAL `PromptHistory`, `UsageService`, clipboard/PNG/LRU cache | `tokio`, `tokio-util`, `rusqlite`, `arboard`, `libc`, `bytes`, `futures-util` |
+| **UI (`src/ui/`)** | Non-blocking 60 FPS event loop, `TabState`/`TurnState`, L1/L2 `RenderCache`, Markdown/highlighting, `PromptEditor`, floating modals, Atlas Crimson theme | `ratatui`, `crossterm`, `ropey`, `pulldown-cmark`, `syntect` |
+
+Layer rules, runtime invariants, ADRs, and the 10-release structural audit protocol are defined in [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ---
 
-## 3. Architectural Invariants
-
-1. **Two-Level Render Cache ($O(1)$ during active streaming)**:
-   - Consolidated turn messages are preserved as immutable semantic ASTs (`MessageBlock` with style spans) in Level 1.
-   - Level 2 maintains pre-formatted visual lines indexed by `(width, revision)`, lazily invalidated on terminal resizes (`SIGWINCH`) or block expand/collapse.
-   - Only the active streaming block computes deltas, keeping frame generation at $O(1)$ and locking display refresh to 60 FPS regardless of conversation history size.
-2. **Non-blocking TUI Event Loop (60 FPS)**:
-   - Asynchronous `tokio::select!` in `src/ui/mod.rs` never executes synchronous disk I/O, persistence, or process scans on the render thread.
-3. **Multi-Session Single Source of Truth (`TabState` with $O(1)$ Switching)**:
-   - Every session encapsulates its own state in `TabState`. `App` references the active tab via $O(1)$ indexing and explicit `active_tab()` / `active_tab_mut()` accessors without memory swaps (`std::mem::swap`) or `Deref`. Stream events are processed uniformly via `TabState::apply_stream_event`.
-4. **POSIX Process Isolation & Cleanup**:
-   - Subprocesses are spawned in dedicated process groups via `setpgid(0, 0)` with `PR_SET_PDEATHSIG(libc::SIGTERM)`. Teardown issues ordered `killpg` escalation (`SIGINT` -> `SIGTERM` -> `SIGKILL`) preventing orphaned child processes.
-5. **Deterministic Sticky Scroll & Large Paste Folding**:
-   - Viewport remains locked to the bottom edge during token streaming, immediately unanchors on user scroll-up, and re-anchors upon returning to the footer. Clipboard insertions exceeding 5 lines collapse into interactive visual pills in the prompt.
-
----
-
-## 4. Modular Repository Architecture
-
-The codebase enforces strict decoupling into three cohesive architectural layers with a strict 500-line ceiling per `.rs` file and zero comments:
-
-- **Core (`src/core/`)**: Pure domain logic and protocols (`protocol/` partitioned into `mod.rs`, `events.rs`, `agy.rs`, `opencode.rs`, and `acp.rs`), backend descriptors and composite session keys (`backend.rs`), deterministic risk evaluation matrix (`security/` partitioned into `mod.rs`, `shell.rs`, and `sql.rs`), media path/MIME helpers (`media.rs`), model specifications (`model_spec.rs`, `model_catalog.rs`), pure usage/quota parsers (`usage/`), and pure user configuration schema (`config.rs`).
-- **Infra (`src/infra/`)**: Multi-backend adapter registry (`backends/` partitioned into `mod.rs`, `agy.rs`, and `opencode.rs`), persistent config/catalog/search/usage services (`config_store.rs`, `model_catalog.rs`, `fs_search.rs`, `usage/`), asynchronous IPC transport (`transport/` partitioned into `mod.rs`, `opencode.rs`, and `replay.rs`), subprocess lifecycle and POSIX groups with dedicated OS reaper (`engine/` partitioned into `mod.rs`, `opencode.rs`, `acp/`, `process/` with `mod.rs` and `reaper.rs`, and `process_tests.rs`), session multiplexing (`session/`), text/PNG clipboard driver with SHA-256 LRU media cache and pure-Rust DEFLATE encoder (`clipboard/`), and SQLite WAL history persistence with centralized read-only helper (`sqlite.rs`), versioned migrations, and bounded RAII flush (`history/`).
-- **UI (`src/ui/`)**: 60 FPS non-blocking render loop (`mod.rs`), modular application state and commands (`app/` partitioned into `mod.rs`, `tabs.rs`, `respawn.rs`, `respawn_io.rs`, `respawn_tests.rs`, `stream.rs`, `render/`, `commands/`, and `events/`), unified slash command registry (`commands_registry.rs`), unified tab state (`tab.rs`), cache hydration bridge (`history.rs`), 2-level render cache with incremental streaming (`cache/` including `streaming.rs`, `format.rs`, `slice.rs`, and `user_format.rs`), viewport state machine (`viewport.rs`), incremental markdown parser (`markdown/` including `wrap.rs`), syntax highlighter (`highlight.rs`), rope editor with layout caching (`editor/`), autocomplete (`autocomplete.rs`), modal stack (`modal/` partitioned into `commands.rs`, `danger.rs`, `model_effort/`, `select/`, and `usage/`), sensory notifications (`notify.rs`), TTY recovery (`terminal.rs`), Atlas Crimson theme (`theme.rs`), and model/provider label formatter (`labels.rs`).
-- **Entrypoints (`src/`)**: Binary bootstrap (`main.rs`), library facade (`lib.rs`), and CLI argument parser (`cli.rs`).
-
----
-
-## 5. Consolidated Capabilities and Continuous Evolution
-
-Frontal is operational in production (version `0.22.0`), fully verified across **8 hermetic integration domains**. Development progresses continuously via GitHub Project Board #8 cards across these consolidated domains:
-
-- **Foundation, ACP Protocol, Fixture Replay, and Headless IPC:**
-  - Single Cargo crate, session multiplexing via `SessionId`, typed `stream-json` (replay fixtures) and JSON-RPC 2.0 ACP (`agy acp --stdio`) protocols, `AcpEngine` with RFC 4648 Base64 `ImageContentBlock` and async permission handling, `OpenCodeEngine`, `FixtureReplayEngine`, async line decoding via `LinesCodec` (16 MB buffer), structured `PromptPayload` (`text` + `media`), and POSIX process isolation (`setpgid`/`killpg`/`PR_SET_PDEATHSIG`).
-- **Core TUI (60 FPS), Sticky Scroll Viewport, and 2-Level Cache:**
-  - Non-blocking Ratatui event loop at 60 FPS, bracketed paste, TTY restore panic hook, deterministic sticky scroll, and 2-level render cache (L1 immutable AST, L2 width/revision indexed visual lines) with O(1)-memory defensive tool output clamping (`clamp_tool_output`).
-- **Incremental Markdown Streaming, `syntect` Highlighting, and Tool Cards:**
-  - Resilient `pulldown-cmark` incremental parser handling open code blocks with indentation-preserving wrapping, multi-row wrapped table cells (`wrap.rs`), line-by-line syntax highlighting with state checkpoints, terminal output sanitization (`\r`/ANSI), clean collapsible thinking blocks (`+ Thought`/`- Thought`), command indicators (`●`), and interactive tool execution cards.
-- **`ropey` Editor, Multimodal Attachments, Autocomplete, and SQLite WAL History:**
-  - Multiline B-Tree buffer, downward-anchored priority popover overlay, atomic mention and media extmarks (`@`, `/`, `[Image #N]` in `ACCENT_RUBY`), collapsed paste pills, `Ctrl+V` / `Alt+V` clipboard RGBA image capture with zero-dependency PNG encoding into `~/.frontal/cache/media/`, drag-and-drop image paths, chat transcript `[Image N]` highlighting with `ACCENT_RUBY` ` file ` badges, async file searching worker, and persistent SQLite WAL command history.
-- **Multi-Session (`TabState`), Modal Stack (`DialogSelect`), Double-`Esc` Interruption, and Safety Guardian:**
-  - OpenCode-style interactive tab bar (`Ctrl+T`, `Ctrl+W`, `Alt+1..9`, hover-only `×` close, `+` new tab) via `SessionManager`, staged prompt barrier, local command dispatch, double-`Esc` active-turn interruption (`1500 ms` confirmation window with `Thinking...  esc again to interrupt` hint in `TEXT_INTERRUPT_HINT` and muted `Prompt interrupted` block, keeping `Ctrl+C` strictly for selection copy, input clear, and quit), floating modal dialog stack with backdrop dimming and standardized header alignment, deterministic Safety Guardian (`DangerAssessment`) with confirmation containment modal for destructive actions, unified `DialogSelect` component (keyboard, mouse navigation, and two-step confirmed session deletion), hot-respawn model and execution-mode switching (`/mode` with backend-aware permissions and `ACCENT_RUBY` non-default badge), and commands modal (`Ctrl+P`).
-- **Multi-Backend Harness (`FrontalEngine`), OpenCode Integration, and Resume Parity:**
-  - Decoupled `AcpEngine` (default, persistent `agy acp --stdio`) and `OpenCodeEngine` (per-turn `opencode run` supervisor with `--file` attachments) behind `FrontalEngine` and `BackendRegistry` (`src/infra/backends/`), runtime model discovery via `BackendRegistry::spawn_model_discovery`, a unified `/model` provider selector (Antigravity plus each OpenCode provider) with global search that shows the provider on every result and human-readable provider/model labels while identifiers stay canonical, contextual `/quota` backed by `src/infra/usage/UsageService` with asynchronous Go usage windows (`src/infra/usage/opencode_api.rs`) and an OpenCode `Global Usage & Tool Stats` subpage (`src/infra/usage/stats.rs`), cross-backend `conversation_id` isolation, unified `history.db` session indexing (`backend` + `TitleSource`) with `deleted_sessions` tombstones and non-blocking external Agy/OpenCode discovery, `/resume` engine badges (`[Agy]` / `[OpenCode]`) with two-step deletion cleanup (`opencode session delete`), automatic provisional-to-semantic tab title upgrades preserving `/rename`, and symmetric `/resume` hydration (`hydrate_session_blocking`, `transcript::load_usage`, `opencode::load_usage`, `opencode.db` `session_message` hydration) restoring history, model, effort, and token telemetry on both engines without mutating global `user_config`.
-- **OpenCode Visual Ergonomics, Hero Welcome State, Context Telemetry, and Atlas Crimson Theme:**
-  - Centered Hero welcome state featuring a 4-row (`35×4`) half-block `Frontal` wordmark with Atlas Crimson vertical gradient and 6×6 truecolor Atlas Gem (`< 50×16` compact fallback), width-aware visual input word-wrapping and cursor alignment (`input.rs`) across Welcome and chat, fluid transition to 2-column layout (conversation + Context Sidebar with `ModelSpec` resolution, token count, usable context window, semaphore indicator `●` with explicit red `Run /compact` warning and live ACP `usage_update.used` refresh, `Ctrl+B` toggle, narrow-screen footer semaphore gauge, and persisted turn metadata across `/resume`), 2-column aligned autocomplete popover, scroll indicator, **Atlas Crimson** theme, normalized `/model` selector with reasoning effort slider (`◀ ●──◎──● ▶`), clean column 0 margin alignment, granular text selection in viewport, and faithful clipboard copying.
-
----
-
-## 6. Build, Test, and Run
+## 5. Build, Test, and Run
 
 ### Prerequisites
-- Stable Rust toolchain (`cargo`, `rustc` 2021 edition).
-- `agy` executable or compatible engine available in `PATH` (or configured via `--agy-bin`).
+- Stable Rust toolchain (`cargo`, `rustc`, 2021 edition).
+- At least one supported backend binary in `PATH` (`agy` and/or `opencode`), or explicit paths via `--agy-bin` / `--opencode-bin`.
 
-### Build & Verification Commands
+### Build & Verification
 ```bash
 # Optimized release build
 cargo build --release
 
-# Execute full integration test suite across 8 domains
+# Full integration & unit test suite across 8 hermetic domains
 cargo test --quiet
+
+# Full repository quality gate (formatting, clippy -D warnings, boundaries, wiki parity, tests)
+.agents/skills/frontal-quality-gate/scripts/quality_gate.sh --full
 ```
 
-### Launch and CLI Options
+### Usage Examples
 ```bash
 # Standard interactive TUI
 cargo run --release
 
-# Specify model, reasoning effort, and mode
-cargo run --release -- --model gemini-3.8-flash-high --effort high --mode plan
+# Launch with specific model, reasoning effort, and mode
+cargo run --release -- --model gemini-4-neon --effort high --mode plan
 
-# Resume existing conversation by UUID
-cargo run --release -- --conversation <UUID>
+# Override backend binary paths
+cargo run --release -- --agy-bin /path/to/agy --opencode-bin /path/to/opencode
 
-# Automated headless execution with a single prompt
-cargo run --release -- --headless -p "Describe the project architecture"
+# Resume an existing conversation by ID
+cargo run --release -- --conversation <ID>
+
+# Headless single-prompt execution
+cargo run --release -- --headless -p "Summarize the repository architecture"
 ```
 
 ---
 
-## 7. Technical Documentation and Specifications
+## 6. Documentation
 
-Detailed technical documentation is available on the [GitHub Wiki](https://github.com/julioCoronetti/frontal/wiki):
-
-- **[Home](https://github.com/julioCoronetti/frontal/wiki/Home)**: Project purpose, core invariants, Rust stack, and quickstart.
-- **[Frontal-Architecture](https://github.com/julioCoronetti/frontal/wiki/Frontal-Architecture)**: System topology, multi-engine multiplexing (`AcpEngine`, `OpenCodeEngine`), module layers, Atlas Crimson theme, and the 8-domain test suite.
-- **[Project Board #8](https://github.com/users/julioCoronetti/projects/8)**: Live backlog and milestone tracking.
+- **[ARCHITECTURE.md](./ARCHITECTURE.md):** Canonical layer contract, runtime invariants, ADRs, and 10-release audit protocol.
+- **[GitHub Wiki — Home](https://github.com/julioCoronetti/frontal/wiki/Home):** Overview, stack, commands, and quickstart.
+- **[GitHub Wiki — Frontal-Architecture](https://github.com/julioCoronetti/frontal/wiki/Frontal-Architecture):** System topology, multi-engine multiplexing, Atlas Crimson theme, and 8-domain test matrix.
+- **[.agents/docs/structure.md](./.agents/docs/structure.md):** Complete module-by-module source and test index.

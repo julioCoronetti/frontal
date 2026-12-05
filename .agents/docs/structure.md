@@ -65,6 +65,6 @@ Reference documentation for on-demand inspection of repository modules.
   - `tests/domains/viewport_and_clipboard.rs`: Viewport sticky scroll, text selection, and clipboard integration.
   - `tests/domains/cache_and_markdown/`: `mod.rs`, `cache_l1_l2.rs`, `markdown_ast.rs`, `scale_baseline.rs`, `table_wrap.rs`, `tool_clamping.rs`.
   - `tests/domains/editor_and_history/`: `mod.rs`, `agent_async.rs`, `core.rs`, `media.rs`, `migrations.rs`, `opencode_sync.rs`, `shortcuts.rs`.
-  - `tests/domains/engine_and_session/`: `mod.rs`, `acp.rs`, `acp_lifecycle.rs`, `lifecycle.rs`, `media.rs`, `model_identity.rs`, `opencode.rs`, `turn_meta.rs`.
-  - `tests/domains/tabs_and_modals/`: `mod.rs`, `history_resume.rs`, `modals.rs`, `mode_commands.rs`, `model_effort.rs`, `respawn_regression.rs`, `resume.rs`, `resume_delete.rs`, `resume_telemetry.rs`, `select.rs`, `sidebar_toggle.rs`, `tab_bar_mouse.rs`, `tabs.rs`, `unified_resume.rs`, `usage.rs`, `usage_stats.rs`, `usage_telemetry.rs`.
-  - `tests/domains/tui_integration/`: `mod.rs`, `context_gauge.rs`, `input_and_events.rs`, `input_tail.rs`, `interrupt.rs`, `media.rs`, `rendering.rs`, `rendering_tail.rs`, `tab_bar_rendering.rs`, `welcome.rs`.
+  - `tests/domains/engine_and_session/`: `mod.rs`, `acp.rs`, `acp_lifecycle.rs`, `init_race.rs`, `lifecycle.rs`, `media.rs`, `model_identity.rs`, `opencode.rs`, `turn_meta.rs`.
+  - `tests/domains/tabs_and_modals/`: `mod.rs`, `history_resume.rs`, `modals.rs`, `mode_commands.rs`, `model_discovery.rs`, `model_effort.rs`, `respawn_regression.rs`, `resume.rs`, `resume_delete.rs`, `resume_telemetry.rs`, `select.rs`, `sidebar_toggle.rs`, `tab_bar_mouse.rs`, `tabs.rs`, `unified_resume.rs`, `usage.rs`, `usage_stats.rs`, `usage_telemetry.rs`.
+  - `tests/domains/tui_integration/`: `mod.rs`, `context_gauge.rs`, `input_and_events.rs`, `input_tail.rs`, `interrupt.rs`, `media.rs`, `modal_cursor.rs`, `rendering.rs`, `rendering_tail.rs`, `tab_bar_rendering.rs`, `welcome.rs`.
