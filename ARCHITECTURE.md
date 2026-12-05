@@ -1,7 +1,7 @@
 # Frontal Architecture Contract & ADRs
 
-**Version:** `0.21.0` | **Status:** Canonical architectural reference (Phases 0–5 consolidated)  
-**Companion docs:** [AGENTS.md](./AGENTS.md) (guardrails & commands) · [.agents/docs/structure.md](./.agents/docs/structure.md) (module index) · [.wiki/Frontal-Architecture.md](./.wiki/Frontal-Architecture.md) (narrative overview) · [.agents/docs/architecture_roadmap.md](./.agents/docs/architecture_roadmap.md) (phases & 10-bump audit protocol) · [.agents/docs/architecture_audit_findings.md](./.agents/docs/architecture_audit_findings.md) (living tracker)
+**Version:** `0.22.0` | **Status:** Canonical architectural reference  
+**Companion docs:** [AGENTS.md](./AGENTS.md) (guardrails & commands) · [.agents/docs/structure.md](./.agents/docs/structure.md) (module index) · [.agents/docs/multi_harness_architecture.md](./.agents/docs/multi_harness_architecture.md) (multi-backend guide) · [.wiki/Frontal-Architecture.md](./.wiki/Frontal-Architecture.md) (narrative overview)
 
 ---
 
@@ -60,3 +60,16 @@ Frontal is a single Cargo crate organized into three strict layers with unidirec
 ### ADR-006: Parallel Development via External `git worktree`
 - **Context:** Parallel feature or agent development in the same working copy causes file contention and Cargo lock stalls.
 - **Decision:** Place parallel worktrees **outside** the repository root via `.agents/scripts/worktree.sh` (e.g. `../frontal-wt/<branch>`) so `FileSearchIndex`, `tests/domains/architecture/`, and `git status` remain clean; keep per-worktree Cargo `target/` directories; resolve `.wiki/` read-only via `git rev-parse --git-common-dir` in `quality_gate.sh`, `wiki_sync.sh`, `bootstrap.sh`, and `card_lifecycle.sh`, reserving `.wiki/` commits for integration into `develop`.
+
+---
+
+## 4. Periodic Structural Audit Protocol (Every 10 Releases)
+
+To prevent incremental changes from eroding architectural invariants across releases, `card_lifecycle.sh` (`audit-status`, `check`, `tag`) tracks semantic release tags (`vX.Y.Z`) and flags a mandatory structural health audit every **10 releases** (`count % 10 == 0`): `chore(audit): structural health audit vX.Y.Z`.
+
+**Pass criteria:** zero `CRITICAL` findings and full `quality_gate.sh --full` green across 5 dimensions:
+1. **Layer Boundaries:** `domains::architecture` clean (`LEGACY_ALLOWLIST = 0`), zero I/O in `core/`, zero SQLite/subprocesses/mutable globals in `ui/`, and evaluation of Cargo workspace split if compile times warrant it.
+2. **Event Loop Latency:** zero inline `.await` for process lifecycle/I/O inside `tokio::select!` (`src/ui/mod.rs`) and monotonic `OpToken` guards on every async background task.
+3. **Complexity & Memory Bounds:** `scale_baseline.rs` green (`visible_slice` $O(\log B)$, coalesced streaming parse, zero idle editor allocations, bounded `l2_cache`/`code_highlighters`/`suspended_events`/media LRU).
+4. **Multi-Backend Isolation:** zero `BackendKind` variant branches, `"ses_"` heuristics, or protocol strings outside `infra/backends/` and `core/protocol/`.
+5. **Process Lifecycle & Doc Parity:** full `ProcessGroupGuard` coverage, `TurnState`/`SessionConfig` convergence, and version/content parity across `Cargo.toml`, `README.md`, `ARCHITECTURE.md`, `AGENTS.md`, and `.wiki/`.

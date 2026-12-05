@@ -1,6 +1,6 @@
 # Frontal
 
-Decoupled, asynchronous, high-performance Terminal User Interface (TUI) harness developed in **Rust** (version `0.21.0`) for the Antigravity CLI (`agy`) over ACP (JSON-RPC 2.0) and agentic engines with `stream-json` replay support.
+Decoupled, asynchronous, high-performance Terminal User Interface (TUI) harness developed in **Rust** (version `0.22.0`) for the Antigravity CLI (`agy`) over ACP (JSON-RPC 2.0) and agentic engines with `stream-json` replay support.
 
 ---
 
@@ -63,7 +63,7 @@ The codebase enforces strict decoupling into three cohesive architectural layers
 
 ## 5. Consolidated Capabilities and Continuous Evolution
 
-Frontal is operational in production (version `0.21.0`), fully verified across **8 hermetic integration domains**. Development progresses continuously via GitHub Project Board #8 cards across these consolidated domains:
+Frontal is operational in production (version `0.22.0`), fully verified across **8 hermetic integration domains**. Development progresses continuously via GitHub Project Board #8 cards across these consolidated domains:
 
 - **Foundation, ACP Protocol, Fixture Replay, and Headless IPC:**
   - Single Cargo crate, session multiplexing via `SessionId`, typed `stream-json` (replay fixtures) and JSON-RPC 2.0 ACP (`agy acp --stdio`) protocols, `AcpEngine` with RFC 4648 Base64 `ImageContentBlock` and async permission handling, `OpenCodeEngine`, `FixtureReplayEngine`, async line decoding via `LinesCodec` (16 MB buffer), structured `PromptPayload` (`text` + `media`), and POSIX process isolation (`setpgid`/`killpg`/`PR_SET_PDEATHSIG`).
@@ -78,7 +78,7 @@ Frontal is operational in production (version `0.21.0`), fully verified across *
 - **Multi-Backend Harness (`FrontalEngine`), OpenCode Integration, and Resume Parity:**
   - Decoupled `AcpEngine` (default, persistent `agy acp --stdio`) and `OpenCodeEngine` (per-turn `opencode run` supervisor with `--file` attachments) behind `FrontalEngine` and `BackendRegistry` (`src/infra/backends/`), runtime model discovery via `BackendRegistry::spawn_model_discovery`, a unified `/model` provider selector (Antigravity plus each OpenCode provider) with global search that shows the provider on every result and human-readable provider/model labels while identifiers stay canonical, contextual `/quota` backed by `src/infra/usage/UsageService` with asynchronous Go usage windows (`src/infra/usage/opencode_api.rs`) and an OpenCode `Global Usage & Tool Stats` subpage (`src/infra/usage/stats.rs`), cross-backend `conversation_id` isolation, unified `history.db` session indexing (`backend` + `TitleSource`) with `deleted_sessions` tombstones and non-blocking external Agy/OpenCode discovery, `/resume` engine badges (`[Agy]` / `[OpenCode]`) with two-step deletion cleanup (`opencode session delete`), automatic provisional-to-semantic tab title upgrades preserving `/rename`, and symmetric `/resume` hydration (`hydrate_session_blocking`, `transcript::load_usage`, `opencode::load_usage`, `opencode.db` `session_message` hydration) restoring history, model, effort, and token telemetry on both engines without mutating global `user_config`.
 - **OpenCode Visual Ergonomics, Hero Welcome State, Context Telemetry, and Atlas Crimson Theme:**
-  - Centered Hero welcome state featuring a 4-row (`35×4`) half-block `Frontal` wordmark with Atlas Crimson vertical gradient and 6×6 truecolor Atlas Gem (`< 50×16` compact fallback), width-aware visual input word-wrapping and cursor alignment (`input.rs`) across Welcome and chat, fluid transition to 2-column layout (conversation + Context Sidebar with `ModelSpec` resolution, token count, semaphore indicator `●` and compaction threshold, `Ctrl+B` toggle, narrow-screen footer semaphore gauge, and persisted turn metadata across `/resume`), 2-column aligned autocomplete popover, scroll indicator, **Atlas Crimson** theme, normalized `/model` selector with reasoning effort slider (`◀ ●──◎──● ▶`), clean column 0 margin alignment, granular text selection in viewport, and faithful clipboard copying.
+  - Centered Hero welcome state featuring a 4-row (`35×4`) half-block `Frontal` wordmark with Atlas Crimson vertical gradient and 6×6 truecolor Atlas Gem (`< 50×16` compact fallback), width-aware visual input word-wrapping and cursor alignment (`input.rs`) across Welcome and chat, fluid transition to 2-column layout (conversation + Context Sidebar with `ModelSpec` resolution, token count, usable context window, semaphore indicator `●` with explicit red `Run /compact` warning and live ACP `usage_update.used` refresh, `Ctrl+B` toggle, narrow-screen footer semaphore gauge, and persisted turn metadata across `/resume`), 2-column aligned autocomplete popover, scroll indicator, **Atlas Crimson** theme, normalized `/model` selector with reasoning effort slider (`◀ ●──◎──● ▶`), clean column 0 margin alignment, granular text selection in viewport, and faithful clipboard copying.
 
 ---
 
