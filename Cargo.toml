@@ -18,3 +18,17 @@ syntect = { version = "5.2", default-features = false, features = ["default-fanc
 ropey = "1.6"
 rusqlite = { version = "0.32", features = ["bundled"] }
 arboard = "3.4"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+mem_forget = "deny"
+panic = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+await_holding_lock = "deny"
