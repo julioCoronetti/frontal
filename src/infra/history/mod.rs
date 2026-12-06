@@ -231,6 +231,28 @@ impl PromptHistory {
         })
     }
 
+    pub fn open_in_memory_or_empty() -> Self {
+        Self::open_in_memory().unwrap_or_else(|_| {
+            let (snapshot_tx, _snapshot_rx) = watch::channel(Arc::new(HistorySnapshot::default()));
+            Self {
+                entries: Vec::new(),
+                entries_loaded: true,
+                entries_rx: None,
+                history_idx: None,
+                draft_backup: None,
+                db_path: None,
+                write_tx: None,
+                agent_updates_rx: None,
+                in_memory: Some(InMemoryStore {
+                    sessions: Vec::new(),
+                    deleted_ids: HashSet::new(),
+                }),
+                snapshot_tx,
+                _snapshot_rx,
+            }
+        })
+    }
+
     pub(super) fn load_deleted_ids(conn: &Connection) -> HashSet<String> {
         let mut deleted = HashSet::new();
         if let Ok(mut stmt) = conn.prepare("SELECT conversation_id FROM deleted_sessions") {
