@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::future::Future;
 use std::sync::mpsc::Sender as StdSender;
 use std::time::Duration;
 
@@ -39,30 +38,23 @@ impl BackendAdapter for AgyAdapter {
         EngineConfig::default_fallback_models()
     }
 
-    #[allow(clippy::manual_async_fn)]
-    fn fetch_models(
-        &self,
-        config: EngineConfig,
-    ) -> impl Future<Output = Vec<(String, String)>> + Send {
-        async move { EngineConfig::fetch_available_models(&config.agy_bin).await }
+    async fn fetch_models(&self, config: EngineConfig) -> Vec<(String, String)> {
+        EngineConfig::fetch_available_models(&config.agy_bin).await
     }
 
     fn load_model_catalog(&self) -> ModelCatalog {
         ModelCatalog::default()
     }
 
-    #[allow(clippy::manual_async_fn)]
-    fn spawn_engine(
+    async fn spawn_engine(
         &self,
         session_id: SessionId,
         config: EngineConfig,
         tx: mpsc::Sender<SessionEnvelope>,
-    ) -> impl Future<Output = Result<FrontalEngine, EngineError>> + Send {
-        async move {
-            Ok(FrontalEngine::Acp(Box::new(
-                AcpEngine::spawn(session_id, config, tx).await?,
-            )))
-        }
+    ) -> Result<FrontalEngine, EngineError> {
+        Ok(FrontalEngine::Acp(Box::new(
+            AcpEngine::spawn(session_id, config, tx).await?,
+        )))
     }
 
     fn external_title(&self, conv_id: &str) -> Option<(String, TitleSource)> {

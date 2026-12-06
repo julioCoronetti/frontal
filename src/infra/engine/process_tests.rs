@@ -66,7 +66,7 @@ fn drain_pgid_reaper_handles_uninitialized_all_clear_wake_and_escalate() {
     let mut cmd = std::process::Command::new("sleep");
     cmd.arg("10");
     let (mut child, guard) = spawn_std_isolated(&mut cmd).expect("spawn isolated child");
-    std::mem::forget(guard);
+    let _leaked_guard = std::mem::ManuallyDrop::new(guard);
     assert!(!drain_pgid_reaper(Duration::from_millis(10)));
     assert!(active_pgids().lock().is_ok_and(|set| set.is_empty()));
     let status = child.wait().expect("wait killed child");
