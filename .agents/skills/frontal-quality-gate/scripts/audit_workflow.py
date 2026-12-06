@@ -4,6 +4,16 @@ targets = args.get("targets") or [
     "src/infra",
     "src/ui/app",
     "src/ui",
+    "tests/domains",
+    ".agents/hooks",
+    ".agents/scripts",
+    ".agents/skills",
+    ".agents/docs",
+    ".github",
+    "ARCHITECTURE.md",
+    "AGENTS.md",
+    "README.md",
+    ".wiki",
 ]
 objective = args.get("objective") or "Trace architecture invariants, error handling, and test coverage gaps."
 
