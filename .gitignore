@@ -21,3 +21,10 @@ build/
 
 # Local wiki clone
 .wiki/
+
+# Verification tool outputs
+mutants.out*/
+proptest-regressions/
+fuzz/target/
+fuzz/artifacts/
+fuzz/corpus/

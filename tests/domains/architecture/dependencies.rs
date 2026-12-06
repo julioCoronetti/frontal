@@ -19,6 +19,8 @@ const ALLOWED_DEPENDENCIES: &[&str] = &[
     "tokio-util",
 ];
 
+const ALLOWED_DEV_DEPENDENCIES: &[&str] = &["loom", "proptest"];
+
 const REQUIRED_RUST_DENY_LINTS: &[&str] = &["unsafe_op_in_unsafe_fn", "unused_must_use"];
 
 const REQUIRED_CLIPPY_DENY_LINTS: &[&str] = &[
@@ -76,11 +78,18 @@ fn test_cargo_dependencies_and_lint_governance() {
         stale
     );
 
+    let dev_deps: BTreeSet<&str> = sections
+        .get("dev-dependencies")
+        .map(|m| m.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let allowed_dev: BTreeSet<&str> = ALLOWED_DEV_DEPENDENCIES.iter().copied().collect();
+    let unauthorized_dev: Vec<&str> = dev_deps.difference(&allowed_dev).copied().collect();
+    let stale_dev: Vec<&str> = allowed_dev.difference(&dev_deps).copied().collect();
     assert!(
-        sections
-            .get("dev-dependencies")
-            .is_none_or(|m| m.is_empty()),
-        "Cargo.toml [dev-dependencies] must remain empty without explicit authorization"
+        unauthorized_dev.is_empty() && stale_dev.is_empty(),
+        "Cargo.toml [dev-dependencies] governance ratchet failed.\nUnauthorized: {:?}\nStale allowlist entries: {:?}",
+        unauthorized_dev,
+        stale_dev
     );
     assert!(
         sections
@@ -120,5 +129,9 @@ fn test_cargo_dependencies_and_lint_governance() {
     assert!(
         root.join("rustfmt.toml").is_file(),
         "rustfmt.toml must exist at repository root"
+    );
+    assert!(
+        root.join("deny.toml").is_file(),
+        "deny.toml must exist at repository root"
     );
 }
