@@ -1,8 +1,14 @@
+pub mod anti_bypass;
 pub mod boundaries;
 pub mod boundaries_tests;
 mod boundary_matchers;
+pub mod dag;
+pub mod dependencies;
+pub mod feature_map;
+pub mod governance;
 pub mod invariants;
 pub mod lexer;
+pub mod runtime_safety;
 
 use std::fs;
 use std::path::{Path, PathBuf};
