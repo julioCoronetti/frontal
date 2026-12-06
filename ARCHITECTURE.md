@@ -1,6 +1,6 @@
 # Frontal Architecture Contract & ADRs
 
-**Version:** `0.22.0` | **Status:** Canonical architectural reference  
+**Version Source:** [Cargo.toml](./Cargo.toml) (`CARGO_PKG_VERSION`) | **Status:** Canonical architectural reference  
 **Companion docs:** [AGENTS.md](./AGENTS.md) (guardrails & commands) · [.agents/docs/structure.md](./.agents/docs/structure.md) (module index) · [.agents/docs/multi_harness_architecture.md](./.agents/docs/multi_harness_architecture.md) (multi-backend guide) · [.wiki/Frontal-Architecture.md](./.wiki/Frontal-Architecture.md) (narrative overview)
 
 ---
@@ -29,7 +29,7 @@ Frontal is a single Cargo crate organized into three strict layers with unidirec
    - `has_unconsolidated_blocks()` is $O(1)$; `visible_slice` and mouse hit-testing use `cumulative_lines` prefix-sum in $O(\log B)$; clipboard extraction reads structured `LineExtractMeta` from L1 without visual prefix reverse-parsing.
    - `l2_cache` retains only the active terminal width; `code_highlighters` cap at `512` checkpoints during streaming and evict immediately on consolidation; `TabState::suspended_events` uses `VecDeque` capped at `512`; `PromptEditor` caches layout by `(rope_revision, width)` and shares `paste_registry` via copy-on-write `Arc`.
    - Media cache (`~/.frontal/cache/media/`) deduplicates via pure-Rust SHA-256 with `mtime`-renewed LRU eviction (`128 MiB` / `256` files) and pure-Rust Fixed-Huffman LZ77 DEFLATE PNG encoding (`deflate.rs`).
-5. **Mechanical Code Governance:** 500-line ceiling per `.rs` file, zero comments in `.rs` files, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, zero unauthorized `Cargo.toml` dependencies, atomic commits (`<= 5` files unless `ATOMIC_OVERRIDE=1`), and hermetic 8-domain tests (`PromptHistory::open_in_memory()`, `SystemClipboard::new_isolated()`, `TempDirGuard`).
+5. **Mechanical Code Governance:** 500-line ceiling per `.rs` file, zero comments in `.rs` files, `cargo fmt --check` (`rustfmt.toml`), `cargo clippy --all-targets -- -D warnings` with strict `[lints.rust]`/`[lints.clippy]` + `clippy.toml` (`unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, `mem_forget`, `await_holding_lock` = `deny`), zero `#[allow]` in `src/`, `Cargo.toml` as single source of truth for version (hardcoded Markdown versions banned), auto-generated `.agents/feature_map.json` and `.agents/docs/structure.md` verified by `.agents/scripts/sync_generated.sh --check`, mechanical dependency/DAG/anti-bypass/runtime-safety/Feature-Map ratchets (`tests/domains/architecture/`), atomic commits (`<= 5` files unless `ATOMIC_OVERRIDE=1`), and hermetic integration tests (`PromptHistory::open_in_memory()`, `SystemClipboard::new_isolated()`, `TempDirGuard`).
 
 ---
 
@@ -61,6 +61,11 @@ Frontal is a single Cargo crate organized into three strict layers with unidirec
 - **Context:** Parallel feature or agent development in the same working copy causes file contention and Cargo lock stalls.
 - **Decision:** Place parallel worktrees **outside** the repository root via `.agents/scripts/worktree.sh` (e.g. `../frontal-wt/<branch>`) so `FileSearchIndex`, `tests/domains/architecture/`, and `git status` remain clean; keep per-worktree Cargo `target/` directories; resolve `.wiki/` read-only via `git rev-parse --git-common-dir` in `quality_gate.sh`, `wiki_sync.sh`, `bootstrap.sh`, and `card_lifecycle.sh`, reserving `.wiki/` commits for integration into `develop`.
 
+### ADR-007: Zero-Dependency Deterministic Ratchets & Canonical Feature Map
+- **Context:** Prose guidelines erode under autonomous agent development, while adding external verification crates requires explicit authorization and increases maintenance surface.
+- **Decision:** Enforce production safety via compiler/Clippy `[lints]` + `clippy.toml` and modular ratchets in `tests/domains/architecture/` (`dependencies.rs`, `anti_bypass.rs`, `dag.rs`, `runtime_safety.rs`, `feature_map.rs`), keep `Cargo.toml` as the single source of truth for package version (banning hardcoded versions in Markdown), auto-generate `.agents/feature_map.json` and `.agents/docs/structure.md` via `.agents/scripts/sync_generated.sh` (`--check` in `quality_gate.sh --full` and CI), unify script thresholds/IDs in `.agents/scripts/constants.sh`, and pair with seeded deterministic property/stateful UI exploration (`SplitMix64` + greedy shrinker), real-kernel PGID teardown tests, and `.agents/scripts/health_metrics.sh`.
+- **Trade-off:** Zero `#[allow]`/`#[expect]` in `src/`, centralized exact-count allowlists for `unsafe` and known `infra` back-edges, and external formal/mutation toolchains (`proptest`, `loom`, `kani`, `cargo-mutants`, `cargo-deny`, `dylint`) deferred until authorized.
+
 ---
 
 ## 4. Periodic Structural Audit Protocol (Every 10 Releases)
@@ -72,4 +77,4 @@ To prevent incremental changes from eroding architectural invariants across rele
 2. **Event Loop Latency:** zero inline `.await` for process lifecycle/I/O inside `tokio::select!` (`src/ui/mod.rs`) and monotonic `OpToken` guards on every async background task.
 3. **Complexity & Memory Bounds:** `scale_baseline.rs` green (`visible_slice` $O(\log B)$, coalesced streaming parse, zero idle editor allocations, bounded `l2_cache`/`code_highlighters`/`suspended_events`/media LRU).
 4. **Multi-Backend Isolation:** zero `BackendKind` variant branches, `"ses_"` heuristics, or protocol strings outside `infra/backends/` and `core/protocol/`.
-5. **Process Lifecycle & Doc Parity:** full `ProcessGroupGuard` coverage, `TurnState`/`SessionConfig` convergence, and version/content parity across `Cargo.toml`, `README.md`, `ARCHITECTURE.md`, `AGENTS.md`, and `.wiki/`.
+5. **Process Lifecycle & Metadata Parity:** full `ProcessGroupGuard` coverage, `TurnState`/`SessionConfig` convergence, single-source-of-truth version in `Cargo.toml` (zero hardcoded Markdown versions), and zero drift in `.agents/scripts/sync_generated.sh --check`.

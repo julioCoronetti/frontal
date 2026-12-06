@@ -1,6 +1,6 @@
 # Frontal
 
-Asynchronous, decoupled Terminal User Interface (TUI) harness in **Rust** (`0.22.0`) for driving agentic CLI backends — **Antigravity CLI (`agy`)** over ACP (JSON-RPC 2.0) and **OpenCode (`opencode`)** over NDJSON — at a stable **60 FPS** with zero external runtime dependencies.
+Asynchronous, decoupled Terminal User Interface (TUI) harness in **Rust** for driving agentic CLI backends — **Antigravity CLI (`agy`)** over ACP (JSON-RPC 2.0) and **OpenCode (`opencode`)** over NDJSON — at a stable **60 FPS** with zero external runtime dependencies.
 
 ---
 
@@ -28,32 +28,10 @@ Frontal isolates terminal rendering from AI engine execution by communicating wi
 
 ## 3. Commands & Keybindings
 
-### Slash Commands
+The canonical catalog of slash commands, modals, keybindings, and dependencies is auto-generated in [.agents/feature_map.json](./.agents/feature_map.json) (and available in-app via `/help` and `Ctrl+P`). Key essentials:
 
-| Command | Action |
-| :--- | :--- |
-| `/new` | Open a new session tab |
-| `/model` | Select backend provider, model, and reasoning effort |
-| `/mode` | Switch execution mode (`auto`, `plan`, `accept-edits` on Agy; `auto`, `plan` on OpenCode) |
-| `/resume` | Browse, search, resume, or delete past sessions across Agy and OpenCode |
-| `/rename <title>` | Set a custom title for the active session |
-| `/quota` | View live backend quota and OpenCode usage/tool statistics |
-| `/clear` | Clear the active conversation viewport |
-| `/help` | Display version and command reference |
-| `/quit` / `/exit` | Exit Frontal cleanly |
-
-### Keybindings
-
-| Shortcut | Action |
-| :--- | :--- |
-| `Enter` / `Shift+Enter` (`Alt+Enter`, `Ctrl+J`) | Submit prompt / insert newline |
-| `Esc` (×2 within `1500 ms`) | Interrupt active turn |
-| `Ctrl+C` | Copy selection, clear input, or quit when empty |
-| `Ctrl+Q` | Quit |
-| `Ctrl+P` | Open command palette |
-| `Ctrl+T` / `Ctrl+W` / `Alt+1..9` | New tab / close or reset tab / switch tab |
-| `Ctrl+B` | Toggle Context Sidebar |
-| `Ctrl+V` / `Alt+V` | Paste text or clipboard image |
+- **Core Slash Commands:** `/new`, `/model`, `/mode`, `/resume`, `/rename <title>`, `/quota`, `/clear`, `/help`, `/quit` (`/exit`).
+- **Core Keybindings:** `Enter` (submit), `Shift+Enter` / `Alt+Enter` / `Ctrl+J` (newline), `Esc` ×2 (interrupt turn), `Ctrl+P` (command palette), `Ctrl+T` / `Ctrl+W` / `Alt+1..9` (tabs), `Ctrl+B` (sidebar), `Ctrl+V` / `Alt+V` (paste text/image), `Ctrl+C` (copy/clear/quit), `Ctrl+Q` (quit).
 
 ---
 
@@ -82,7 +60,7 @@ Layer rules, runtime invariants, ADRs, and the 10-release structural audit proto
 # Optimized release build
 cargo build --release
 
-# Full integration & unit test suite across 8 hermetic domains
+# Full integration & unit test suite across all hermetic test domains
 cargo test --quiet
 
 # Full repository quality gate (formatting, clippy -D warnings, boundaries, wiki parity, tests)
@@ -113,5 +91,5 @@ cargo run --release -- --headless -p "Summarize the repository architecture"
 
 - **[ARCHITECTURE.md](./ARCHITECTURE.md):** Canonical layer contract, runtime invariants, ADRs, and 10-release audit protocol.
 - **[GitHub Wiki — Home](https://github.com/julioCoronetti/frontal/wiki/Home):** Overview, stack, commands, and quickstart.
-- **[GitHub Wiki — Frontal-Architecture](https://github.com/julioCoronetti/frontal/wiki/Frontal-Architecture):** System topology, multi-engine multiplexing, Atlas Crimson theme, and 8-domain test matrix.
-- **[.agents/docs/structure.md](./.agents/docs/structure.md):** Complete module-by-module source and test index.
+- **[GitHub Wiki — Frontal-Architecture](https://github.com/julioCoronetti/frontal/wiki/Frontal-Architecture):** System topology, multi-engine multiplexing, Atlas Crimson theme, and hermetic test domain matrix.
+- **[.agents/docs/structure.md](./.agents/docs/structure.md)** & **[.agents/feature_map.json](./.agents/feature_map.json):** Auto-generated module, command, keybinding, and test index.
