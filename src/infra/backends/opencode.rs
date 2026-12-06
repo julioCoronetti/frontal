@@ -4,14 +4,13 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 
-use super::{BackendAdapter, ExternalHydration, ExternalStoragePaths};
+use super::{opencode_store as opencode, BackendAdapter, ExternalHydration, ExternalStoragePaths};
 use crate::core::backend::BackendKind;
+use crate::core::history::{SessionRecord, TelemetrySnapshot, TitleSource};
 use crate::core::model_catalog::ModelCatalog;
 use crate::core::protocol::{SessionEnvelope, SessionId};
 use crate::core::usage::{OpenCodeStats, StatsState, UsageState, UsageSummary};
-use crate::infra::engine::OpenCodeEngine;
-use crate::infra::history::{opencode, SessionRecord, TelemetrySnapshot, TitleSource};
-use crate::infra::session::FrontalEngine;
+use crate::infra::engine::{FrontalEngine, OpenCodeEngine};
 use crate::infra::transport::{
     delete_opencode_session, fetch_opencode_models, is_valid_opencode_session_id, EngineConfig,
     EngineError,

@@ -4,17 +4,17 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 
-use super::{BackendAdapter, ExternalHydration, ExternalStoragePaths};
+use super::{
+    agent::{self, query_agent_conversation_title_with_source_at},
+    transcript::{self, load_transcript_blocks_and_usage},
+    BackendAdapter, ExternalHydration, ExternalStoragePaths,
+};
 use crate::core::backend::BackendKind;
+use crate::core::history::{SessionRecord, TelemetrySnapshot, TitleSource};
 use crate::core::model_catalog::ModelCatalog;
 use crate::core::protocol::{SessionEnvelope, SessionId};
 use crate::core::usage::{OpenCodeStats, StatsState, UsageState, UsageSummary};
-use crate::infra::engine::AcpEngine;
-use crate::infra::history::{
-    agent, load_transcript_blocks_and_usage, query_agent_conversation_title_with_source_at,
-    transcript, SessionRecord, TelemetrySnapshot, TitleSource,
-};
-use crate::infra::session::FrontalEngine;
+use crate::infra::engine::{AcpEngine, FrontalEngine};
 use crate::infra::transport::{EngineConfig, EngineError};
 use crate::infra::usage::UsageService;
 
