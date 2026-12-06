@@ -105,6 +105,8 @@ fn test_frontal_binary_real_pty_startup_render_and_clean_exit() {
         .arg(&fixture_path)
         .env("HOME", tmp.path())
         .env("TERM", "xterm-256color")
+        .env_remove("FRONTAL_OPENCODE_BIN")
+        .env_remove("FRONTAL_AGY_BIN")
         .stdin(unsafe { Stdio::from_raw_fd(slave_in) })
         .stdout(unsafe { Stdio::from_raw_fd(slave_out) })
         .stderr(unsafe { Stdio::from_raw_fd(slave_err) });
@@ -234,6 +236,8 @@ fn test_frontal_binary_real_pty_sigwinch_and_bracketed_paste() {
         .arg(&fixture_path)
         .env("HOME", tmp.path())
         .env("TERM", "xterm-256color")
+        .env_remove("FRONTAL_OPENCODE_BIN")
+        .env_remove("FRONTAL_AGY_BIN")
         .stdin(unsafe { Stdio::from_raw_fd(slave_in) })
         .stdout(unsafe { Stdio::from_raw_fd(slave_out) })
         .stderr(unsafe { Stdio::from_raw_fd(slave_err) });
