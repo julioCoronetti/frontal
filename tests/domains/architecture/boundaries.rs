@@ -96,7 +96,7 @@ pub fn scan_infra_ses_outside_backends(rel_path: &str, content: &str) -> bool {
         "src/infra/backends/opencode.rs"
             | "src/infra/history/migrations.rs"
             | "src/infra/transport/opencode.rs"
-    ) || rel_path.starts_with("src/infra/history/opencode/")
+    ) || rel_path.starts_with("src/infra/backends/opencode_store/")
     {
         return false;
     }

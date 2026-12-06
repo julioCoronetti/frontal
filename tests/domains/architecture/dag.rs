@@ -109,10 +109,7 @@ pub fn find_cycle_nodes(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<Strin
         .collect()
 }
 
-const KNOWN_INTRA_LAYER_BACK_EDGES: &[(&str, &str, &str)] = &[
-    ("infra", "history", "backends"),
-    ("infra", "session", "backends"),
-];
+const KNOWN_INTRA_LAYER_BACK_EDGES: &[(&str, &str, &str)] = &[];
 
 fn check_layer_dag(root: &Path, layer: &str) {
     let layer_dir = root.join("src").join(layer);

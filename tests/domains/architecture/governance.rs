@@ -16,6 +16,7 @@ const ADR_ENFORCEMENT_MAP: &[(&str, &str)] = &[
     ("ADR-005", "tests/domains/architecture/dependencies.rs"),
     ("ADR-006", ".agents/scripts/worktree.sh"),
     ("ADR-007", "tests/domains/architecture/governance.rs"),
+    ("ADR-008", "tests/domains/architecture/dag.rs"),
 ];
 
 const REQUIRED_AUDIT_SURFACES: &[&str] = &[
@@ -24,6 +25,8 @@ const REQUIRED_AUDIT_SURFACES: &[&str] = &[
     "src/ui/app",
     "src/ui",
     "tests/domains",
+    "specs",
+    "fuzz",
     ".agents/hooks",
     ".agents/scripts",
     ".agents/skills",
