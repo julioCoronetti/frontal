@@ -7,9 +7,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::config::BackendKind;
+use crate::core::history::{SessionRecord, StoredMessage, TitleSource};
+use crate::infra::sqlite;
 use crate::protocol::TokenUsage;
-
-use super::{sqlite, SessionRecord, TitleSource};
 
 pub use messages::{load_opencode_messages, load_opencode_messages_at};
 
@@ -347,7 +347,7 @@ fn query_opencode_model_from_conn(
 
 #[derive(Default)]
 pub(crate) struct OpenCodeHydration {
-    pub messages: Vec<crate::infra::history::StoredMessage>,
+    pub messages: Vec<StoredMessage>,
     pub title: Option<String>,
     pub usage: Option<(TokenUsage, Option<String>, Option<u64>)>,
     pub model: (Option<String>, Option<String>),
