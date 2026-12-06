@@ -1,0 +1,179 @@
+use crate::common::TempDirGuard;
+use std::fs;
+use std::io;
+use std::os::unix::io::FromRawFd;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct FdGuard(libc::c_int);
+
+impl Drop for FdGuard {
+    fn drop(&mut self) {
+        if self.0 >= 0 {
+            unsafe {
+                libc::close(self.0);
+            }
+        }
+    }
+}
+
+struct ChildPgidGuard(std::process::Child);
+
+impl Drop for ChildPgidGuard {
+    fn drop(&mut self) {
+        let pid = self.0.id() as libc::pid_t;
+        if self.0.try_wait().ok().flatten().is_none() {
+            unsafe {
+                libc::kill(-pid, libc::SIGKILL);
+            }
+            let _ = self.0.wait();
+        }
+    }
+}
+
+fn drain_nonblocking(fd: libc::c_int, out: &mut Vec<u8>) {
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if n > 0 {
+            out.extend_from_slice(&buf[..n as usize]);
+        } else {
+            break;
+        }
+    }
+}
+
+#[test]
+fn test_frontal_cli_version_matches_cargo_pkg_version() {
+    let output = Command::new(env!("CARGO_BIN_EXE_frontal"))
+        .arg("-V")
+        .output()
+        .expect("failed to run frontal -V");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout.trim(),
+        format!("frontal {}", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
+fn test_frontal_binary_real_pty_startup_render_and_clean_exit() {
+    let tmp = TempDirGuard::new("pty_runtime");
+    let fixture_path = tmp.path().join("replay.ndjson");
+    fs::write(
+        &fixture_path,
+        "{\"type\":\"init\",\"conversation_id\":\"pty-runtime-test\"}\n",
+    )
+    .unwrap();
+
+    let mut master_fd: libc::c_int = -1;
+    let mut slave_fd: libc::c_int = -1;
+    let winsize = libc::winsize {
+        ws_row: 30,
+        ws_col: 100,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let rc = unsafe {
+        libc::openpty(
+            &mut master_fd,
+            &mut slave_fd,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &winsize,
+        )
+    };
+    assert_eq!(rc, 0, "openpty failed: {}", io::Error::last_os_error());
+    let master = FdGuard(master_fd);
+
+    let flags = unsafe { libc::fcntl(master.0, libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(
+        unsafe { libc::fcntl(master.0, libc::F_SETFL, flags | libc::O_NONBLOCK) },
+        0
+    );
+
+    let slave_in = unsafe { libc::dup(slave_fd) };
+    let slave_out = unsafe { libc::dup(slave_fd) };
+    let slave_err = unsafe { libc::dup(slave_fd) };
+    assert!(slave_in >= 0 && slave_out >= 0 && slave_err >= 0);
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_frontal"));
+    cmd.arg("--replay-file")
+        .arg(&fixture_path)
+        .env("HOME", tmp.path())
+        .env("TERM", "xterm-256color")
+        .stdin(unsafe { Stdio::from_raw_fd(slave_in) })
+        .stdout(unsafe { Stdio::from_raw_fd(slave_out) })
+        .stderr(unsafe { Stdio::from_raw_fd(slave_err) });
+
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            libc::ioctl(0, libc::TIOCSCTTY as libc::c_ulong, 0);
+            Ok(())
+        });
+    }
+
+    let mut child = ChildPgidGuard(cmd.spawn().expect("failed to spawn frontal under PTY"));
+    unsafe {
+        libc::close(slave_fd);
+    }
+
+    let pid = child.0.id() as libc::pid_t;
+    let mut captured = Vec::new();
+    let render_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < render_deadline {
+        drain_nonblocking(master.0, &mut captured);
+        if captured.windows(2).any(|w| w == b"\x1b[") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        captured.windows(2).any(|w| w == b"\x1b["),
+        "frontal did not emit ANSI/VT100 frames on real PTY (captured {} bytes)",
+        captured.len()
+    );
+
+    let ctrl_q = [0x11u8];
+    let written = unsafe { libc::write(master.0, ctrl_q.as_ptr().cast(), ctrl_q.len()) };
+    assert_eq!(written, 1, "failed to send Ctrl+Q to PTY");
+
+    let exit_deadline = Instant::now() + Duration::from_secs(5);
+    let mut exit_status = None;
+    while Instant::now() < exit_deadline {
+        drain_nonblocking(master.0, &mut captured);
+        if let Some(st) = child.0.try_wait().unwrap() {
+            exit_status = Some(st);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    let status = exit_status.expect("frontal did not exit cleanly after Ctrl+Q within 5s");
+    assert!(
+        status.success(),
+        "frontal exited with non-zero status on Ctrl+Q: {:?}",
+        status
+    );
+
+    let pgid_probe = unsafe { libc::kill(-pid, 0) };
+    let err = io::Error::last_os_error().raw_os_error();
+    assert_eq!(
+        pgid_probe, -1,
+        "process group {} still alive after frontal exit",
+        pid
+    );
+    assert_eq!(
+        err,
+        Some(libc::ESRCH),
+        "expected ESRCH for terminated process group {}, got {:?}",
+        pid,
+        err
+    );
+}
