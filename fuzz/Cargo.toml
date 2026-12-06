@@ -1,0 +1,46 @@
+[package]
+name = "frontal-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+
+[dependencies.frontal]
+path = ".."
+
+[[bin]]
+name = "fuzz_acp_parser"
+path = "fuzz_targets/fuzz_acp_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_opencode_parser"
+path = "fuzz_targets/fuzz_opencode_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_agy_parser"
+path = "fuzz_targets/fuzz_agy_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_markdown_cache"
+path = "fuzz_targets/fuzz_markdown_cache.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
