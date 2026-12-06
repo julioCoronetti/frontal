@@ -115,9 +115,62 @@ for rel, _ in rs_files:
         prod_src = strip_cfg_test_items(raw_src)
         unsafe_prod_total += len(unsafe_re.findall(strip_rust_strings(prod_src)))
 
+layer_edge_counts = {}
+fan_in = {}
+fan_out = {}
+for layer in ("core", "infra", "ui"):
+    prefix = f"src/{layer}/"
+    layer_files = [
+        rel for rel, _ in rs_files
+        if rel.startswith(prefix) and not rel.endswith("_tests.rs")
+    ]
+    submods = set()
+    for rel in layer_files:
+        rest = rel[len(prefix):]
+        sub = rest.split("/", 1)[0]
+        if sub.endswith(".rs"):
+            sub = sub[:-3]
+        if sub != "mod":
+            submods.add(sub)
+    edges = set()
+    single_re = re.compile(rf"\bcrate\s*::\s*{layer}\s*::\s*([A-Za-z_][A-Za-z0-9_]*)")
+    group_re = re.compile(rf"\bcrate\s*::\s*{layer}\s*::\s*\{{([^}}]+)\}}")
+    for rel in layer_files:
+        rest = rel[len(prefix):]
+        src_sub = rest.split("/", 1)[0]
+        if src_sub.endswith(".rs"):
+            src_sub = src_sub[:-3]
+        if src_sub == "mod":
+            continue
+        with open(os.path.join(root, rel), "r", encoding="utf-8") as f:
+            prod = strip_rust_strings(strip_cfg_test_items(f.read()))
+        targets = set()
+        for m in single_re.finditer(prod):
+            t = m.group(1)
+            if t in submods and t != src_sub:
+                targets.add(t)
+        for m in group_re.finditer(prod):
+            for part in m.group(1).split(","):
+                t = part.strip().split("::", 1)[0].split(" as ", 1)[0].strip()
+                if t in submods and t != src_sub:
+                    targets.add(t)
+        for t in targets:
+            edges.add((src_sub, t))
+    layer_edge_counts[layer] = len(edges)
+    for src_sub, dst_sub in edges:
+        fan_out[f"{layer}/{src_sub}"] = fan_out.get(f"{layer}/{src_sub}", 0) + 1
+        fan_in[f"{layer}/{dst_sub}"] = fan_in.get(f"{layer}/{dst_sub}", 0) + 1
+
+top_in = ", ".join(f"{k}({v})" for k, v in sorted(fan_in.items(), key=lambda x: (-x[1], x[0]))[:3]) or "none"
+top_out = ", ".join(f"{k}({v})" for k, v in sorted(fan_out.items(), key=lambda x: (-x[1], x[0]))[:3]) or "none"
+
 print("=== STRUCTURAL HEALTH METRICS ===")
 print(f"Rust files: {len(rs_files)} | Max lines: {max_lines} ({max_file}) | Near-ceiling (>={near_ceiling_thresh}): {len(near_ceiling)}")
 print(f"Cargo dependencies: {dep_count} | Lint suppressions (#[allow]/#[expect]): {allow_total} | Production unsafe tokens: {unsafe_prod_total}")
+print(
+    f"Intra-layer coupling: core={layer_edge_counts['core']}, infra={layer_edge_counts['infra']}, ui={layer_edge_counts['ui']} edges | "
+    f"Top fan-in: {top_in} | Top fan-out: {top_out}"
+)
 print(
     "Feature Map: "
     f"{len(fmap.get('commands', []))} commands, "

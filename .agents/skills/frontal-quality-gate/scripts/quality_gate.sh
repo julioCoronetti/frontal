@@ -180,6 +180,14 @@ case "$MODE" in
   full)
     cargo clippy --all-targets -- -D warnings
     cargo test --quiet
+    if command -v cargo-deny >/dev/null 2>&1; then
+      cargo deny check --hide-inclusion-graph
+    fi
+    if command -v quint >/dev/null 2>&1 && [[ -d "$ROOT_DIR/specs" ]]; then
+      for spec in "$ROOT_DIR"/specs/*.qnt; do
+        [[ -f "$spec" ]] && quint typecheck "$spec"
+      done
+    fi
     if [[ -x "$ROOT_DIR/.agents/scripts/health_metrics.sh" ]]; then
       "$ROOT_DIR/.agents/scripts/health_metrics.sh"
     fi

@@ -5,6 +5,7 @@
 ## Core Domain (`src/core/`)
 - `src/core/backend.rs`
 - `src/core/config.rs`
+- `src/core/history.rs`
 - `src/core/media.rs`
 - `src/core/mod.rs`
 - `src/core/model_catalog.rs`
@@ -18,10 +19,11 @@
 - `src/infra/fs_search.rs`
 - `src/infra/mod.rs`
 - `src/infra/model_catalog.rs`
-- `src/infra/backends/`: `agy.rs`, `mod.rs`, `opencode.rs`
+- `src/infra/sqlite.rs`
+- `src/infra/backends/`: `agent.rs`, `agy.rs`, `mod.rs`, `opencode.rs`, `opencode_store/messages.rs`, `opencode_store/mod.rs`, `transcript.rs`
 - `src/infra/clipboard/`: `deflate.rs`, `image_codec.rs`, `media_cache.rs`, `mod.rs`, `platform.rs`
 - `src/infra/engine/`: `acp/coordinator.rs`, `acp/handshake.rs`, `acp/mod.rs`, `acp/setup.rs`, `mod.rs`, `opencode.rs`, `process/mod.rs`, `process/reaper.rs`, `process_tests.rs`
-- `src/infra/history/`: `agent.rs`, `api.rs`, `external.rs`, `hydrate.rs`, `messages.rs`, `migrations.rs`, `mod.rs`, `opencode/messages.rs`, `opencode/mod.rs`, `session_types.rs`, `sessions.rs`, `sqlite.rs`, `sync.rs`, `telemetry.rs`, `transcript.rs`, `worker.rs`
+- `src/infra/history/`: `api.rs`, `external.rs`, `hydrate.rs`, `messages.rs`, `migrations.rs`, `mod.rs`, `session_types.rs`, `sessions.rs`, `sync.rs`, `telemetry.rs`, `worker.rs`
 - `src/infra/session/`: `config.rs`, `lifecycle.rs`, `mod.rs`
 - `src/infra/transport/`: `mod.rs`, `opencode.rs`, `replay.rs`
 - `src/infra/usage/`: `cli.rs`, `fetch.rs`, `mod.rs`, `opencode_api.rs`, `stats.rs`
@@ -46,6 +48,7 @@
 
 ## Entrypoints (`src/`)
 - `src/cli.rs`
+- `src/kani_proofs.rs`
 - `src/lib.rs`
 - `src/main.rs`
 
@@ -54,9 +57,9 @@
 - `tests/domains/protocol_and_cli.rs`
 - `tests/domains/viewport_and_clipboard.rs`
 - `tests/domains/architecture/`: `anti_bypass.rs`, `boundaries.rs`, `boundaries_tests.rs`, `boundary_matchers.rs`, `dag.rs`, `dependencies.rs`, `feature_map.rs`, `governance.rs`, `invariants.rs`, `lexer.rs`, `mod.rs`, `runtime_safety.rs`
-- `tests/domains/cache_and_markdown/`: `cache_l1_l2.rs`, `markdown_ast.rs`, `mod.rs`, `property_invariants.rs`, `scale_baseline.rs`, `table_wrap.rs`, `tool_clamping.rs`
+- `tests/domains/cache_and_markdown/`: `cache_l1_l2.rs`, `markdown_ast.rs`, `mod.rs`, `property_invariants.rs`, `proptest_suite.rs`, `scale_baseline.rs`, `table_wrap.rs`, `tool_clamping.rs`
 - `tests/domains/editor_and_history/`: `agent_async.rs`, `core.rs`, `media.rs`, `migrations.rs`, `mod.rs`, `opencode_sync.rs`, `shortcuts.rs`
-- `tests/domains/engine_and_session/`: `acp.rs`, `acp_lifecycle.rs`, `init_race.rs`, `lifecycle.rs`, `media.rs`, `mod.rs`, `model_identity.rs`, `opencode.rs`, `pgid_runtime.rs`, `turn_meta.rs`
+- `tests/domains/engine_and_session/`: `acp.rs`, `acp_lifecycle.rs`, `init_race.rs`, `lifecycle.rs`, `loom_concurrency.rs`, `media.rs`, `mod.rs`, `model_identity.rs`, `opencode.rs`, `pgid_runtime.rs`, `turn_meta.rs`
 - `tests/domains/tabs_and_modals/`: `history_resume.rs`, `mod.rs`, `modals.rs`, `mode_commands.rs`, `model_discovery.rs`, `model_effort.rs`, `respawn_regression.rs`, `resume.rs`, `resume_delete.rs`, `resume_telemetry.rs`, `select.rs`, `sidebar_toggle.rs`, `tab_bar_mouse.rs`, `tabs.rs`, `unified_resume.rs`, `usage.rs`, `usage_stats.rs`, `usage_telemetry.rs`
 - `tests/domains/tui_integration/`: `context_gauge.rs`, `input_and_events.rs`, `input_tail.rs`, `interrupt.rs`, `media.rs`, `mod.rs`, `modal_cursor.rs`, `pty_runtime.rs`, `rendering.rs`, `rendering_tail.rs`, `stateful_explorer.rs`, `tab_bar_rendering.rs`, `welcome.rs`
 
