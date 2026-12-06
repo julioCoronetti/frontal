@@ -2,21 +2,8 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection};
-use serde::{Deserialize, Serialize};
 
-use crate::protocol::TokenUsage;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TelemetrySnapshot {
-    pub last: TokenUsage,
-    pub accumulated: TokenUsage,
-    pub steps: u64,
-    pub turns: u64,
-    pub duration_millis: Option<u64>,
-    pub context_window: Option<u64>,
-    pub model: Option<String>,
-}
+pub use crate::core::history::TelemetrySnapshot;
 
 pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
@@ -54,7 +41,7 @@ pub fn load(path: &Path, conversation_id: &str) -> Option<TelemetrySnapshot> {
     if conversation_id.trim().is_empty() {
         return None;
     }
-    let conn = super::sqlite::open_readonly(path)?;
+    let conn = crate::infra::sqlite::open_readonly(path)?;
     load_from_conn(&conn, conversation_id)
 }
 
