@@ -5,4 +5,5 @@ pub mod lifecycle;
 pub mod media;
 pub mod model_identity;
 pub mod opencode;
+pub mod pgid_runtime;
 pub mod turn_meta;
