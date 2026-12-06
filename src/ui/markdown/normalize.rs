@@ -23,19 +23,20 @@ pub fn normalize_streaming_markdown(input: &str, consolidated: bool) -> Normaliz
         let trimmed = line.trim_start();
         if !in_fence {
             if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                let marker = trimmed.chars().next().unwrap();
-                let count = trimmed.chars().take_while(|&c| c == marker).count();
-                if count >= 3 {
-                    in_fence = true;
-                    fence_char = marker;
-                    fence_len = count;
-                    let info = trimmed[count..].trim();
-                    let lang = info.split_whitespace().next().unwrap_or("");
-                    current_lang = if lang.is_empty() {
-                        None
-                    } else {
-                        Some(lang.to_string())
-                    };
+                if let Some(marker) = trimmed.chars().next() {
+                    let count = trimmed.chars().take_while(|&c| c == marker).count();
+                    if count >= 3 {
+                        in_fence = true;
+                        fence_char = marker;
+                        fence_len = count;
+                        let info = trimmed[count..].trim();
+                        let lang = info.split_whitespace().next().unwrap_or("");
+                        current_lang = if lang.is_empty() {
+                            None
+                        } else {
+                            Some(lang.to_string())
+                        };
+                    }
                 }
             }
         } else {

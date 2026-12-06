@@ -175,15 +175,14 @@ impl RenderCache {
         self.cumulative_lines.reserve(self.blocks.len());
 
         for block in &mut self.blocks {
-            let hit = if let Some(entry) = self.l2_cache.get(&block.id) {
-                entry.width == safe_width && entry.revision == block.revision
-            } else {
-                false
-            };
-
-            if hit {
+            if let Some(cached_len) = self
+                .l2_cache
+                .get(&block.id)
+                .filter(|entry| entry.width == safe_width && entry.revision == block.revision)
+                .map(|entry| entry.lines.len())
+            {
                 self.cache_hits += 1;
-                total += self.l2_cache.get(&block.id).unwrap().lines.len();
+                total += cached_len;
             } else {
                 self.cache_misses += 1;
                 let (generated_lines, extract_meta) =
@@ -232,11 +231,17 @@ impl RenderCache {
                 let content_width = (width as usize).saturating_sub(margin_cols);
                 let lines = if block.consolidated {
                     finalize_assistant_ast(block, metrics);
-                    let rendered = render_segments_to_lines(
-                        block.markdown_ast.as_ref().unwrap(),
-                        content_width,
-                        &mut block.code_highlighters,
-                    );
+                    let rendered = block
+                        .markdown_ast
+                        .as_ref()
+                        .map(|ast| {
+                            render_segments_to_lines(
+                                ast,
+                                content_width,
+                                &mut block.code_highlighters,
+                            )
+                        })
+                        .unwrap_or_default();
                     if !block.code_highlighters.is_empty() {
                         block.code_highlighters.clear();
                         block.code_highlighters.shrink_to_fit();
