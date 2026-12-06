@@ -1,6 +1,6 @@
 use super::boundary_matchers::{
-    contains_storage_marker, has_backend_kind_variant, has_static_mutex_or_rwlock,
-    has_wildcard_infra_pub_use, strip_cfg_test_items,
+    contains_storage_marker, has_any_mutex_or_rwlock, has_backend_kind_variant,
+    has_static_mutex_or_rwlock, has_wildcard_infra_pub_use, strip_cfg_test_items,
 };
 use super::collect_rs_files;
 use super::lexer::{has_ident, has_path_or_grouped_use, has_super_escape, tokenize_rust_source};
@@ -32,6 +32,7 @@ pub enum BoundaryRule {
     UiHardcodedTranscriptPath,
     UiSesPrefixHeuristic,
     UiStaticMutexOrRwLock,
+    UiMutexOrRwLock,
     UiWildcardInfraReexport,
     UiBackendKindVariantBranch,
 }
@@ -131,6 +132,8 @@ pub fn scan_ui_violations(content: &str) -> BTreeSet<BoundaryRule> {
     }
     if has_static_mutex_or_rwlock(&parsed.tokens) {
         found.insert(BoundaryRule::UiStaticMutexOrRwLock);
+    } else if has_any_mutex_or_rwlock(&prod_parsed.tokens) {
+        found.insert(BoundaryRule::UiMutexOrRwLock);
     }
     if has_wildcard_infra_pub_use(&parsed.tokens) {
         found.insert(BoundaryRule::UiWildcardInfraReexport);
