@@ -4,9 +4,9 @@ use rusqlite::{params, Connection};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::core::history::StoredMessage;
 use crate::protocol::fnv1a_64;
 
-use super::super::StoredMessage;
 use super::{default_path, open_readonly, AssistantPayload, MessageModel};
 
 #[derive(Deserialize, Default)]

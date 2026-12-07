@@ -1,18 +1,16 @@
 use std::collections::HashSet;
-use std::future::Future;
 use std::sync::mpsc::Sender as StdSender;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
 
-use super::{BackendAdapter, ExternalHydration, ExternalStoragePaths};
+use super::{opencode_store as opencode, BackendAdapter, ExternalHydration, ExternalStoragePaths};
 use crate::core::backend::BackendKind;
+use crate::core::history::{SessionRecord, TelemetrySnapshot, TitleSource};
 use crate::core::model_catalog::ModelCatalog;
 use crate::core::protocol::{SessionEnvelope, SessionId};
 use crate::core::usage::{OpenCodeStats, StatsState, UsageState, UsageSummary};
-use crate::infra::engine::OpenCodeEngine;
-use crate::infra::history::{opencode, SessionRecord, TelemetrySnapshot, TitleSource};
-use crate::infra::session::FrontalEngine;
+use crate::infra::engine::{FrontalEngine, OpenCodeEngine};
 use crate::infra::transport::{
     delete_opencode_session, fetch_opencode_models, is_valid_opencode_session_id, EngineConfig,
     EngineError,
@@ -34,30 +32,23 @@ impl BackendAdapter for OpenCodeAdapter {
         Vec::new()
     }
 
-    #[allow(clippy::manual_async_fn)]
-    fn fetch_models(
-        &self,
-        config: EngineConfig,
-    ) -> impl Future<Output = Vec<(String, String)>> + Send {
-        async move { fetch_opencode_models(&config.opencode_bin).await }
+    async fn fetch_models(&self, config: EngineConfig) -> Vec<(String, String)> {
+        fetch_opencode_models(&config.opencode_bin).await
     }
 
     fn load_model_catalog(&self) -> ModelCatalog {
         crate::infra::model_catalog::load_default()
     }
 
-    #[allow(clippy::manual_async_fn)]
-    fn spawn_engine(
+    async fn spawn_engine(
         &self,
         session_id: SessionId,
         config: EngineConfig,
         tx: mpsc::Sender<SessionEnvelope>,
-    ) -> impl Future<Output = Result<FrontalEngine, EngineError>> + Send {
-        async move {
-            Ok(FrontalEngine::OpenCode(Box::new(OpenCodeEngine::new(
-                session_id, config, tx,
-            ))))
-        }
+    ) -> Result<FrontalEngine, EngineError> {
+        Ok(FrontalEngine::OpenCode(Box::new(OpenCodeEngine::new(
+            session_id, config, tx,
+        ))))
     }
 
     fn external_title(&self, conv_id: &str) -> Option<(String, TitleSource)> {

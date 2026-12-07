@@ -4,8 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 PAYLOAD="$(cat)"
 
-python3 - "$ROOT_DIR" "$PAYLOAD" <<'PY'
-import hashlib
+python3 -B - "$ROOT_DIR" "$PAYLOAD" <<'PY'
 import json
 import os
 import re
@@ -14,6 +13,9 @@ import subprocess
 import sys
 
 root_dir = sys.argv[1]
+sys.path.insert(0, os.path.join(root_dir, ".agents", "hooks"))
+import _state
+
 data = json.loads(sys.argv[2] or "{}")
 conv_id = data.get("conversationId") or "unknown"
 tool_call = data.get("toolCall") or {}
@@ -21,25 +23,24 @@ tool_name = tool_call.get("name") or ""
 tool_id = tool_call.get("id") or "step"
 args = tool_call.get("args") or {}
 
-ws_hash = hashlib.md5(root_dir.encode("utf-8")).hexdigest()[:12]
-state_dir = f"/tmp/frontal-hooks-{ws_hash}"
-os.makedirs(state_dir, exist_ok=True)
-state_path = os.path.join(state_dir, f"{conv_id}.json")
+state_dir = _state.get_state_dir(root_dir, create=True)
+state = _state.load_state(state_dir, conv_id)
+role = state["role"]
+rs_reads = state["rs_reads"]
 
-state = {"role": "primary", "rs_reads": 0}
-if os.path.isfile(state_path):
-    try:
-        with open(state_path, "r", encoding="utf-8") as f:
-            state = json.load(f)
-    except Exception:
-        pass
+GENERATED_FILES = {
+    ".agents/feature_map.json",
+    ".agents/docs/structure.md",
+}
 
-role = state.get("role", "primary")
-rs_reads = int(state.get("rs_reads", 0))
+VERSION_BANNED_DOCS = {
+    "AGENTS.md",
+    "ARCHITECTURE.md",
+    "README.md",
+}
 
 def save_state():
-    with open(state_path, "w", encoding="utf-8") as f:
-        json.dump({"role": role, "rs_reads": rs_reads}, f)
+    _state.save_state(state_dir, conv_id, role, rs_reads)
 
 def deny(reason):
     print(json.dumps({"decision": "deny", "reason": reason}))
@@ -51,6 +52,17 @@ def allow(overwrite=None):
         out["overwrite"] = overwrite
     print(json.dumps(out))
     sys.exit(0)
+
+def rel_repo_path(raw_path):
+    if not raw_path:
+        return ""
+    norm_root = os.path.abspath(root_dir)
+    abs_path = os.path.abspath(raw_path) if os.path.isabs(raw_path) else os.path.abspath(os.path.join(norm_root, raw_path))
+    try:
+        rel = os.path.relpath(abs_path, norm_root)
+    except ValueError:
+        return raw_path
+    return rel.replace(os.sep, "/")
 
 def split_shell_segments(cmd):
     try:
@@ -117,7 +129,7 @@ def extract_git_subcommand(git_args):
         return tok
     return ""
 
-def has_rust_comment_or_banned_macro(text):
+def scan_rust_violations(text, forbid_allow_expect=False):
     if not text:
         return None
     n = len(text)
@@ -165,11 +177,18 @@ def has_rust_comment_or_banned_macro(text):
         if ch == "/" and i + 1 < n and text[i + 1] == "*":
             return "block comment '/* ... */'"
         if ch == "#":
-            seg = "".join(text[i:i + 40].split())
+            seg = "".join(text[i:i + 48].split())
             if seg.startswith("#[doc") or seg.startswith("#![doc"):
                 return "doc attribute"
             if seg.startswith("#[rustfmt::skip") or seg.startswith("#![rustfmt::skip"):
                 return "rustfmt::skip attribute"
+            if forbid_allow_expect and (
+                seg.startswith("#[allow(")
+                or seg.startswith("#![allow(")
+                or seg.startswith("#[expect(")
+                or seg.startswith("#![expect(")
+            ):
+                return "#[allow]/#[expect] attribute in src/"
         if ch == "i" and not is_ident:
             seg = text[i:i + 16]
             if seg.startswith(("include!(", "include_str!(", "include_bytes!(")):
@@ -177,6 +196,24 @@ def has_rust_comment_or_banned_macro(text):
         prev = ch
         i += 1
     return None
+
+def collect_write_payloads(t_name, t_args):
+    if t_name == "write_file":
+        return [str(t_args.get("Content") or "")]
+    payloads = []
+    if t_args.get("Replacement") is not None:
+        payloads.append(str(t_args.get("Replacement") or ""))
+    edits = t_args.get("Edits")
+    if isinstance(edits, list):
+        for item in edits:
+            if isinstance(item, dict) and item.get("Replacement") is not None:
+                payloads.append(str(item.get("Replacement") or ""))
+    return payloads
+
+def has_hardcoded_semver(text):
+    cleaned = re.sub(r"https?://\S+", "", text)
+    m = re.search(r"(?:^|[\s`(\[])v?\d+\.\d+\.(?:\d+|x)(?:$|[\s`),.\]:;])", cleaned)
+    return m.group(0).strip() if m else None
 
 if tool_name in ("invoke_subagent", "run_workflow"):
     if tool_name == "invoke_subagent" and args.get("TypeName") == "self":
@@ -186,9 +223,7 @@ if tool_name in ("invoke_subagent", "run_workflow"):
     if role == "primary":
         rs_reads = 0
         save_state()
-    safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(tool_id))
-    prefix = "spawning.subagent" if tool_name == "invoke_subagent" else "spawning.wf"
-    with open(os.path.join(state_dir, f"{prefix}.{safe_id}"), "w", encoding="utf-8") as f:
+    with open(_state.spawn_token_path(state_dir, tool_name, tool_id), "w", encoding="utf-8") as f:
         f.write(conv_id)
     allow()
 
@@ -212,14 +247,24 @@ if tool_name == "read_file":
 
 if tool_name in ("edit_file", "write_file"):
     path = str(args.get("Path") or "")
+    rel = rel_repo_path(path)
     if role == "primary":
         rs_reads = 0
         save_state()
+    if rel in GENERATED_FILES:
+        deny(f"Auto-generated file '{rel}' cannot be edited directly. Run '.agents/scripts/sync_generated.sh' instead.")
+    payloads = collect_write_payloads(tool_name, args)
     if path.endswith(".rs"):
-        text = args.get("Content") if tool_name == "write_file" else args.get("Replacement")
-        violation = has_rust_comment_or_banned_macro(str(text or ""))
-        if violation:
-            deny(f"AGENTS.md invariant violation: {violation} is forbidden in Rust source files ({os.path.basename(path)}).")
+        forbid_allow = rel.startswith("src/")
+        for text in payloads:
+            violation = scan_rust_violations(text, forbid_allow_expect=forbid_allow)
+            if violation:
+                deny(f"AGENTS.md invariant violation: {violation} is forbidden in Rust source files ({os.path.basename(path)}).")
+    if rel in VERSION_BANNED_DOCS or (rel.startswith(".wiki/") and rel.endswith(".md")):
+        for text in payloads:
+            found = has_hardcoded_semver(text)
+            if found:
+                deny(f"Single-source version violation: hardcoded SemVer '{found}' is forbidden in {rel} (Cargo.toml is the sole version source).")
     allow()
 
 if tool_name == "run_command":

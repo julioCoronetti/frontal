@@ -1,15 +1,11 @@
-use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
 
 use rusqlite::{params, Connection};
 
-use super::{
-    messages, sqlite, telemetry, transcript, StoredMessage, TelemetrySnapshot, TitleSource,
-    TranscriptBlock,
-};
+use super::{messages, telemetry, StoredMessage, TelemetrySnapshot, TitleSource, TranscriptBlock};
 use crate::core::backend::BackendKind;
 use crate::infra::backends::BackendRegistry;
+use crate::infra::sqlite;
 
 pub struct HydrationData {
     pub blocks: Vec<TranscriptBlock>,
@@ -61,18 +57,6 @@ pub fn conversation_title(conv_id: &str, db_path: Option<&Path>) -> Option<Strin
                 .flatten()
         })
     })
-}
-
-pub fn load_transcript_blocks_and_usage(
-    conv_id: &str,
-) -> (Vec<TranscriptBlock>, Option<TelemetrySnapshot>) {
-    let Some(path) = super::transcript_path_for_conversation(conv_id) else {
-        return (Vec::new(), None);
-    };
-    let Ok(file) = File::open(&path) else {
-        return (Vec::new(), None);
-    };
-    transcript::parse_transcript_all(BufReader::new(file))
 }
 
 pub fn load_hydration_data(conv_id: &str, db_path: Option<&Path>) -> HydrationData {

@@ -6,32 +6,30 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
-pub mod agent;
 mod api;
 mod external;
 mod hydrate;
 pub mod messages;
 mod migrations;
-pub mod opencode;
 mod session_types;
 mod sessions;
-mod sqlite;
 mod sync;
 pub mod telemetry;
-pub mod transcript;
 mod worker;
 
-pub use agent::*;
+pub use crate::infra::backends::agent;
+pub use crate::infra::backends::agent::*;
+pub use crate::infra::backends::opencode_store as opencode;
+pub use crate::infra::backends::transcript;
+pub use crate::infra::backends::transcript::*;
 pub use hydrate::{
-    conversation_title, load_hydration_data, load_transcript_blocks_and_usage,
-    resolve_session_telemetry, HydrationData,
+    conversation_title, load_hydration_data, resolve_session_telemetry, HydrationData,
 };
 pub use messages::{
     conversation_messages_at, conversation_title_at, default_history_path, StoredMessage,
 };
 pub use session_types::{format_relative_time, infer_backend, SessionRecord, TitleSource};
 pub use telemetry::TelemetrySnapshot;
-pub use transcript::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HistorySnapshot {
@@ -228,6 +226,28 @@ impl PromptHistory {
             }),
             snapshot_tx,
             _snapshot_rx,
+        })
+    }
+
+    pub fn open_in_memory_or_empty() -> Self {
+        Self::open_in_memory().unwrap_or_else(|_| {
+            let (snapshot_tx, _snapshot_rx) = watch::channel(Arc::new(HistorySnapshot::default()));
+            Self {
+                entries: Vec::new(),
+                entries_loaded: true,
+                entries_rx: None,
+                history_idx: None,
+                draft_backup: None,
+                db_path: None,
+                write_tx: None,
+                agent_updates_rx: None,
+                in_memory: Some(InMemoryStore {
+                    sessions: Vec::new(),
+                    deleted_ids: HashSet::new(),
+                }),
+                snapshot_tx,
+                _snapshot_rx,
+            }
         })
     }
 

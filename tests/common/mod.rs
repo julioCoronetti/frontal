@@ -29,7 +29,6 @@ pub fn test_app() -> (App, SessionId) {
     (app, session_id)
 }
 
-#[allow(dead_code)]
 pub fn render_app(app: &mut App, width: u16, height: u16) -> (Terminal<TestBackend>, String) {
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).unwrap();

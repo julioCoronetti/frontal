@@ -16,45 +16,19 @@ validate_docs() {
   local current_version
   current_version=$(grep '^version = ' Cargo.toml | cut -d '"' -f 2)
 
-  local extinct_tokens=(
-    "tests/ui_polish_gate.rs"
-    "< 400 linhas"
-    "< 400 lines"
-    " testes"
-    "Fase 1"
-    "Fase 2"
-    "Fase 3"
-    "Fase 4"
-    "Fase 5"
-    "Fases 1"
-    "Phase Dumps"
-  )
-
-  local scan_targets=("$ROOT_DIR/AGENTS.md" "$ROOT_DIR/README.md")
-  local md
-  for md in "$WIKI_DIR"/*.md; do
-    if [[ -f "$md" ]]; then
-      scan_targets+=("$md")
-    fi
-  done
-
-  local token target
-  for token in "${extinct_tokens[@]}"; do
-    for target in "${scan_targets[@]}"; do
-      if [[ -f "$target" ]] && grep -Fq -- "$token" "$target"; then
-        echo "Error: Extinct token '$token' found in $target." >&2
-        exit 1
-      fi
-    done
-  done
-
   local doc
-  for doc in "$WIKI_DIR/Home.md" "$WIKI_DIR/Frontal-Architecture.md" "$ROOT_DIR/AGENTS.md" "$ROOT_DIR/README.md"; do
-    if [[ -f "$doc" ]] && ! grep -Fq "$current_version" "$doc"; then
-      echo "Error: Version $current_version not found in $doc." >&2
+  for doc in "$WIKI_DIR/Home.md" "$WIKI_DIR/Frontal-Architecture.md"; do
+    if [[ ! -f "$doc" ]]; then
+      echo "Error: Expected wiki page missing: $doc" >&2
+      exit 1
+    fi
+    if grep -qE '`v?[0-9]+\.[0-9]+\.[0-9x]+`' "$doc"; then
+      echo "Error: Hardcoded SemVer token found in $doc (Cargo.toml is the single source of truth)." >&2
       exit 1
     fi
   done
+
+  echo "Wiki invariant checks passed (Cargo.toml version: $current_version; zero hardcoded versions in wiki)."
 }
 
 cmd="${1:-}"
@@ -76,11 +50,9 @@ case "$cmd" in
       exit 1
     fi
     validate_docs
-    echo "Wiki invariant checks passed for version $(grep '^version = ' Cargo.toml | cut -d '"' -f 2)."
     ;;
   check-invariants)
     validate_docs
-    echo "Wiki invariant checks passed for version $(grep '^version = ' Cargo.toml | cut -d '"' -f 2)."
     ;;
   commit)
     if [[ "$ROOT_DIR" != "$COMMON_ROOT" ]] && [[ "${WIKI_WORKTREE_ALLOW:-0}" != "1" ]]; then
@@ -89,7 +61,7 @@ case "$cmd" in
     fi
     summary="${2:-}"
     if [[ -z "$summary" ]]; then
-      echo "Error: Commit summary required (e.g. 'update architecture for card #25')." >&2
+      echo "Error: Commit summary required (e.g. 'update architecture docs for card #<id>')." >&2
       exit 1
     fi
     if [[ -z "$(git -C "$WIKI_DIR" status --porcelain)" ]]; then

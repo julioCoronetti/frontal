@@ -109,7 +109,7 @@ impl App {
     ) -> Self {
         let history = crate::infra::history::default_history_path()
             .and_then(|path| PromptHistory::open(&path).ok())
-            .unwrap_or_else(|| PromptHistory::open_in_memory().unwrap());
+            .unwrap_or_else(PromptHistory::open_in_memory_or_empty);
 
         let search_worker = FileSearchWorker::new();
         if let Ok(cwd) = std::env::current_dir() {
@@ -175,7 +175,7 @@ impl App {
     }
 
     pub fn new_isolated(session_manager: SessionManager, active_session: SessionId) -> Self {
-        let history = PromptHistory::open_in_memory().unwrap();
+        let history = PromptHistory::open_in_memory_or_empty();
         let search_worker = FileSearchWorker::new();
         let backend = session_manager
             .get_engine_config(&active_session)

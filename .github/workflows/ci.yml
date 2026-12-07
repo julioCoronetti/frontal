@@ -23,9 +23,13 @@ jobs:
       - name: Agent Hooks, Workflow & Script Syntax Check
         run: |
           bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh
-          python3 -c '
-          import json, sys
+          python3 -B -c '
+          import json
           json.load(open(".agents/hooks.json", encoding="utf-8"))
+          json.load(open(".agents/feature_map.json", encoding="utf-8"))
+          st = ".agents/hooks/_state.py"
+          with open(st, encoding="utf-8") as f:
+              compile(f.read(), st, "exec")
           wf = ".agents/skills/frontal-quality-gate/scripts/audit_workflow.py"
           with open(wf, encoding="utf-8") as f:
               compile("async def _wf():\n" + "".join("    " + l for l in f), wf, "exec")
@@ -34,10 +38,11 @@ jobs:
       - name: Validate HEAD Commit Contract
         if: github.event_name == 'push'
         run: |
+          source .agents/scripts/constants.sh
           if [[ "$(git cat-file -p HEAD | grep -c '^parent ')" -le 1 ]]; then
             msg=$(git log -1 --pretty=format:"%B")
             header=$(printf '%s\n' "$msg" | head -n 1)
-            if ! [[ "$header" =~ ^(feat|fix|refactor|test|docs|chore|perf)(\([a-z0-9_/-]+\))?:\ .{1,72}$ ]]; then
+            if ! [[ "$header" =~ $COMMIT_HEADER_REGEX ]]; then
               echo "Error: Commit header must follow Conventional Commits (<type>(<scope>): <summary>, max 72 chars)." >&2
               echo "Header: '$header'" >&2
               exit 1
@@ -52,8 +57,21 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Install Quint
+        run: npm install -g @informalsystems/quint@0.35.0
+
       - name: Cache Cargo Build
         uses: Swatinem/rust-cache@v2
+
+      - name: Verify Generated Metadata & Locked Dependency Graph
+        run: |
+          .agents/scripts/sync_generated.sh --check
+          cargo check --locked --all-targets --quiet
 
       - name: Canonical Quality Gate
         run: ATOMIC_OVERRIDE=1 .agents/skills/frontal-quality-gate/scripts/quality_gate.sh --full

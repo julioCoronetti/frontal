@@ -225,18 +225,28 @@ pub(super) fn handle_record_session(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn handle_refresh_agent(
-    conn: &Connection,
-    maybe_cid: Option<String>,
-    pinned_titles: &HashMap<String, String>,
-    deleted_ids: &HashSet<String>,
-    agent_db_path: Option<&Path>,
-    opencode_db_path: Option<&Path>,
-    agent_cache: &Arc<RwLock<Vec<SessionRecord>>>,
-    agent_updates_tx: &Sender<(String, String)>,
-    probed_empty: &mut HashSet<String>,
-) {
+pub(super) struct RefreshAgentCtx<'a> {
+    pub(super) conn: &'a Connection,
+    pub(super) pinned_titles: &'a HashMap<String, String>,
+    pub(super) deleted_ids: &'a HashSet<String>,
+    pub(super) agent_db_path: Option<&'a Path>,
+    pub(super) opencode_db_path: Option<&'a Path>,
+    pub(super) agent_cache: &'a Arc<RwLock<Vec<SessionRecord>>>,
+    pub(super) agent_updates_tx: &'a Sender<(String, String)>,
+    pub(super) probed_empty: &'a mut HashSet<String>,
+}
+
+pub(super) fn handle_refresh_agent(ctx: RefreshAgentCtx<'_>, maybe_cid: Option<String>) {
+    let RefreshAgentCtx {
+        conn,
+        pinned_titles,
+        deleted_ids,
+        agent_db_path,
+        opencode_db_path,
+        agent_cache,
+        agent_updates_tx,
+        probed_empty,
+    } = ctx;
     match maybe_cid {
         Some(raw_cid) => {
             let cid = raw_cid.strip_prefix("ext-").unwrap_or(&raw_cid).to_string();

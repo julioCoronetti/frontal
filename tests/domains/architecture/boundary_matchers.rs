@@ -142,6 +142,16 @@ pub(super) fn has_static_mutex_or_rwlock(tokens: &[CodeToken]) -> bool {
     false
 }
 
+pub(super) fn has_any_mutex_or_rwlock(tokens: &[CodeToken]) -> bool {
+    let lock_aliases = collect_lock_type_aliases(tokens);
+    tokens.iter().any(|t| {
+        matches!(
+            t,
+            CodeToken::Ident(id) if id == "Mutex" || id == "RwLock" || lock_aliases.contains(id)
+        )
+    })
+}
+
 fn stmt_has_wildcard_infra_reexport(stmt: &[CodeToken]) -> bool {
     let mut stack: Vec<Vec<String>> = Vec::new();
     let mut cur: Vec<String> = Vec::new();

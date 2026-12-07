@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
 cd "$ROOT_DIR"
+source "$ROOT_DIR/.agents/scripts/constants.sh"
 
 MODE="default"
 CARD_ID=""
@@ -33,10 +34,6 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$(git config --local core.hooksPath || true)" == ".githooks" ]]; then
-  git config --local --unset core.hooksPath
-fi
-
 if [[ "$MODE" == "files" ]]; then
   find src tests -name '*.rs' | sort | xargs awk '
     FNR == 1 {
@@ -52,8 +49,8 @@ if [[ "$MODE" == "files" ]]; then
 fi
 
 if [[ "$MODE" == "board" ]]; then
-  echo "=== PROJECT BOARD #8 (OPEN ITEMS) ==="
-  gh project item-list 8 --owner julioCoronetti --limit 100 --format json \
+  echo "=== PROJECT BOARD #${BOARD_NUMBER} (OPEN ITEMS) ==="
+  gh project item-list "$BOARD_NUMBER" --owner "$BOARD_OWNER" --limit 100 --format json \
     --jq '.items[] | select(.status != "Done") | "\(.id)\t\(.status)\t#\(.content.number // "-")\t\(.title)"'
   if [[ -n "$CARD_ID" ]]; then
     echo ""
@@ -66,13 +63,16 @@ fi
 
 VERSION=$(grep '^version = ' Cargo.toml | cut -d '"' -f 2)
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
-HOOK_STATE="missing"
-if [[ -f "$ROOT_DIR/.agents/hooks.json" ]] \
-  && [[ -x "$ROOT_DIR/.agents/hooks/session_start.sh" ]] \
-  && [[ -x "$ROOT_DIR/.agents/hooks/pre_tool_use.sh" ]] \
-  && [[ -x "$ROOT_DIR/.agents/hooks/post_tool_use.sh" ]] \
-  && [[ -x "$ROOT_DIR/.agents/hooks/stop_cleanup.sh" ]]; then
-  HOOK_STATE="active"
+HOOK_STATE="active"
+if [[ ! -f "$ROOT_DIR/.agents/hooks.json" ]]; then
+  HOOK_STATE="missing"
+else
+  for h in "${HOOK_SCRIPTS[@]}"; do
+    if [[ ! -x "$ROOT_DIR/.agents/hooks/$h" ]]; then
+      HOOK_STATE="missing"
+      break
+    fi
+  done
 fi
 COMMON_ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 WIKI_DIR="$COMMON_ROOT/.wiki"
@@ -103,21 +103,21 @@ echo "=== RECENT COMMITS ==="
 git log -n 5 --oneline
 
 echo ""
-echo "=== NEAR-CEILING .RS FILES (>= 420 LINES) ==="
-NEAR_CEILING=$(find src tests -name '*.rs' | sort | xargs awk '
+echo "=== NEAR-CEILING .RS FILES (>= ${NEAR_CEILING} LINES) ==="
+NEAR_CEILING_FILES=$(find src tests -name '*.rs' | sort | xargs awk -v thresh="$NEAR_CEILING" '
   FNR == 1 {
-    if (prev >= 420) printf "%4d %s\n", prev, pfile
+    if (prev >= thresh) printf "%4d %s\n", prev, pfile
     pfile = FILENAME
   }
   { prev = FNR }
   END {
-    if (prev >= 420) printf "%4d %s\n", prev, pfile
+    if (prev >= thresh) printf "%4d %s\n", prev, pfile
   }
 ')
-if [[ -z "$NEAR_CEILING" ]]; then
+if [[ -z "$NEAR_CEILING_FILES" ]]; then
   echo "(none)"
 else
-  printf '%s\n' "$NEAR_CEILING"
+  printf '%s\n' "$NEAR_CEILING_FILES"
 fi
 
 echo ""

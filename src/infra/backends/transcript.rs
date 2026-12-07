@@ -6,20 +6,20 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::infra::history::TelemetrySnapshot;
+use crate::core::history::TelemetrySnapshot;
+pub use crate::core::history::TranscriptBlock;
 use crate::protocol::TokenUsage;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TranscriptBlock {
-    UserMessage(String),
-    Thought(String),
-    ToolCall {
-        step_index: Option<u64>,
-        name: String,
-        args: Option<String>,
-        output: Option<String>,
-    },
-    AssistantMessage(String),
+pub fn load_transcript_blocks_and_usage(
+    conv_id: &str,
+) -> (Vec<TranscriptBlock>, Option<TelemetrySnapshot>) {
+    let Some(path) = transcript_path_for_conversation(conv_id) else {
+        return (Vec::new(), None);
+    };
+    let Ok(file) = File::open(&path) else {
+        return (Vec::new(), None);
+    };
+    parse_transcript_all(BufReader::new(file))
 }
 
 #[derive(Deserialize)]

@@ -1,4 +1,4 @@
-mod deflate;
+pub(crate) mod deflate;
 mod image_codec;
 mod media_cache;
 mod platform;
