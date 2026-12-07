@@ -12,7 +12,7 @@ libfuzzer-sys = "0.4"
 serde_json = "1"
 
 [dependencies.frontal]
-path = ".."
+path = "../.."
 
 [[bin]]
 name = "fuzz_acp_parser"
