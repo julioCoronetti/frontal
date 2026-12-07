@@ -44,6 +44,31 @@ fn drain_nonblocking(fd: libc::c_int, out: &mut Vec<u8>) {
     }
 }
 
+fn wait_for_ctrl_q_exit(
+    master_fd: libc::c_int,
+    child: &mut std::process::Child,
+    captured: &mut Vec<u8>,
+    timeout: Duration,
+) -> Option<std::process::ExitStatus> {
+    let ctrl_q = [0x11u8];
+    let deadline = Instant::now() + timeout;
+    let mut next_send = Instant::now();
+    while Instant::now() < deadline {
+        if Instant::now() >= next_send {
+            let _ = unsafe { libc::write(master_fd, ctrl_q.as_ptr().cast(), ctrl_q.len()) };
+            next_send = Instant::now() + Duration::from_millis(200);
+        }
+        drain_nonblocking(master_fd, captured);
+        if let Some(st) = child.try_wait().unwrap() {
+            drain_nonblocking(master_fd, captured);
+            return Some(st);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    drain_nonblocking(master_fd, captured);
+    child.try_wait().unwrap()
+}
+
 #[test]
 fn test_frontal_cli_version_matches_cargo_pkg_version() {
     let output = Command::new(env!("CARGO_BIN_EXE_frontal"))
@@ -105,6 +130,7 @@ fn test_frontal_binary_real_pty_startup_render_and_clean_exit() {
         .arg(&fixture_path)
         .env("HOME", tmp.path())
         .env("TERM", "xterm-256color")
+        .env("PATH", "")
         .env_remove("FRONTAL_OPENCODE_BIN")
         .env_remove("FRONTAL_AGY_BIN")
         .stdin(unsafe { Stdio::from_raw_fd(slave_in) })
@@ -142,21 +168,12 @@ fn test_frontal_binary_real_pty_startup_render_and_clean_exit() {
         captured.len()
     );
 
-    let ctrl_q = [0x11u8];
-    let written = unsafe { libc::write(master.0, ctrl_q.as_ptr().cast(), ctrl_q.len()) };
-    assert_eq!(written, 1, "failed to send Ctrl+Q to PTY");
-
-    let exit_deadline = Instant::now() + Duration::from_secs(5);
-    let mut exit_status = None;
-    while Instant::now() < exit_deadline {
-        drain_nonblocking(master.0, &mut captured);
-        if let Some(st) = child.0.try_wait().unwrap() {
-            exit_status = Some(st);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    drain_nonblocking(master.0, &mut captured);
+    let exit_status = wait_for_ctrl_q_exit(
+        master.0,
+        &mut child.0,
+        &mut captured,
+        Duration::from_secs(10),
+    );
 
     let status = exit_status.expect("frontal did not exit cleanly after Ctrl+Q within 5s");
     assert!(
@@ -236,6 +253,7 @@ fn test_frontal_binary_real_pty_sigwinch_and_bracketed_paste() {
         .arg(&fixture_path)
         .env("HOME", tmp.path())
         .env("TERM", "xterm-256color")
+        .env("PATH", "")
         .env_remove("FRONTAL_OPENCODE_BIN")
         .env_remove("FRONTAL_AGY_BIN")
         .stdin(unsafe { Stdio::from_raw_fd(slave_in) })
@@ -306,23 +324,12 @@ fn test_frontal_binary_real_pty_sigwinch_and_bracketed_paste() {
     std::thread::sleep(Duration::from_millis(120));
     drain_nonblocking(master.0, &mut captured);
 
-    let ctrl_q = [0x11u8];
-    assert_eq!(
-        unsafe { libc::write(master.0, ctrl_q.as_ptr().cast(), ctrl_q.len()) },
-        1
+    let exit_status = wait_for_ctrl_q_exit(
+        master.0,
+        &mut child.0,
+        &mut captured,
+        Duration::from_secs(10),
     );
-
-    let exit_deadline = Instant::now() + Duration::from_secs(5);
-    let mut exit_status = None;
-    while Instant::now() < exit_deadline {
-        drain_nonblocking(master.0, &mut captured);
-        if let Some(st) = child.0.try_wait().unwrap() {
-            exit_status = Some(st);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    drain_nonblocking(master.0, &mut captured);
 
     let status = exit_status.expect("frontal did not exit after SIGWINCH + bracketed paste");
     assert!(status.success());

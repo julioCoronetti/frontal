@@ -441,6 +441,7 @@ async fn test_resume_modal_live_snapshot_boot_rename_and_delete_on_real_sqlite()
         mode: None,
         created_at: 0,
     });
+    app.history.flush();
     assert!(app.refresh_open_resume_modal());
     let Modal::Select(sel) = app.modals.stack.last().unwrap() else {
         panic!("expected select modal");
