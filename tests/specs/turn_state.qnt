@@ -5,14 +5,14 @@ module turn_state {
   var active_gen: int
   var pending_gen: int
   var has_pending: bool
-  var stale_applied: bool
+  var applied_gen: int
 
   action init = all {
     phase' = "Idle",
     active_gen' = 0,
     pending_gen' = 0,
     has_pending' = false,
-    stale_applied' = false,
+    applied_gen' = -1,
   }
 
   action submit_turn = all {
@@ -21,7 +21,7 @@ module turn_state {
     active_gen' = active_gen,
     pending_gen' = pending_gen,
     has_pending' = has_pending,
-    stale_applied' = stale_applied,
+    applied_gen' = applied_gen,
   }
 
   action start_respawn = all {
@@ -29,7 +29,7 @@ module turn_state {
     pending_gen' = active_gen + 1,
     has_pending' = true,
     phase' = "Idle",
-    stale_applied' = stale_applied,
+    applied_gen' = -1,
   }
 
   action finish_pending_current = all {
@@ -39,7 +39,7 @@ module turn_state {
     phase' = "Idle",
     active_gen' = active_gen,
     pending_gen' = pending_gen,
-    stale_applied' = stale_applied,
+    applied_gen' = applied_gen,
   }
 
   action arrive_completion = all {
@@ -48,7 +48,7 @@ module turn_state {
     all {
       phase' = if (incoming_g == active_gen) "Idle" else phase,
       has_pending' = if (incoming_g == active_gen and pending_gen == incoming_g) false else has_pending,
-      stale_applied' = if (incoming_g == active_gen) (stale_applied or (incoming_g != active_gen)) else stale_applied,
+      applied_gen' = if (incoming_g == active_gen) incoming_g else applied_gen,
       active_gen' = active_gen,
       pending_gen' = pending_gen,
     }
@@ -60,7 +60,7 @@ module turn_state {
     active_gen' = active_gen,
     pending_gen' = pending_gen,
     has_pending' = has_pending,
-    stale_applied' = stale_applied,
+    applied_gen' = applied_gen,
   }
 
   action step = any {
@@ -71,7 +71,7 @@ module turn_state {
     complete_turn,
   }
 
-  val no_stale_op_applied = not(stale_applied)
+  val no_stale_op_applied = (applied_gen == -1) or (applied_gen == active_gen)
   val monotonic_generation = active_gen >= 0 and pending_gen <= active_gen
   val valid_phase = phase == "Idle" or phase == "Active"
   val inv = no_stale_op_applied and monotonic_generation and valid_phase

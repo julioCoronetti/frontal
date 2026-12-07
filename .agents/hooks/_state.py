@@ -16,7 +16,8 @@ def get_state_dir(root_dir, create=False):
 
 
 def state_file_path(state_dir, conv_id):
-    return os.path.join(state_dir, f"{conv_id}.json")
+    safe_conv = hashlib.sha256(str(conv_id).encode("utf-8")).hexdigest()[:32]
+    return os.path.join(state_dir, f"{safe_conv}.json")
 
 
 def load_state(state_dir, conv_id):
