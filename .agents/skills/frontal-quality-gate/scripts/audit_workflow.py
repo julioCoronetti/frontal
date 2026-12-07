@@ -6,7 +6,7 @@ targets = args.get("targets") or [
     "src/ui",
     "tests/domains",
     "specs",
-    "fuzz",
+    "tests/fuzz",
     ".agents/hooks",
     ".agents/scripts",
     ".agents/skills",
