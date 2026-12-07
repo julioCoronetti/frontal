@@ -1,7 +1,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crate::core::usage::{clean_text, parse_quota_summary_groups, UsagePlanInfo, UsageSummary};
+use crate::core::usage::{parse_quota_summary_groups, UsagePlanInfo, UsageSummary};
 use crate::transport::EngineConfig;
 
 pub fn run_bounded_command(
@@ -136,68 +136,5 @@ pub fn fetch_agy_cli_quota() -> Result<UsageSummary, String> {
 
     let val: serde_json::Value =
         serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-    parse_agy_cli_usage_summary(&val, read_oauth_email())
-}
-
-fn read_oauth_email() -> Option<String> {
-    let home = std::env::var("HOME").ok()?;
-    let path = format!("{}/.gemini/antigravity-cli/antigravity-oauth-token", home);
-    let bytes = std::fs::read(&path).ok()?;
-    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    val.get("id_token_email")
-        .and_then(|e| e.as_str())
-        .map(clean_text)
-        .filter(|s| !s.is_empty())
-}
-
-pub fn post_endpoint(
-    url: &str,
-    token: &str,
-    user_agent: Option<&str>,
-) -> Result<serde_json::Value, String> {
-    let clean_token = token.trim();
-    if clean_token.is_empty()
-        || clean_token
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '"' | '\\'))
-    {
-        return Err("invalid credential token".to_string());
-    }
-    let mut cfg = format!(
-        "header = \"Authorization: Bearer {}\"\nheader = \"Content-Type: application/json\"\n",
-        clean_token
-    );
-    if let Some(ua) = user_agent {
-        let clean_ua: String = ua
-            .chars()
-            .filter(|c| !c.is_control() && !matches!(c, '"' | '\\'))
-            .collect();
-        cfg.push_str(&format!("header = \"User-Agent: {}\"\n", clean_ua));
-    }
-    let mut cmd = std::process::Command::new("curl");
-    cmd.args([
-        "-sS",
-        "--connect-timeout",
-        "2",
-        "--max-time",
-        "4",
-        "-X",
-        "POST",
-        url,
-        "-d",
-        "{}",
-        "--config",
-        "-",
-    ]);
-    let out = run_bounded_command(cmd, Some(cfg.into_bytes()), Duration::from_secs(5))
-        .map_err(|e| format!("network error: {}", e))?;
-    if !out.status.success() {
-        return Err("request failed".to_string());
-    }
-    let val: serde_json::Value =
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("parse error: {}", e))?;
-    if val.get("error").is_some() {
-        return Err("api error".to_string());
-    }
-    Ok(val)
+    parse_agy_cli_usage_summary(&val, None)
 }
