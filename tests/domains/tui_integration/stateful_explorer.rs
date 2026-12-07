@@ -1,5 +1,5 @@
 use crate::common::{press_key, render_app, test_app};
-use crossterm::event::{KeyCode, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyModifiers};
 use frontal::protocol::{parse_stream_line, EngineEvent, SessionEnvelope};
 use frontal::ui::app::AppAction;
 
@@ -156,6 +156,11 @@ fn check_sequence(actions: &[UiAction]) -> Result<(), String> {
             UiAction::Resize(w, h) => {
                 width = *w;
                 height = *h;
+                if let Some(act) = app.handle_terminal_event(Event::Resize(*w, *h)) {
+                    if !matches!(act, AppAction::Quit) {
+                        app.apply_sync_action(&act);
+                    }
+                }
             }
         }
 

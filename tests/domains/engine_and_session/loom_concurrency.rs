@@ -46,37 +46,38 @@ fn test_loom_opencode_dekker_no_lost_interrupt() {
 #[test]
 fn test_loom_op_token_generation_rejects_stale_completions() {
     loom::model(|| {
-        let active_gen = Arc::new(AtomicU64::new(1));
-        let committed_gen = Arc::new(AtomicU64::new(0));
+        let state = Arc::new(AtomicU64::new(1u64 << 32));
 
-        let gen_respawn = Arc::clone(&active_gen);
+        let state_respawn = Arc::clone(&state);
         let t_respawn = thread::spawn(move || {
-            gen_respawn.fetch_add(1, Ordering::SeqCst);
+            let _ = state_respawn.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
+                Some(((cur >> 32) + 1) << 32)
+            });
         });
 
-        let gen_worker = Arc::clone(&active_gen);
-        let committed_worker = Arc::clone(&committed_gen);
+        let state_worker = Arc::clone(&state);
         let t_old_worker = thread::spawn(move || {
             let captured_gen = 1u64;
-            if gen_worker
-                .compare_exchange(
-                    captured_gen,
-                    captured_gen,
-                    Ordering::SeqCst,
-                    Ordering::SeqCst,
-                )
-                .is_ok()
-            {
-                committed_worker.store(captured_gen, Ordering::SeqCst);
-            }
+            let expected = captured_gen << 32;
+            let desired = expected | captured_gen;
+            let _ = state_worker.compare_exchange(
+                expected,
+                desired,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
         });
 
         t_respawn.join().unwrap();
         t_old_worker.join().unwrap();
 
-        let final_gen = active_gen.load(Ordering::SeqCst);
-        let committed = committed_gen.load(Ordering::SeqCst);
+        let final_state = state.load(Ordering::SeqCst);
+        let final_gen = final_state >> 32;
+        let final_committed = final_state & 0xFFFF_FFFF;
         assert_eq!(final_gen, 2);
-        assert!(committed == 0 || committed == 1);
+        assert_eq!(
+            final_committed, 0,
+            "stale gen-1 completion must never remain committed after gen-2 respawn"
+        );
     });
 }

@@ -175,7 +175,7 @@ fn test_frontal_binary_real_pty_startup_render_and_clean_exit() {
         Duration::from_secs(10),
     );
 
-    let status = exit_status.expect("frontal did not exit cleanly after Ctrl+Q within 5s");
+    let status = exit_status.expect("frontal did not exit cleanly after Ctrl+Q within 10s");
     assert!(
         status.success(),
         "frontal exited with non-zero status on Ctrl+Q: {:?}",
@@ -306,23 +306,47 @@ fn test_frontal_binary_real_pty_sigwinch_and_bracketed_paste() {
     }
 
     let resize_deadline = Instant::now() + Duration::from_secs(3);
+    let mut saw_resized_row = false;
     while Instant::now() < resize_deadline {
         drain_nonblocking(master.0, &mut captured);
-        if captured.len() > before_resize {
+        let after = &captured[before_resize..];
+        if after
+            .windows(5)
+            .any(|w| w == b"\x1b[40;" || w == b"\x1b[39;")
+        {
+            saw_resized_row = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
     assert!(
-        captured.len() > before_resize,
-        "frontal did not re-render after TIOCSWINSZ + SIGWINCH"
+        saw_resized_row,
+        "frontal did not render new terminal rows (>30) after TIOCSWINSZ (40x120) + SIGWINCH"
     );
 
+    let before_paste = captured.len();
     let paste = b"\x1b[200~line1\nline2\nline3\nline4\nline5\nline6\x1b[201~";
     let written_paste = unsafe { libc::write(master.0, paste.as_ptr().cast(), paste.len()) };
     assert_eq!(written_paste as usize, paste.len());
-    std::thread::sleep(Duration::from_millis(120));
-    drain_nonblocking(master.0, &mut captured);
+    let paste_deadline = Instant::now() + Duration::from_secs(3);
+    let mut saw_paste = false;
+    while Instant::now() < paste_deadline {
+        drain_nonblocking(master.0, &mut captured);
+        let after = &captured[before_paste..];
+        if after.windows(7).any(|w| w == b"[Pasted")
+            && after.windows(3).any(|w| w == b"#1:")
+            && after.windows(2).any(|w| w == b"~6")
+            && after.windows(6).any(|w| w == b"lines]")
+        {
+            saw_paste = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        saw_paste,
+        "frontal did not render bracketed-paste pill in editor after paste input"
+    );
 
     let exit_status = wait_for_ctrl_q_exit(
         master.0,

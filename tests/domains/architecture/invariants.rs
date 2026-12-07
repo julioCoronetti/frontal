@@ -202,8 +202,9 @@ fn test_ceiling_500_lines_per_file() {
     assert_eq!(ceiling, 500, "LINE_CEILING in constants.sh must remain 500");
     let targets = collect_rs_files(root);
     assert!(
-        !targets.is_empty(),
-        "Expected Rust source files in workspace"
+        targets.len() >= 45,
+        "Expected at least 45 Rust source files, found {}",
+        targets.len()
     );
 
     let mut violations = Vec::new();
@@ -228,8 +229,9 @@ fn test_zero_comments_in_codebase() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let targets = collect_rs_files(root);
     assert!(
-        !targets.is_empty(),
-        "Expected Rust source files in workspace"
+        targets.len() >= 45,
+        "Expected at least 45 Rust source files, found {}",
+        targets.len()
     );
 
     let mut violations = Vec::new();
@@ -364,12 +366,14 @@ fn test_documentation_and_metadata_sync() {
     }
 
     assert!(
-        !domain_counts.is_empty(),
-        "Expected test domains under tests/domains"
+        domain_counts.len() >= 8,
+        "Expected at least 8 test domains under tests/domains, found {}",
+        domain_counts.len()
     );
     assert!(
-        total_tests > 0,
-        "Expected non-zero integration tests under tests/domains"
+        total_tests >= 250,
+        "Expected at least 250 integration tests under tests/domains, found {}",
+        total_tests
     );
     for (domain_key, count) in &domain_counts {
         assert!(*count >= 1, "Test domain {} has zero tests", domain_key);
