@@ -25,7 +25,7 @@ const REQUIRED_AUDIT_SURFACES: &[&str] = &[
     "src/ui/app",
     "src/ui",
     "tests/domains",
-    "specs",
+    "tests/specs",
     "tests/fuzz",
     ".agents/hooks",
     ".agents/scripts",

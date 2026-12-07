@@ -183,8 +183,8 @@ case "$MODE" in
     if command -v cargo-deny >/dev/null 2>&1; then
       cargo deny check --hide-inclusion-graph
     fi
-    if command -v quint >/dev/null 2>&1 && [[ -d "$ROOT_DIR/specs" ]]; then
-      for spec in "$ROOT_DIR"/specs/*.qnt; do
+    if command -v quint >/dev/null 2>&1 && [[ -d "$ROOT_DIR/tests/specs" ]]; then
+      for spec in "$ROOT_DIR"/tests/specs/*.qnt; do
         [[ -f "$spec" ]] && quint typecheck "$spec"
       done
     fi
