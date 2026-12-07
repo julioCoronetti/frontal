@@ -1,0 +1,249 @@
+{
+  "generated_by": ".agents/scripts/sync_generated.sh",
+  "schema_version": 2,
+  "dependencies": [
+    "arboard",
+    "bytes",
+    "crossterm",
+    "futures-util",
+    "libc",
+    "pulldown-cmark",
+    "ratatui",
+    "ropey",
+    "rusqlite",
+    "serde",
+    "serde_json",
+    "syntect",
+    "tokio",
+    "tokio-util"
+  ],
+  "commands": [
+    {
+      "id": "new_tab",
+      "slash": "/new",
+      "alias": null,
+      "shortcut": "Ctrl+T",
+      "in_palette": true,
+      "allows_args": false,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
+      "id": "close_tab",
+      "slash": null,
+      "alias": null,
+      "shortcut": "Ctrl+W",
+      "in_palette": true,
+      "allows_args": false,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
+      "id": "select_model",
+      "slash": "/model",
+      "alias": null,
+      "shortcut": "/model",
+      "in_palette": true,
+      "allows_args": true,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
+      "id": "select_mode",
+      "slash": "/mode",
+      "alias": null,
+      "shortcut": "/mode",
+      "in_palette": true,
+      "allows_args": true,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
+      "id": "resume_session",
+      "slash": "/resume",
+      "alias": null,
+      "shortcut": "/resume",
+      "in_palette": true,
+      "allows_args": true,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
+      "id": "rename_session",
+      "slash": "/rename",
+      "alias": null,
+      "shortcut": "/rename",
+      "in_palette": true,
+      "allows_args": true,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
+      "id": "view_usage",
+      "slash": "/quota",
+      "alias": null,
+      "shortcut": "/quota",
+      "in_palette": true,
+      "allows_args": false,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
+      "id": "toggle_sidebar",
+      "slash": null,
+      "alias": null,
+      "shortcut": "Ctrl+B",
+      "in_palette": true,
+      "allows_args": false,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
+      "id": "clear",
+      "slash": "/clear",
+      "alias": null,
+      "shortcut": "/clear",
+      "in_palette": true,
+      "allows_args": false,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
+      "id": "quit",
+      "slash": "/quit",
+      "alias": "/exit",
+      "shortcut": "Ctrl+Q",
+      "in_palette": true,
+      "allows_args": false,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
+      "id": "help",
+      "slash": "/help",
+      "alias": null,
+      "shortcut": "/help",
+      "in_palette": false,
+      "allows_args": false,
+      "source": "src/ui/commands_registry.rs"
+    }
+  ],
+  "keybindings": [
+    {
+      "key": "Alt+1..9",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Alt+Enter",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Alt+V",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+A",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+B",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+C",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+J",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+O",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+P",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+Q",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+T",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+U",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+V",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+W",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Ctrl+Z",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Esc",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "PageDown",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "PageUp",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Shift+Enter",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Shift+Tab",
+      "source": "src/ui/app/events/keyboard.rs"
+    },
+    {
+      "key": "Tab",
+      "source": "src/ui/app/events/keyboard.rs"
+    }
+  ],
+  "modals": [
+    {
+      "variant": "ModelEffort",
+      "source": "src/ui/modal/model_effort/mod.rs"
+    },
+    {
+      "variant": "Commands",
+      "source": "src/ui/modal/commands.rs"
+    },
+    {
+      "variant": "Select",
+      "source": "src/ui/modal/select/mod.rs"
+    },
+    {
+      "variant": "DangerConfirmation",
+      "source": "src/ui/modal/danger.rs"
+    },
+    {
+      "variant": "Usage",
+      "source": "src/ui/modal/usage/mod.rs"
+    }
+  ],
+  "backends": [
+    {
+      "variant": "Agy",
+      "adapter": "src/infra/backends/agy.rs"
+    },
+    {
+      "variant": "OpenCode",
+      "adapter": "src/infra/backends/opencode.rs"
+    }
+  ],
+  "test_domains": [
+    "architecture/",
+    "cache_and_markdown/",
+    "editor_and_history/",
+    "engine_and_session/",
+    "protocol_and_cli.rs",
+    "tabs_and_modals/",
+    "tui_integration/",
+    "viewport_and_clipboard.rs"
+  ]
+}

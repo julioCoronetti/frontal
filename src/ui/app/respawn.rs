@@ -87,10 +87,11 @@ impl App {
             _ => false,
         };
         let should_hydrate = is_different_conv || self.tabs[tab_idx].cache.is_empty();
-        let model_changed = model
-            .as_ref()
-            .map(|requested| prev_model.as_ref() != Some(requested))
-            .unwrap_or(false);
+        let model_changed = !is_different_conv
+            && model
+                .as_ref()
+                .map(|requested| prev_model.as_ref() != Some(requested))
+                .unwrap_or(false);
         let inherited_prev_model = (!is_different_conv && !backend_changed)
             .then_some(prev_model)
             .flatten()

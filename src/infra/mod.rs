@@ -6,5 +6,6 @@ pub mod fs_search;
 pub mod history;
 pub mod model_catalog;
 pub mod session;
+pub(crate) mod sqlite;
 pub mod transport;
 pub mod usage;

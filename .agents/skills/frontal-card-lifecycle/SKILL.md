@@ -9,8 +9,7 @@ description: Validates commit messages and trailers, bumps SemVer versions, crea
 3. After explicit operator authorization for `Card-Status: Done`, bump SemVer (`bump-patch` for `fix`/`refactor`; `bump-minor` for structural features), create the annotated `vX.Y.Z` tag, and close the Board #8 item, keeping CLI (`-V`) and TUI (`/help`) versions identical.
 
 ## Commit Format
-- Allowed types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`.
-- Allowed scopes: `config`, `protocol`, `transport`, `engine`, `session`, `cli`, `ui/app`, `ui/cache`, `ui/editor`, `ui/markdown`, `ui/modal`, `ui/tab`, `ui/viewport`, `tests`, `agents`, `wiki`, `audit`.
+- Allowed types and scopes are defined canonically by `COMMIT_HEADER_REGEX` in `.agents/scripts/constants.sh` (validated mechanically by `card_lifecycle.sh` and CI).
 - Structure every card commit message as:
 ```text
 <type>(<scope>): <imperative summary in english, max 72 chars>

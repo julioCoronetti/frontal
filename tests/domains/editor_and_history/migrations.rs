@@ -91,6 +91,26 @@ fn test_title_source_can_override_matrix() {
 }
 
 #[test]
+fn test_title_source_i64_roundtrip_and_clamping() {
+    assert_eq!(TitleSource::from_i64(-1), TitleSource::Default);
+    assert_eq!(TitleSource::from_i64(0), TitleSource::Default);
+    assert_eq!(TitleSource::from_i64(1), TitleSource::Provisional);
+    assert_eq!(TitleSource::from_i64(2), TitleSource::Semantic);
+    assert_eq!(TitleSource::from_i64(3), TitleSource::Custom);
+    assert_eq!(TitleSource::from_i64(42), TitleSource::Custom);
+
+    for (variant, expected) in [
+        (TitleSource::Default, 0),
+        (TitleSource::Provisional, 1),
+        (TitleSource::Semantic, 2),
+        (TitleSource::Custom, 3),
+    ] {
+        assert_eq!(variant.as_i64(), expected);
+        assert_eq!(TitleSource::from_i64(variant.as_i64()), variant);
+    }
+}
+
+#[test]
 fn test_history_snapshot_publishes_versioned_updates() {
     let dir = TempDirGuard::new("history-snapshot");
     let db_path = dir.path().join("history.db");

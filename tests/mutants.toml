@@ -1,0 +1,9 @@
+gitignore = true
+exclude_globs = [
+    "src/ui/**",
+    "src/infra/**",
+    "src/main.rs",
+    "src/cli.rs",
+    "src/kani_proofs.rs",
+]
+timeout_multiplier = 3.0

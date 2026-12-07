@@ -2,6 +2,7 @@
 name = "frontal"
 version = "0.22.0"
 edition = "2021"
+publish = false
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "signal", "fs"] }
@@ -16,5 +17,24 @@ crossterm = { version = "0.28", features = ["event-stream"] }
 pulldown-cmark = { version = "0.12", default-features = false }
 syntect = { version = "5.2", default-features = false, features = ["default-fancy"] }
 ropey = "1.6"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 arboard = "3.4"
+
+[dev-dependencies]
+loom = "0.7"
+proptest = "1.6"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+mem_forget = "deny"
+panic = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+await_holding_lock = "deny"

@@ -2,47 +2,7 @@ use std::collections::HashSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::config::BackendKind;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum TitleSource {
-    #[default]
-    Default = 0,
-    Provisional = 1,
-    Semantic = 2,
-    Custom = 3,
-}
-
-impl TitleSource {
-    pub fn from_i64(value: i64) -> Self {
-        match value {
-            1 => Self::Provisional,
-            2 => Self::Semantic,
-            3.. => Self::Custom,
-            _ => Self::Default,
-        }
-    }
-
-    pub fn as_i64(self) -> i64 {
-        self as i64
-    }
-
-    pub fn can_override(self, existing: Self) -> bool {
-        self.as_i64() >= existing.as_i64()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SessionRecord {
-    pub id: String,
-    pub conversation_id: Option<String>,
-    pub backend: Option<BackendKind>,
-    pub model: Option<String>,
-    pub mode: Option<String>,
-    pub effort: Option<String>,
-    pub title: Option<String>,
-    pub title_source: TitleSource,
-    pub created_at: i64,
-}
+pub use crate::core::history::{SessionRecord, TitleSource};
 
 pub(super) fn is_deleted_key(deleted_ids: &HashSet<String>, key: &str) -> bool {
     let raw = key.strip_prefix("ext-").unwrap_or(key);

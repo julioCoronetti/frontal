@@ -53,21 +53,35 @@ pub(super) struct CoordinatorCtx {
     pub(super) queued_prompts: VecDeque<Vec<AcpContentBlock>>,
 }
 
+pub(super) struct CoordinatorInit {
+    pub(super) session_id: SessionId,
+    pub(super) conversation_id: Arc<RwLock<String>>,
+    pub(super) config: EngineConfig,
+    pub(super) cwd: String,
+    pub(super) child: Arc<Mutex<Option<Child>>>,
+    pub(super) child_pid: Arc<AtomicU32>,
+    pub(super) pgid_guard: Arc<StdMutex<Option<ProcessGroupGuard>>>,
+    pub(super) stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    pub(super) shutting_down: Arc<AtomicBool>,
+    pub(super) stdin: Option<ChildStdin>,
+    pub(super) sender: mpsc::Sender<SessionEnvelope>,
+}
+
 impl CoordinatorCtx {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn new(
-        session_id: SessionId,
-        conversation_id: Arc<RwLock<String>>,
-        config: EngineConfig,
-        cwd: String,
-        child: Arc<Mutex<Option<Child>>>,
-        child_pid: Arc<AtomicU32>,
-        pgid_guard: Arc<StdMutex<Option<ProcessGroupGuard>>>,
-        stderr_tail: Arc<Mutex<VecDeque<String>>>,
-        shutting_down: Arc<AtomicBool>,
-        stdin: Option<ChildStdin>,
-        sender: mpsc::Sender<SessionEnvelope>,
-    ) -> Self {
+    pub(super) fn new(init: CoordinatorInit) -> Self {
+        let CoordinatorInit {
+            session_id,
+            conversation_id,
+            config,
+            cwd,
+            child,
+            child_pid,
+            pgid_guard,
+            stderr_tail,
+            shutting_down,
+            stdin,
+            sender,
+        } = init;
         let served_model = config.model.clone();
         let served_mode = config.mode.clone();
         let stdin_tx = stdin.map(spawn_stdin_writer);
@@ -168,6 +182,9 @@ impl CoordinatorCtx {
                                 self.send_stream_event(ev).await;
                             }
                             HandshakePhase::SetupPending(_) => {
+                                self.buffered_updates.push(ev);
+                            }
+                            HandshakePhase::LoadSent(_) if is_usage_update(&ev) => {
                                 self.buffered_updates.push(ev);
                             }
                             HandshakePhase::InitSent(_)
@@ -450,4 +467,15 @@ async fn build_acp_blocks(
         });
     }
     Ok(blocks)
+}
+
+fn is_usage_update(ev: &StreamEvent) -> bool {
+    matches!(
+        ev,
+        StreamEvent::StepUpdate(step)
+            if step.step_update.as_ref().is_some_and(|d| {
+                d.step_type.is_none()
+                    && (d.context_window.is_some() || d.context_used.is_some())
+            })
+    )
 }

@@ -4,38 +4,29 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 PAYLOAD="$(cat)"
 
-python3 - "$ROOT_DIR" "$PAYLOAD" <<'PY'
-import hashlib
+python3 -B - "$ROOT_DIR" "$PAYLOAD" <<'PY'
 import json
 import os
 import sys
 import time
 
 root_dir = sys.argv[1]
+sys.path.insert(0, os.path.join(root_dir, ".agents", "hooks"))
+import _state
+
 data = json.loads(sys.argv[2] or "{}")
 conv_id = data.get("conversationId") or "unknown"
 fully_idle = bool(data.get("fullyIdle", True))
 
-ws_hash = hashlib.md5(root_dir.encode("utf-8")).hexdigest()[:12]
-state_dir = f"/tmp/frontal-hooks-{ws_hash}"
+state_dir = _state.get_state_dir(root_dir, create=False)
 
 if os.path.isdir(state_dir):
-    state_path = os.path.join(state_dir, f"{conv_id}.json")
-    if os.path.isfile(state_path):
-        try:
-            with open(state_path, "r", encoding="utf-8") as f:
-                st = json.load(f)
-            st["rs_reads"] = 0
-            with open(state_path, "w", encoding="utf-8") as f:
-                json.dump(st, f)
-        except Exception:
-            pass
-
+    _state.reset_rs_reads(state_dir, conv_id)
     now = time.time()
     for entry in os.listdir(state_dir):
         if entry.startswith("spawning."):
             p = os.path.join(state_dir, entry)
-            ttl = 45 if entry.startswith("spawning.subagent.") else 180
+            ttl = _state.token_ttl(entry)
             try:
                 with open(p, "r", encoding="utf-8") as f:
                     owner = f.read().strip()

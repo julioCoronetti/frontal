@@ -1,5 +1,8 @@
+pub mod agent;
 pub mod agy;
 pub mod opencode;
+pub mod opencode_store;
+pub mod transcript;
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -10,13 +13,13 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use crate::core::backend::{BackendKind, SessionKey};
+use crate::core::history::{
+    SessionRecord, StoredMessage, TelemetrySnapshot, TitleSource, TranscriptBlock,
+};
 use crate::core::model_catalog::ModelCatalog;
 use crate::core::protocol::{SessionEnvelope, SessionId};
 use crate::core::usage::{OpenCodeStats, StatsState, UsageState, UsageSummary};
-use crate::infra::history::{
-    SessionRecord, StoredMessage, TelemetrySnapshot, TitleSource, TranscriptBlock,
-};
-use crate::infra::session::FrontalEngine;
+use crate::infra::engine::FrontalEngine;
 use crate::infra::transport::{EngineConfig, EngineError};
 use crate::infra::usage::UsageService;
 

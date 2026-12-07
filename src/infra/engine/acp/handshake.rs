@@ -48,6 +48,8 @@ impl CoordinatorCtx {
             }
             HandshakePhase::LoadSent(expected) if *expected == id => {
                 if error.is_some() {
+                    self.buffered_updates.clear();
+                    self.stream_state.context_window_hint = None;
                     self.send_session_new();
                 } else {
                     let fallback_id = self

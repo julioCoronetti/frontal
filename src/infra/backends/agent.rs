@@ -4,8 +4,8 @@ use std::time::Duration;
 use rusqlite::{params, Connection};
 
 use crate::config::BackendKind;
-
-use super::{sqlite, SessionRecord, TitleSource};
+use crate::core::history::{SessionRecord, TitleSource};
+use crate::infra::sqlite;
 
 const AGENT_READ_BUSY_TIMEOUT: Duration = Duration::from_millis(500);
 const AGENT_WRITE_BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
