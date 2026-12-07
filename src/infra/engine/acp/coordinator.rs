@@ -184,6 +184,9 @@ impl CoordinatorCtx {
                             HandshakePhase::SetupPending(_) => {
                                 self.buffered_updates.push(ev);
                             }
+                            HandshakePhase::LoadSent(_) if is_usage_update(&ev) => {
+                                self.buffered_updates.push(ev);
+                            }
                             HandshakePhase::InitSent(_)
                             | HandshakePhase::LoadSent(_)
                             | HandshakePhase::NewSent(_)
@@ -464,4 +467,15 @@ async fn build_acp_blocks(
         });
     }
     Ok(blocks)
+}
+
+fn is_usage_update(ev: &StreamEvent) -> bool {
+    matches!(
+        ev,
+        StreamEvent::StepUpdate(step)
+            if step.step_update.as_ref().is_some_and(|d| {
+                d.step_type.is_none()
+                    && (d.context_window.is_some() || d.context_used.is_some())
+            })
+    )
 }
