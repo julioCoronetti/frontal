@@ -407,3 +407,83 @@ async fn replay_queued_send_prompts_both_cancelled_by_interrupt() {
     .await;
     assert_eq!(interrupted_count, 2);
 }
+
+#[tokio::test]
+async fn acp_session_load_buffers_usage_update_and_skips_replayed_text() {
+    use crate::common::PGID_TEST_LOCK;
+    use frontal::protocol::StreamEvent;
+
+    let _lock = PGID_TEST_LOCK.lock().await;
+    let script = r#"#!/usr/bin/env python3
+import sys, json
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    mid = msg.get("id")
+    if method == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":1}}), flush=True)
+    elif method == "session/load":
+        print(json.dumps({
+            "jsonrpc":"2.0",
+            "method":"session/update",
+            "params":{"sessionId":"conv-load-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"replayed text"}}}
+        }), flush=True)
+        print(json.dumps({
+            "jsonrpc":"2.0",
+            "method":"session/update",
+            "params":{"sessionId":"conv-load-1","update":{"sessionUpdate":"usage_update","size":200000,"used":45000}}
+        }), flush=True)
+        print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{"sessionId":"conv-load-1"}}), flush=True)
+"#;
+    let mock = TempFileGuard::new("mock_acp_load_usage", "py", script);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(mock.path(), perms).unwrap();
+    }
+
+    let sid = SessionId::new();
+    let (tx, mut rx) = mpsc::channel(32);
+    let mut config = EngineConfig::new_isolated();
+    config.agy_bin = mock.path().to_path_buf();
+    config.conversation_id = Some("conv-load-1".to_string());
+
+    let mut engine = AcpEngine::spawn(sid, config, tx).await.unwrap();
+    let init_env = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    match init_env.event {
+        EngineEvent::Stream(ev) => match *ev {
+            StreamEvent::Init(init) => {
+                assert_eq!(init.conversation_id.as_deref(), Some("conv-load-1"));
+                assert_eq!(init.init.and_then(|d| d.context_window), Some(200_000));
+            }
+            other => panic!("Expected Init, got {:?}", other),
+        },
+        other => panic!("Expected Stream, got {:?}", other),
+    }
+
+    let usage_env = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    match usage_env.event {
+        EngineEvent::Stream(ev) => match *ev {
+            StreamEvent::StepUpdate(step) => {
+                let data = step.step_update.expect("step_update");
+                assert_eq!(data.context_window, Some(200_000));
+                assert_eq!(data.context_used, Some(45_000));
+                assert!(data.text_delta.is_none());
+            }
+            other => panic!("Expected StepUpdate usage_update, got {:?}", other),
+        },
+        other => panic!("Expected Stream, got {:?}", other),
+    }
+    assert!(rx.try_recv().is_err());
+
+    let _ = engine.shutdown(Duration::from_millis(300)).await;
+}
