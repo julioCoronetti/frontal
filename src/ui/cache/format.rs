@@ -262,31 +262,34 @@ impl RenderCache {
                         } else {
                             display
                         };
-                        let mut meta_parts = vec![model_label];
-                        if let Some(d) = meta.duration_seconds {
-                            if d > 0.0 {
-                                meta_parts.push(format_duration(d));
-                                if let Some(tok) = meta.output_tokens {
-                                    if tok > 0 {
-                                        meta_parts.push(format!("{:.1} tok/s", (tok as f64) / d));
-                                    }
-                                }
-                            }
+                        let mut meta_parts = Vec::new();
+                        if !model_label.is_empty() {
+                            meta_parts.push(model_label);
                         }
-                        let meta_text = meta_parts.join(" · ");
-                        result.push(Line::from(""));
-                        extract_meta.push(blank_meta());
-                        result.push(with_left_margin(
-                            margin,
-                            vec![Span::styled(
-                                meta_text.clone(),
-                                Style::default().fg(TEXT_MUTED),
-                            )],
-                        ));
-                        extract_meta.push(LineExtractMeta::Text {
-                            prefix_cols: margin_cols,
-                            text: meta_text,
-                        });
+                        if let Some(d) = meta.duration_seconds.filter(|&d| d > 0.0) {
+                            meta_parts.push(format_duration(d));
+                            if let Some(tok) = meta.output_tokens.filter(|&t| t > 0) {
+                                meta_parts.push(format!("{:.1} tok/s", (tok as f64) / d));
+                            }
+                        } else if let Some(tok) = meta.output_tokens.filter(|&t| t > 0) {
+                            meta_parts.push(format!("{} tok", tok));
+                        }
+                        if !meta_parts.is_empty() {
+                            let meta_text = meta_parts.join(" · ");
+                            result.push(Line::from(""));
+                            extract_meta.push(blank_meta());
+                            result.push(with_left_margin(
+                                margin,
+                                vec![Span::styled(
+                                    meta_text.clone(),
+                                    Style::default().fg(TEXT_MUTED),
+                                )],
+                            ));
+                            extract_meta.push(LineExtractMeta::Text {
+                                prefix_cols: margin_cols,
+                                text: meta_text,
+                            });
+                        }
                     }
                     result.push(Line::from(""));
                     extract_meta.push(blank_meta());

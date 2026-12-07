@@ -372,7 +372,24 @@ impl TabState {
                 let consolidated = turn_usage.or(in_flight);
                 if let Some(usage) = consolidated {
                     self.accumulated_usage.accumulate(&usage);
-                    if !self.context_used_in_turn {
+                    if self.context_used_in_turn {
+                        if let Some(last) = self.last_turn_usage.as_mut() {
+                            if last.input_tokens == 0 {
+                                last.input_tokens = usage.input_tokens;
+                            }
+                            if last.output_tokens == 0 {
+                                last.output_tokens = usage.output_tokens;
+                            }
+                            if last.thinking_tokens == 0 {
+                                last.thinking_tokens = usage.thinking_tokens;
+                            }
+                            if last.cache_read_tokens == 0 {
+                                last.cache_read_tokens = usage.cache_read_tokens;
+                            }
+                        } else {
+                            self.last_turn_usage = Some(usage);
+                        }
+                    } else {
                         self.last_turn_usage = Some(usage);
                     }
                 }
