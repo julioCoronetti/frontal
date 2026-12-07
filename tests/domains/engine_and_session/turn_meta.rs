@@ -151,3 +151,230 @@ async fn test_resume_synthesizes_turn_meta_from_telemetry() {
         std::env::set_var("HOME", home);
     }
 }
+
+#[test]
+fn test_acp_context_used_preserves_output_tokens_on_result() {
+    use frontal::protocol::{
+        EngineEvent, ResultData, ResultEvent, SessionEnvelope, StepUpdateData, StepUpdateEvent,
+        StreamEvent,
+    };
+    use frontal::session::SessionManager;
+    use frontal::ui::app::App;
+
+    let mut manager = SessionManager::new();
+    let session_id = SessionId::new();
+    manager.register_mock_session(session_id.clone());
+    let mut app = App::new(manager, session_id.clone());
+
+    let step = StreamEvent::StepUpdate(StepUpdateEvent {
+        conversation_id: None,
+        step_update: Some(StepUpdateData {
+            context_used: Some(12_000),
+            ..Default::default()
+        }),
+    });
+    app.handle_engine_envelope(SessionEnvelope {
+        session_id: session_id.clone(),
+        event: EngineEvent::Stream(Box::new(step)),
+    });
+
+    let closing = StreamEvent::Result(ResultEvent {
+        conversation_id: None,
+        result: Some(ResultData {
+            response: Some("done".to_string()),
+            duration_seconds: Some(2.5),
+            usage: Some(TokenUsage {
+                input_tokens: 10_000,
+                output_tokens: 250,
+                thinking_tokens: 0,
+                cache_read_tokens: 1_750,
+                total_tokens: 12_000,
+            }),
+            ..Default::default()
+        }),
+    });
+    app.handle_engine_envelope(SessionEnvelope {
+        session_id,
+        event: EngineEvent::Stream(Box::new(closing)),
+    });
+
+    let last = app
+        .active_tab()
+        .last_turn_usage
+        .expect("last_turn_usage expected");
+    assert_eq!(last.total_tokens, 12_000);
+    assert_eq!(last.input_tokens, 10_000);
+    assert_eq!(last.output_tokens, 250);
+    assert_eq!(last.cache_read_tokens, 1_750);
+}
+
+#[tokio::test]
+async fn test_agy_resume_restores_persisted_turn_meta_and_tok_per_sec_across_turns() {
+    use frontal::session::SessionManager;
+    use frontal::ui::app::App;
+
+    let _lock = PGID_TEST_LOCK.lock().await;
+    let guard = TempDirGuard::new("agy_resume_turn_meta");
+    let old_home = std::env::var("HOME").ok();
+    std::env::set_var("HOME", guard.0.clone());
+
+    let conv_id = "11111111-2222-3333-4444-555555555555";
+    let transcript_dir = guard
+        .path()
+        .join(".gemini/antigravity-cli/brain")
+        .join(conv_id)
+        .join(".system_generated/logs");
+    std::fs::create_dir_all(&transcript_dir).unwrap();
+    let transcript = [
+        r#"{"type":"USER_INPUT","step_index":0,"content":"<USER_REQUEST>turn 1</USER_REQUEST>"}"#,
+        r#"{"type":"PLANNER_RESPONSE","step_index":1,"model":"gemini-4-hydrogen-high","input_tokens":1000,"output_tokens":100,"cache_read_tokens":500,"content":"first reply"}"#,
+        r#"{"type":"USER_INPUT","step_index":2,"content":"<USER_REQUEST>turn 2</USER_REQUEST>"}"#,
+        r#"{"type":"PLANNER_RESPONSE","step_index":3,"model":"gemini-4-hydrogen-high","input_tokens":4000,"output_tokens":400,"cache_read_tokens":2000,"content":"second reply"}"#,
+    ]
+    .join("\n");
+    std::fs::write(transcript_dir.join("transcript.jsonl"), transcript).unwrap();
+
+    let mut manager = SessionManager::new();
+    let session_id = SessionId::new();
+    manager.register_mock_session(session_id.clone());
+    let mut app = App::new(manager, session_id);
+
+    let turn1_meta = serde_json::to_string(&TurnMeta {
+        mode: "auto".to_string(),
+        model: "gemini-4-hydrogen-high".to_string(),
+        duration_seconds: Some(2.0),
+        output_tokens: Some(100),
+    })
+    .unwrap();
+    let turn2_meta = serde_json::to_string(&TurnMeta {
+        mode: "auto".to_string(),
+        model: "gemini-4-hydrogen-high".to_string(),
+        duration_seconds: Some(4.0),
+        output_tokens: Some(0),
+    })
+    .unwrap();
+    app.history.append_messages(
+        conv_id.to_string(),
+        vec![
+            StoredMessage {
+                role: "user".to_string(),
+                content: "turn 1".to_string(),
+                tool_name: None,
+                tool_args: None,
+                step_index: None,
+                turn_meta: None,
+            },
+            StoredMessage {
+                role: "assistant".to_string(),
+                content: "first reply".to_string(),
+                tool_name: None,
+                tool_args: None,
+                step_index: None,
+                turn_meta: Some(turn1_meta),
+            },
+            StoredMessage {
+                role: "user".to_string(),
+                content: "turn 2".to_string(),
+                tool_name: None,
+                tool_args: None,
+                step_index: None,
+                turn_meta: None,
+            },
+            StoredMessage {
+                role: "assistant".to_string(),
+                content: "second reply".to_string(),
+                tool_name: None,
+                tool_args: None,
+                step_index: None,
+                turn_meta: Some(turn2_meta),
+            },
+        ],
+    );
+    app.history.record_telemetry(
+        conv_id,
+        TelemetrySnapshot {
+            last: TokenUsage {
+                total_tokens: 15_000,
+                ..Default::default()
+            },
+            steps: 2,
+            turns: 2,
+            duration_millis: Some(4_000),
+            model: Some("gemini-4-hydrogen-high".to_string()),
+            ..Default::default()
+        },
+    );
+    app.history.flush();
+
+    let result = app
+        .respawn_active_session(Some(conv_id.to_string()), None, None, None)
+        .await;
+    assert!(result.is_ok());
+
+    let last = app
+        .active_tab()
+        .last_turn_usage
+        .expect("last_turn_usage expected");
+    assert_eq!(last.total_tokens, 15_000);
+    assert_eq!(last.output_tokens, 400);
+
+    let (_, text) = crate::common::render_app(&mut app, 120, 40);
+    assert!(text.contains("2.0s · 50.0 tok/s"), "rendered:\n{text}");
+    assert!(text.contains("4.0s · 100.0 tok/s"), "rendered:\n{text}");
+
+    if let Some(home) = old_home {
+        std::env::set_var("HOME", home);
+    }
+}
+
+#[tokio::test]
+async fn test_agy_external_resume_without_duration_renders_output_tokens() {
+    use frontal::session::SessionManager;
+    use frontal::ui::app::App;
+
+    let _lock = PGID_TEST_LOCK.lock().await;
+    let guard = TempDirGuard::new("agy_external_resume_tokens");
+    let old_home = std::env::var("HOME").ok();
+    std::env::set_var("HOME", guard.0.clone());
+
+    let conv_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    let transcript_dir = guard
+        .path()
+        .join(".gemini/antigravity-cli/brain")
+        .join(conv_id)
+        .join(".system_generated/logs");
+    std::fs::create_dir_all(&transcript_dir).unwrap();
+    let transcript = [
+        r#"{"type":"USER_INPUT","step_index":0,"content":"<USER_REQUEST>hello</USER_REQUEST>"}"#,
+        r#"{"type":"PLANNER_RESPONSE","step_index":1,"model":"gemini-4-hydrogen-high","input_tokens":3000,"output_tokens":497,"cache_read_tokens":1000,"content":"external reply"}"#,
+    ]
+    .join("\n");
+    std::fs::write(transcript_dir.join("transcript.jsonl"), transcript).unwrap();
+
+    let mut manager = SessionManager::new();
+    let session_id = SessionId::new();
+    manager.register_mock_session(session_id.clone());
+    let mut app = App::new(manager, session_id);
+
+    let result = app
+        .respawn_active_session(Some(conv_id.to_string()), None, None, None)
+        .await;
+    assert!(result.is_ok());
+
+    let last = app
+        .active_tab()
+        .last_turn_usage
+        .expect("last_turn_usage expected");
+    assert_eq!(last.output_tokens, 497);
+    assert_eq!(last.effective_total(), 4_497);
+
+    let (_, text) = crate::common::render_app(&mut app, 120, 30);
+    assert!(
+        text.contains("Gemini 4 Hydrogen · 497 tok"),
+        "rendered:\n{text}"
+    );
+
+    if let Some(home) = old_home {
+        std::env::set_var("HOME", home);
+    }
+}

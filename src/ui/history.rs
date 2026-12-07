@@ -5,7 +5,7 @@ use crate::infra::history::{
     load_hydration_data, load_transcript_blocks_and_usage, parse_transcript_reader,
     HydrationClient, HydrationData, StoredMessage, TelemetrySnapshot, TitleSource, TranscriptBlock,
 };
-use crate::ui::cache::RenderCache;
+use crate::ui::cache::{RenderCache, TurnMeta};
 
 pub struct HydratedSession {
     pub hydrated: bool,
@@ -20,7 +20,7 @@ pub struct HydratedSession {
 pub fn hydrate_session_from_data(data: HydrationData) -> HydratedSession {
     let mut cache = RenderCache::new();
     let hydrated = if !data.blocks.is_empty() {
-        push_transcript_blocks(data.blocks, &mut cache) > 0
+        push_transcript_blocks(data.blocks, &data.stored_messages, &mut cache) > 0
     } else if !data.stored_messages.is_empty() {
         hydrate_stored_messages(&data.stored_messages, &mut cache);
         true
@@ -46,9 +46,115 @@ pub fn hydrate_session_blocking(conv_id: &str, db_path: Option<&Path>) -> Hydrat
     hydrate_session_from_data(load_hydration_data(conv_id, db_path))
 }
 
-fn push_transcript_blocks(blocks: Vec<TranscriptBlock>, cache: &mut RenderCache) -> usize {
+pub(crate) fn backfill_last_assistant_turn_meta(
+    cache: &mut RenderCache,
+    snapshot: &TelemetrySnapshot,
+    fallback_model: Option<String>,
+    default_mode: &str,
+    default_model: &str,
+) {
+    let existing = cache
+        .blocks()
+        .iter()
+        .rev()
+        .find(|block| matches!(block.kind, crate::ui::cache::BlockKind::Assistant))
+        .and_then(|block| block.turn_meta.clone());
+    let snap_duration = snapshot
+        .duration_millis
+        .map(|millis| millis as f64 / 1000.0);
+    let snap_output = (snapshot.last.output_tokens > 0).then_some(snapshot.last.output_tokens);
+    if let Some(mut meta) = existing {
+        let mut updated = false;
+        if meta.duration_seconds.is_none() && snap_duration.is_some() {
+            meta.duration_seconds = snap_duration;
+            updated = true;
+        }
+        if meta.output_tokens.unwrap_or(0) == 0 && snap_output.is_some() {
+            meta.output_tokens = snap_output;
+            updated = true;
+        }
+        if meta.model.trim().is_empty() {
+            if let Some(model) = fallback_model {
+                meta.model = model;
+                updated = true;
+            }
+        }
+        if updated {
+            cache.set_last_assistant_turn_meta(meta);
+        }
+    } else if snapshot.turns > 0 || snapshot.last.output_tokens > 0 {
+        let model = fallback_model.unwrap_or_else(|| default_model.to_string());
+        cache.set_last_assistant_turn_meta(TurnMeta {
+            mode: default_mode.to_string(),
+            model,
+            duration_seconds: snap_duration,
+            output_tokens: snap_output,
+        });
+    }
+}
+
+fn extract_local_turn_metas(messages: &[StoredMessage]) -> Vec<Option<TurnMeta>> {
+    let mut turns = Vec::new();
+    let mut current_meta: Option<TurnMeta> = None;
+    let mut seen_any = false;
+    for msg in messages {
+        if msg.role == "user" {
+            if seen_any {
+                turns.push(current_meta.take());
+            }
+            seen_any = true;
+        } else if msg.role == "assistant" {
+            seen_any = true;
+            if let Some(parsed) = msg
+                .turn_meta
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<TurnMeta>(raw).ok())
+            {
+                current_meta = Some(parsed);
+            }
+        }
+    }
+    if seen_any {
+        turns.push(current_meta);
+    }
+    turns
+}
+
+fn push_transcript_blocks(
+    blocks: Vec<TranscriptBlock>,
+    stored_messages: &[StoredMessage],
+    cache: &mut RenderCache,
+) -> usize {
     let initial_count = cache.block_count();
-    for block in blocks {
+    let local_metas = extract_local_turn_metas(stored_messages);
+    let mut final_assistant_by_turn: Vec<(usize, usize)> = Vec::new();
+    let mut turn_idx: usize = 0;
+    let mut seen_turn = false;
+    let mut last_assistant_in_turn: Option<usize> = None;
+    for (idx, block) in blocks.iter().enumerate() {
+        match block {
+            TranscriptBlock::UserMessage(_) => {
+                if seen_turn {
+                    if let Some(a_idx) = last_assistant_in_turn.take() {
+                        final_assistant_by_turn.push((a_idx, turn_idx));
+                    }
+                    turn_idx += 1;
+                }
+                seen_turn = true;
+            }
+            TranscriptBlock::AssistantMessage { .. } => {
+                seen_turn = true;
+                last_assistant_in_turn = Some(idx);
+            }
+            _ => {}
+        }
+    }
+    if let Some(a_idx) = last_assistant_in_turn {
+        final_assistant_by_turn.push((a_idx, turn_idx));
+    }
+
+    let mut turn_cursor = 0;
+    for (idx, block) in blocks.into_iter().enumerate() {
         match block {
             TranscriptBlock::UserMessage(msg) => {
                 cache.push_user_message(&msg);
@@ -69,8 +175,43 @@ fn push_transcript_blocks(blocks: Vec<TranscriptBlock>, cache: &mut RenderCache)
                     output.as_deref(),
                 );
             }
-            TranscriptBlock::AssistantMessage(msg) => {
-                cache.push_historical_assistant_message(&msg);
+            TranscriptBlock::AssistantMessage {
+                content,
+                model,
+                output_tokens,
+            } => {
+                let is_turn_final = final_assistant_by_turn
+                    .get(turn_cursor)
+                    .copied()
+                    .filter(|(a_idx, _)| *a_idx == idx);
+                let resolved_meta = if let Some((_, t_idx)) = is_turn_final {
+                    turn_cursor += 1;
+                    let local = local_metas.get(t_idx).and_then(|m| m.clone());
+                    let tok = output_tokens.filter(|&t| t > 0);
+                    match local {
+                        Some(mut meta) => {
+                            if meta.model.trim().is_empty() {
+                                if let Some(m) = model {
+                                    meta.model = m;
+                                }
+                            }
+                            if meta.output_tokens.unwrap_or(0) == 0 && tok.is_some() {
+                                meta.output_tokens = tok;
+                            }
+                            Some(meta)
+                        }
+                        None if model.is_some() || tok.is_some() => Some(TurnMeta {
+                            mode: String::new(),
+                            model: model.unwrap_or_default(),
+                            duration_seconds: None,
+                            output_tokens: tok,
+                        }),
+                        None => None,
+                    }
+                } else {
+                    None
+                };
+                cache.push_historical_assistant_message_with_meta(&content, resolved_meta);
             }
         }
     }
@@ -80,7 +221,7 @@ fn push_transcript_blocks(blocks: Vec<TranscriptBlock>, cache: &mut RenderCache)
 
 pub fn hydrate_cache_from_reader<R: BufRead>(reader: R, cache: &mut RenderCache) -> usize {
     let blocks = parse_transcript_reader(reader);
-    push_transcript_blocks(blocks, cache)
+    push_transcript_blocks(blocks, &[], cache)
 }
 
 pub fn hydrate_conversation(
@@ -90,7 +231,7 @@ pub fn hydrate_conversation(
 ) -> bool {
     let data = load_hydration_data(conv_id, db_path);
     if !data.blocks.is_empty() {
-        return push_transcript_blocks(data.blocks, cache) > 0;
+        return push_transcript_blocks(data.blocks, &data.stored_messages, cache) > 0;
     }
     if !data.stored_messages.is_empty() {
         hydrate_stored_messages(&data.stored_messages, cache);
@@ -130,5 +271,5 @@ fn hydrate_stored_messages(messages: &[StoredMessage], cache: &mut RenderCache) 
 
 pub fn hydrate_cache_from_transcript(conv_id: &str, cache: &mut RenderCache) -> bool {
     let (blocks, _) = load_transcript_blocks_and_usage(conv_id);
-    push_transcript_blocks(blocks, cache) > 0
+    push_transcript_blocks(blocks, &[], cache) > 0
 }
