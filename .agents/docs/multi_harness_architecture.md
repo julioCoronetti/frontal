@@ -68,7 +68,7 @@ Technical reference for Frontal's multi-backend architecture (`Agy` via ACP JSON
 
 ### B. Contextual `/quota` (`UsageModal`)
 - Routed via `BackendRegistry` over an instantiated `UsageService` (`src/infra/usage/`) with UI-owned `RefCell` state fed by `mpsc::try_recv` (zero `Mutex` in `src/ui/**`).
-- **Agy (`BackendKind::Agy`):** Primary path executes `agy -p "/usage" --output-format json` (`src/infra/usage/cli.rs`, `12s` timeout), accepting any non-empty group list (`!groups.is_empty()`), with HTTP fallback (`src/infra/usage/fetch.rs`) that renders only groups actually returned by the API (no fabricated `100%` or static Argon buckets).
+- **Agy (`BackendKind::Agy`):** Executes `agy -p "/usage" --output-format json` (`src/infra/usage/cli.rs`, `12s` timeout), accepting any non-empty group list (`!groups.is_empty()`), without reading local OAuth token files or calling internal HTTP endpoints; returns `UsageState::Unavailable` on CLI error/timeout.
 - **OpenCode (`BackendKind::OpenCode`):** Displays local context/cache telemetry, fetches asynchronous OpenCode Go usage windows (`src/infra/usage/opencode_api.rs`), and provides the `Global Usage & Tool Stats` subpage (`src/infra/usage/stats.rs`, `src/ui/modal/usage/stats_render.rs`).
 - **Offline / Failure State:** Displays an explicit `UsageState::Unavailable` status message rather than synthetic `100%` quota values.
 
