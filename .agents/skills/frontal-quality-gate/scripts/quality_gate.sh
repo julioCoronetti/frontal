@@ -182,11 +182,26 @@ case "$MODE" in
     cargo test --quiet
     if command -v cargo-deny >/dev/null 2>&1; then
       cargo deny check --hide-inclusion-graph
+    elif [[ "${CI:-}" == "true" ]]; then
+      echo "Quality gate error: cargo-deny is required in CI for supply-chain verification." >&2
+      exit 1
+    else
+      echo "Quality gate warning: cargo-deny not installed; skipping local supply-chain check." >&2
     fi
-    if command -v quint >/dev/null 2>&1 && [[ -d "$ROOT_DIR/tests/specs" ]]; then
-      for spec in "$ROOT_DIR"/tests/specs/*.qnt; do
-        [[ -f "$spec" ]] && quint typecheck "$spec"
-      done
+    if [[ -d "$ROOT_DIR/tests/specs" ]]; then
+      if command -v quint >/dev/null 2>&1; then
+        for spec in "$ROOT_DIR"/tests/specs/*.qnt; do
+          if [[ -f "$spec" ]]; then
+            quint typecheck "$spec"
+            quint run --max-samples=1000 --max-steps=20 --invariant=inv "$spec"
+          fi
+        done
+      elif [[ "${CI:-}" == "true" ]]; then
+        echo "Quality gate error: quint is required in CI for formal specification verification." >&2
+        exit 1
+      else
+        echo "Quality gate warning: quint not installed; skipping local formal spec checks." >&2
+      fi
     fi
     if [[ -x "$ROOT_DIR/.agents/scripts/health_metrics.sh" ]]; then
       "$ROOT_DIR/.agents/scripts/health_metrics.sh"

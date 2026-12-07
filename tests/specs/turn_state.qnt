@@ -42,16 +42,15 @@ module turn_state {
     stale_applied' = stale_applied,
   }
 
-  action arrive_stale_completion = all {
+  action arrive_completion = all {
     active_gen > 0,
-    nondet stale_g = 0.to(active_gen - 1).oneOf()
+    nondet incoming_g = 0.to(active_gen).oneOf()
     all {
-      stale_g != active_gen,
-      stale_applied' = false,
-      phase' = phase,
+      phase' = if (incoming_g == active_gen) "Idle" else phase,
+      has_pending' = if (incoming_g == active_gen and pending_gen == incoming_g) false else has_pending,
+      stale_applied' = if (incoming_g == active_gen) (stale_applied or (incoming_g != active_gen)) else stale_applied,
       active_gen' = active_gen,
       pending_gen' = pending_gen,
-      has_pending' = has_pending,
     }
   }
 
@@ -68,7 +67,7 @@ module turn_state {
     submit_turn,
     start_respawn,
     finish_pending_current,
-    arrive_stale_completion,
+    arrive_completion,
     complete_turn,
   }
 

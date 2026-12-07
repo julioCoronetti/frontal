@@ -69,4 +69,5 @@ module opencode_dekker {
 
   val no_lost_interrupt =
     (spawner_pc == 2 and interrupter_pc == 2) implies child_killed
+  val inv = no_lost_interrupt
 }
