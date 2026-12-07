@@ -71,17 +71,13 @@ pub(super) fn load_hydration_data_with_conn(
     let backend = resolve_backend_from_conn(conn, conv_id);
     let ext = BackendRegistry::load_external_hydration(backend, conv_id, true);
 
-    let stored_messages = if ext.blocks.is_empty() {
-        let local_messages = conn
-            .and_then(|c| messages::conversation_messages_from_conn(c, conv_id).ok())
-            .unwrap_or_default();
-        if ext.messages.len() > local_messages.len() {
-            ext.messages
-        } else {
-            local_messages
-        }
+    let local_messages = conn
+        .and_then(|c| messages::conversation_messages_from_conn(c, conv_id).ok())
+        .unwrap_or_default();
+    let stored_messages = if ext.blocks.is_empty() && ext.messages.len() > local_messages.len() {
+        ext.messages
     } else {
-        Vec::new()
+        local_messages
     };
 
     let is_custom_title = conn

@@ -130,10 +130,15 @@ impl BackendAdapter for AgyAdapter {
                         accumulated: f.accumulated,
                         steps: f.steps,
                         turns: f.turns,
-                        duration_millis: l.duration_millis,
+                        duration_millis: f.duration_millis.or(l.duration_millis),
                         context_window: l.context_window,
                         model: f.model.or(l.model),
                     });
+                }
+                backfill_usage(&mut l.last, f.last);
+                backfill_usage(&mut l.accumulated, f.accumulated);
+                if l.duration_millis.is_none() {
+                    l.duration_millis = f.duration_millis;
                 }
                 if l.model
                     .as_deref()
@@ -226,5 +231,24 @@ impl BackendAdapter for AgyAdapter {
         tx: StdSender<(u64, StatsState)>,
     ) {
         let _ = tx.send((req_id, StatsState::Unavailable("Unsupported".to_string())));
+    }
+}
+
+fn backfill_usage(target: &mut crate::protocol::TokenUsage, fallback: crate::protocol::TokenUsage) {
+    if target.effective_total() == 0 && fallback.effective_total() > 0 {
+        *target = fallback;
+        return;
+    }
+    if target.input_tokens == 0 {
+        target.input_tokens = fallback.input_tokens;
+    }
+    if target.output_tokens == 0 {
+        target.output_tokens = fallback.output_tokens;
+    }
+    if target.thinking_tokens == 0 {
+        target.thinking_tokens = fallback.thinking_tokens;
+    }
+    if target.cache_read_tokens == 0 {
+        target.cache_read_tokens = fallback.cache_read_tokens;
     }
 }

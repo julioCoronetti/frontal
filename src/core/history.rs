@@ -76,5 +76,9 @@ pub enum TranscriptBlock {
         args: Option<String>,
         output: Option<String>,
     },
-    AssistantMessage(String),
+    AssistantMessage {
+        content: String,
+        model: Option<String>,
+        output_tokens: Option<u64>,
+    },
 }

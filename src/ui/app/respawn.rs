@@ -429,41 +429,30 @@ impl App {
                     if let Some(window) = snapshot.context_window {
                         self.tabs[tab_idx].context_window_hint = Some(window);
                     }
-                    if let Some(model) = snapshot.model.filter(|model| !model.trim().is_empty()) {
-                        self.tabs[tab_idx].served_model = Some(model);
+                    if let Some(model) = snapshot
+                        .model
+                        .as_deref()
+                        .filter(|model| !model.trim().is_empty())
+                    {
+                        self.tabs[tab_idx].served_model = Some(model.to_string());
                     }
                 }
-                let has_meta = self.tabs[tab_idx]
-                    .cache
-                    .blocks()
-                    .iter()
-                    .rev()
-                    .find(|block| matches!(block.kind, crate::ui::cache::BlockKind::Assistant))
-                    .map(|block| block.turn_meta.is_some())
-                    .unwrap_or(false);
-                if !has_meta && (snapshot.turns > 0 || snapshot.last.output_tokens > 0) {
-                    let tab_meta = self
-                        .session_manager
-                        .get_metadata(&self.tabs[tab_idx].session_id);
-                    let mode = tab_meta
-                        .and_then(|m| m.mode.clone())
-                        .unwrap_or_else(|| self.user_config.mode.clone());
-                    let model = fallback_model.unwrap_or_else(|| {
-                        tab_meta
-                            .and_then(|m| m.model.clone())
-                            .unwrap_or_else(|| self.user_config.model.clone())
-                    });
-                    let meta = crate::ui::cache::TurnMeta {
-                        mode,
-                        model,
-                        duration_seconds: snapshot
-                            .duration_millis
-                            .map(|millis| millis as f64 / 1000.0),
-                        output_tokens: (snapshot.last.output_tokens > 0)
-                            .then_some(snapshot.last.output_tokens),
-                    };
-                    self.tabs[tab_idx].cache.set_last_assistant_turn_meta(meta);
-                }
+                let tab_meta = self
+                    .session_manager
+                    .get_metadata(&self.tabs[tab_idx].session_id);
+                let mode = tab_meta
+                    .and_then(|m| m.mode.clone())
+                    .unwrap_or_else(|| self.user_config.mode.clone());
+                let default_model = tab_meta
+                    .and_then(|m| m.model.clone())
+                    .unwrap_or_else(|| self.user_config.model.clone());
+                crate::ui::history::backfill_last_assistant_turn_meta(
+                    &mut self.tabs[tab_idx].cache,
+                    &snapshot,
+                    fallback_model,
+                    &mode,
+                    &default_model,
+                );
             }
         } else if is_different_conv {
             self.tabs[tab_idx].cache.clear();

@@ -114,6 +114,8 @@ fn parse_transcript_inner<R: BufRead>(
     let mut latest_model: Option<String> = None;
     let mut step_usages: Vec<TokenUsage> = Vec::new();
     let mut step_indices: HashMap<u64, usize> = HashMap::new();
+    let mut turn_step_outputs: HashMap<u64, u64> = HashMap::new();
+    let mut turn_unindexed_output: u64 = 0;
 
     for line in reader.lines().map_while(Result::ok) {
         let trimmed = line.trim();
@@ -131,6 +133,8 @@ fn parse_transcript_inner<R: BufRead>(
                     in_turn = true;
                 }
                 if collect_blocks {
+                    turn_step_outputs.clear();
+                    turn_unindexed_output = 0;
                     for p in pending_tools.drain(..) {
                         blocks.push(TranscriptBlock::ToolCall {
                             step_index: p.step_index,
@@ -148,18 +152,18 @@ fn parse_transcript_inner<R: BufRead>(
                 }
             }
             Some("PLANNER_RESPONSE") => {
+                if let Some(raw_model) = entry.model.as_deref() {
+                    let clean = crate::config::sanitize_model_id(raw_model);
+                    if !clean.is_empty() {
+                        latest_model = Some(clean);
+                    }
+                }
                 if collect_telemetry {
                     if in_turn {
                         turns = turns.saturating_add(1);
                         in_turn = false;
                     } else if turns == 0 {
                         turns = 1;
-                    }
-                    if let Some(raw_model) = entry.model.as_deref() {
-                        let clean = crate::config::sanitize_model_id(raw_model);
-                        if !clean.is_empty() {
-                            latest_model = Some(clean);
-                        }
                     }
                     let input = entry.input_tokens.unwrap_or(0);
                     let output = entry.output_tokens.unwrap_or(0);
@@ -185,6 +189,14 @@ fn parse_transcript_inner<R: BufRead>(
                     }
                 }
                 if collect_blocks {
+                    let out = entry.output_tokens.unwrap_or(0);
+                    if out > 0 {
+                        if let Some(idx) = entry.step_index {
+                            turn_step_outputs.insert(idx, out);
+                        } else {
+                            turn_unindexed_output = turn_unindexed_output.saturating_add(out);
+                        }
+                    }
                     if let Some(thought) = entry.thinking {
                         let t_trimmed = thought.trim();
                         if !t_trimmed.is_empty() {
@@ -212,7 +224,15 @@ fn parse_transcript_inner<R: BufRead>(
                                     output: None,
                                 });
                             }
-                            blocks.push(TranscriptBlock::AssistantMessage(c_trimmed.to_string()));
+                            let turn_output = turn_step_outputs
+                                .values()
+                                .copied()
+                                .fold(turn_unindexed_output, u64::saturating_add);
+                            blocks.push(TranscriptBlock::AssistantMessage {
+                                content: c_trimmed.to_string(),
+                                model: latest_model.clone(),
+                                output_tokens: (turn_output > 0).then_some(turn_output),
+                            });
                         }
                     }
                 }
