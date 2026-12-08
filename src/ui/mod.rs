@@ -1,5 +1,6 @@
 pub mod app;
 pub mod autocomplete;
+mod bg_events;
 pub mod cache;
 pub mod commands_registry;
 pub mod editor;
@@ -23,6 +24,7 @@ use tokio::time::{interval, MissedTickBehavior};
 
 use crate::infra::backends::BackendRegistry;
 use crate::ui::app::{App, AppAction};
+use crate::ui::bg_events::{discard_bg_event, send_bg_or_discard, BgEvent};
 use crate::ui::terminal::TerminalGuard;
 
 pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
@@ -248,6 +250,23 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                                     .await;
                                 });
                             }
+                            AppAction::CompactSession => {
+                                if let Some((plan, io_input)) = app.prepare_compact() {
+                                    let tx = bg_tx.clone();
+                                    bg_tasks.spawn(async move {
+                                        let outcome = Box::new(app::run_respawn_io(io_input).await);
+                                        send_bg_or_discard(
+                                            &tx,
+                                            BgEvent::RespawnFinished {
+                                                plan: Box::new(plan),
+                                                outcome,
+                                                follow_up_prompt: None,
+                                            },
+                                        )
+                                        .await;
+                                    });
+                                }
+                            }
                             AppAction::Quit => {
                                 break;
                             }
@@ -346,33 +365,6 @@ async fn drain_bg_tasks(bg_tasks: &mut tokio::task::JoinSet<()>, wait: Duration)
     }
 }
 
-enum BgEvent {
-    NewTabSpawned {
-        res: Result<
-            (
-                crate::protocol::SessionId,
-                crate::infra::session::SessionHandle,
-            ),
-            crate::transport::EngineError,
-        >,
-    },
-    TabResetSpawned {
-        pending: Box<app::PendingTabReset>,
-        res: Result<
-            (
-                crate::protocol::SessionId,
-                crate::infra::session::SessionHandle,
-            ),
-            crate::transport::EngineError,
-        >,
-    },
-    RespawnFinished {
-        plan: Box<app::RespawnPlan>,
-        outcome: Box<app::RespawnIoResult>,
-        follow_up_prompt: Option<crate::protocol::PromptPayload>,
-    },
-}
-
 fn handle_bg_event(app: &mut App, event: BgEvent) {
     match event {
         BgEvent::NewTabSpawned { res } => match res {
@@ -451,33 +443,6 @@ fn take_pending_osc52_bytes(
     let (seq, text) = pending.take()?;
     (seq >= clipboard.last_applied_seq())
         .then(|| clipboard::SystemClipboard::format_osc52(&text).into_bytes())
-}
-
-async fn send_bg_or_discard(tx: &tokio::sync::mpsc::Sender<BgEvent>, event: BgEvent) {
-    if let Err(err) = tx.send(event).await {
-        discard_bg_event(err.0).await;
-    }
-}
-
-async fn discard_bg_event(event: BgEvent) {
-    let maybe_handle = match event {
-        BgEvent::NewTabSpawned { res: Ok((_, h)) } => Some(h),
-        BgEvent::TabResetSpawned {
-            res: Ok((_, h)), ..
-        } => Some(h),
-        BgEvent::RespawnFinished { outcome, .. } => match outcome.spawned {
-            Some(Ok((_, h))) => Some(h),
-            _ => None,
-        },
-        _ => None,
-    };
-    if let Some(handle) = maybe_handle {
-        let _ = crate::infra::session::SessionManager::shutdown_handle(
-            handle,
-            Duration::from_millis(500),
-        )
-        .await;
-    }
 }
 
 fn resolve_clipboard_paste(
