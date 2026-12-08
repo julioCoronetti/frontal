@@ -75,3 +75,93 @@ jobs:
 
       - name: Canonical Quality Gate
         run: ATOMIC_OVERRIDE=1 .agents/skills/frontal-quality-gate/scripts/quality_gate.sh --full
+
+  kani:
+    name: Kani Formal Proofs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo & Kani
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: kani
+
+      - name: Cache Kani Setup
+        uses: actions/cache@v4
+        with:
+          path: ~/.kani
+          key: kani-setup-${{ runner.os }}-v1
+
+      - name: Install Kani Verifier
+        run: |
+          if ! command -v cargo-kani >/dev/null 2>&1; then
+            cargo install --locked kani-verifier
+          fi
+          if [ ! -d "$HOME/.kani" ]; then
+            cargo kani setup
+          fi
+
+      - name: Run Kani Proofs
+        run: cargo kani
+
+  fuzz:
+    name: Fuzz Smoke (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - fuzz_acp_parser
+          - fuzz_opencode_parser
+          - fuzz_agy_parser
+          - fuzz_markdown_cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust Nightly Toolchain
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f57
+        with:
+          tool: cargo-fuzz
+
+      - name: Cache Fuzz Build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tests/fuzz
+          key: fuzz-${{ matrix.target }}
+
+      - name: Run Fuzz Target (20s smoke)
+        run: cargo +nightly fuzz run --fuzz-dir tests/fuzz ${{ matrix.target }} -- -max_total_time=20
+
+  mutants:
+    name: Mutation Testing (PR Diff)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-mutants & cargo-nextest
+        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f57
+        with:
+          tool: cargo-mutants,cargo-nextest
+
+      - name: Cache Cargo Build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: mutants
+
+      - name: Run cargo-mutants on PR Diff
+        run: |
+          git diff "origin/${{ github.base_ref }}...HEAD" > pr.diff
+          cargo mutants --config tests/mutants.toml --test-tool nextest --in-diff pr.diff --jobs 2
