@@ -100,6 +100,15 @@
       "source": "src/ui/commands_registry.rs"
     },
     {
+      "id": "compact_session",
+      "slash": "/compact",
+      "alias": null,
+      "shortcut": "/compact",
+      "in_palette": true,
+      "allows_args": false,
+      "source": "src/ui/commands_registry.rs"
+    },
+    {
       "id": "quit",
       "slash": "/quit",
       "alias": "/exit",
