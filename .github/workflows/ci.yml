@@ -126,7 +126,7 @@ jobs:
         uses: dtolnay/rust-toolchain@nightly
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f57
+        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
         with:
           tool: cargo-fuzz
 
@@ -152,7 +152,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install cargo-mutants & cargo-nextest
-        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f57
+        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
         with:
           tool: cargo-mutants,cargo-nextest
 
