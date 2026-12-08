@@ -51,6 +51,19 @@ impl BackendAdapter for OpenCodeAdapter {
         ))))
     }
 
+    async fn compact_session(
+        &self,
+        _config: &EngineConfig,
+        _conversation_id: &str,
+    ) -> Result<String, String> {
+        match BackendKind::OpenCode.descriptor().compact_policy {
+            crate::core::backend::CompactPolicy::AutoManaged(notice) => Err(notice.to_string()),
+            crate::core::backend::CompactPolicy::ManualRespawn => {
+                Err(String::from("OpenCode manual compaction is unavailable."))
+            }
+        }
+    }
+
     fn external_title(&self, conv_id: &str) -> Option<(String, TitleSource)> {
         opencode::query_opencode_title(conv_id).map(|t| (t, TitleSource::Semantic))
     }
