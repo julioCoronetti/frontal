@@ -137,7 +137,7 @@ jobs:
           key: fuzz-${{ matrix.target }}
 
       - name: Run Fuzz Target (20s smoke)
-        run: cargo +nightly fuzz run --fuzz-dir tests/fuzz ${{ matrix.target }} -- -max_total_time=20
+        run: cargo +nightly fuzz run --target x86_64-unknown-linux-gnu --fuzz-dir tests/fuzz ${{ matrix.target }} -- -max_total_time=20
 
   mutants:
     name: Mutation Testing (PR Diff)
