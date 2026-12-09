@@ -215,15 +215,51 @@ impl BackendRegistry {
     }
 
     pub fn load_combined_model_catalog() -> ModelCatalog {
+        Self::load_combined_model_catalog_detailed().unwrap_or_default()
+    }
+
+    pub fn load_combined_model_catalog_detailed() -> Result<ModelCatalog, String> {
         let mut combined = ModelCatalog::default();
+        let mut last_err: Option<String> = None;
         for &kind in BackendKind::ALL {
-            let catalog = match kind {
-                BackendKind::Agy => agy::AgyAdapter.load_model_catalog(),
-                BackendKind::OpenCode => opencode::OpenCodeAdapter.load_model_catalog(),
+            let result = match kind {
+                BackendKind::Agy => Ok(agy::AgyAdapter.load_model_catalog()),
+                BackendKind::OpenCode => crate::infra::model_catalog::load_default_detailed(),
             };
-            combined.merge(catalog);
+            match result {
+                Ok(catalog) => combined.merge(catalog),
+                Err(err) => last_err = Some(err),
+            }
         }
-        combined
+        if combined.is_empty() {
+            if let Some(err) = last_err {
+                return Err(err);
+            }
+        }
+        Ok(combined)
+    }
+
+    pub fn spawn_model_catalog_load(tx: mpsc::Sender<Result<ModelCatalog, String>>) {
+        tokio::spawn(async move {
+            let mut last_result = Err(String::from("catalog load failed"));
+            for attempt in 0..3 {
+                let result =
+                    tokio::task::spawn_blocking(Self::load_combined_model_catalog_detailed)
+                        .await
+                        .unwrap_or_else(|err| Err(format!("catalog task failed: {err}")));
+                if let Ok(ref catalog) = result {
+                    if !catalog.is_empty() {
+                        let _ = tx.send(result).await;
+                        return;
+                    }
+                }
+                last_result = result;
+                if attempt < 2 {
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                }
+            }
+            let _ = tx.send(last_result).await;
+        });
     }
 
     pub async fn spawn_engine(

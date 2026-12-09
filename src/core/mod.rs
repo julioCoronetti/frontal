@@ -1,5 +1,6 @@
 pub mod backend;
 pub mod config;
+pub mod gzip;
 pub mod history;
 pub mod media;
 pub mod model_catalog;
