@@ -77,6 +77,7 @@ impl App {
         }
         self.modals.push(Modal::ModelEffort(modal));
         self.request_model_discovery_if_incomplete();
+        self.request_model_catalog_retry_if_needed();
         self.dirty = true;
     }
 

@@ -222,15 +222,35 @@ impl BackendRegistry {
     }
 
     pub fn load_combined_model_catalog() -> ModelCatalog {
+        Self::load_combined_model_catalog_detailed().unwrap_or_default()
+    }
+
+    pub fn load_combined_model_catalog_detailed() -> Result<ModelCatalog, String> {
         let mut combined = ModelCatalog::default();
+        let mut last_err: Option<String> = None;
         for &kind in BackendKind::ALL {
-            let catalog = match kind {
-                BackendKind::Agy => agy::AgyAdapter.load_model_catalog(),
-                BackendKind::OpenCode => opencode::OpenCodeAdapter.load_model_catalog(),
+            let result = match kind {
+                BackendKind::Agy => Ok(agy::AgyAdapter.load_model_catalog()),
+                BackendKind::OpenCode => crate::infra::model_catalog::load_default_detailed(),
             };
-            combined.merge(catalog);
+            match result {
+                Ok(catalog) => combined.merge(catalog),
+                Err(err) => last_err = Some(err),
+            }
         }
-        combined
+        if combined.is_empty() {
+            if let Some(err) = last_err {
+                return Err(err);
+            }
+        }
+        Ok(combined)
+    }
+
+    pub fn spawn_model_catalog_load(tx: mpsc::Sender<Result<ModelCatalog, String>>) {
+        crate::infra::model_catalog::spawn_catalog_loader(
+            Self::load_combined_model_catalog_detailed,
+            tx,
+        );
     }
 
     pub async fn spawn_engine(
