@@ -217,6 +217,7 @@ impl App {
             inherited_prev_effort,
             user_fallback_model,
             user_config_effort: self.user_config.effort.clone(),
+            pre_spawn_compact: None,
         };
         (plan, io_input)
     }
@@ -360,15 +361,7 @@ impl App {
         );
 
         self.sync_session_to_history(&new_id);
-        self.tabs[tab_idx].status_text = if all_warnings.is_empty() {
-            format!("Respawned session: {}", new_id)
-        } else {
-            format!(
-                "Respawned session: {} ({})",
-                new_id,
-                all_warnings.join("; ")
-            )
-        };
+        self.apply_compact_result(tab_idx, outcome.compact_result, &new_id, &all_warnings);
         self.dirty = true;
         Ok(Some(new_id))
     }

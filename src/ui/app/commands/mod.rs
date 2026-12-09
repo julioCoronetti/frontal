@@ -105,6 +105,7 @@ impl App {
                 self.open_usage_modal();
                 Some(None)
             }
+            "compact_session" => self.request_compact_session(),
             "select_model" => {
                 self.open_model_modal(arg);
                 Some(None)
