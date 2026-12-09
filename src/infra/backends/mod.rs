@@ -247,26 +247,10 @@ impl BackendRegistry {
     }
 
     pub fn spawn_model_catalog_load(tx: mpsc::Sender<Result<ModelCatalog, String>>) {
-        tokio::spawn(async move {
-            let mut last_result = Err(String::from("catalog load failed"));
-            for attempt in 0..3 {
-                let result =
-                    tokio::task::spawn_blocking(Self::load_combined_model_catalog_detailed)
-                        .await
-                        .unwrap_or_else(|err| Err(format!("catalog task failed: {err}")));
-                if let Ok(ref catalog) = result {
-                    if !catalog.is_empty() {
-                        let _ = tx.send(result).await;
-                        return;
-                    }
-                }
-                last_result = result;
-                if attempt < 2 {
-                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                }
-            }
-            let _ = tx.send(last_result).await;
-        });
+        crate::infra::model_catalog::spawn_catalog_loader(
+            Self::load_combined_model_catalog_detailed,
+            tx,
+        );
     }
 
     pub async fn spawn_engine(

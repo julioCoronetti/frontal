@@ -37,6 +37,31 @@ pub fn load_from_path(path: &Path) -> Option<ModelCatalog> {
     load_from_path_detailed(path).ok()
 }
 
+pub fn spawn_catalog_loader(
+    loader: fn() -> Result<ModelCatalog, String>,
+    tx: tokio::sync::mpsc::Sender<Result<ModelCatalog, String>>,
+) {
+    tokio::spawn(async move {
+        let mut last_result = Err(String::from("catalog load failed"));
+        for attempt in 0..3 {
+            let result = tokio::task::spawn_blocking(loader)
+                .await
+                .unwrap_or_else(|err| Err(format!("catalog task failed: {err}")));
+            if let Ok(ref catalog) = result {
+                if !catalog.is_empty() {
+                    let _ = tx.send(result).await;
+                    return;
+                }
+            }
+            last_result = result;
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        }
+        let _ = tx.send(last_result).await;
+    });
+}
+
 pub fn load_from_path_detailed(path: &Path) -> Result<ModelCatalog, String> {
     if !path.is_file() {
         return Err(format!(
