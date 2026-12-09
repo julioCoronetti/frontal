@@ -1,4 +1,5 @@
 mod commands;
+mod compact;
 mod events;
 mod render;
 mod respawn;
@@ -60,6 +61,7 @@ pub enum AppAction {
         effort: Option<String>,
         mode: Option<String>,
     },
+    CompactSession,
 }
 
 pub struct App {

@@ -57,6 +57,20 @@ impl BackendAdapter for AgyAdapter {
         )))
     }
 
+    async fn compact_session(
+        &self,
+        config: &EngineConfig,
+        conversation_id: &str,
+    ) -> Result<String, String> {
+        super::compact::run_agy_compact(
+            &config.agy_bin,
+            config.cwd.as_deref(),
+            conversation_id,
+            super::compact::DEFAULT_COMPACT_TIMEOUT,
+        )
+        .await
+    }
+
     fn external_title(&self, conv_id: &str) -> Option<(String, TitleSource)> {
         agent::default_agent_db_path()
             .and_then(|path| query_agent_conversation_title_with_source_at(&path, conv_id))

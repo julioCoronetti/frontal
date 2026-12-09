@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod agy;
+pub mod compact;
 pub mod opencode;
 pub mod opencode_store;
 pub mod transcript;
@@ -65,6 +66,12 @@ pub trait BackendAdapter: Sync {
         config: EngineConfig,
         tx: mpsc::Sender<SessionEnvelope>,
     ) -> impl Future<Output = Result<FrontalEngine, EngineError>> + Send;
+
+    fn compact_session(
+        &self,
+        config: &EngineConfig,
+        conversation_id: &str,
+    ) -> impl Future<Output = Result<String, String>> + Send;
 
     fn external_title(&self, conv_id: &str) -> Option<(String, TitleSource)>;
 
@@ -473,6 +480,25 @@ impl BackendRegistry {
             BackendKind::Agy => agy::AgyAdapter.fetch_stats_async(service, req_id, tx),
             BackendKind::OpenCode => {
                 opencode::OpenCodeAdapter.fetch_stats_async(service, req_id, tx)
+            }
+        }
+    }
+
+    pub async fn compact_session(
+        kind: BackendKind,
+        config: &EngineConfig,
+        conversation_id: &str,
+    ) -> Result<String, String> {
+        match kind {
+            BackendKind::Agy => {
+                agy::AgyAdapter
+                    .compact_session(config, conversation_id)
+                    .await
+            }
+            BackendKind::OpenCode => {
+                opencode::OpenCodeAdapter
+                    .compact_session(config, conversation_id)
+                    .await
             }
         }
     }

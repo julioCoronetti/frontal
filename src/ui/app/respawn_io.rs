@@ -20,6 +20,7 @@ pub(crate) struct RespawnIoInput {
     pub inherited_prev_effort: Option<String>,
     pub user_fallback_model: Option<String>,
     pub user_config_effort: String,
+    pub pre_spawn_compact: Option<String>,
 }
 
 pub(crate) struct RespawnIoResult {
@@ -28,6 +29,7 @@ pub(crate) struct RespawnIoResult {
     pub final_effort: Option<String>,
     pub final_mode: Option<String>,
     pub spawned: Option<Result<(SessionId, SessionHandle), EngineError>>,
+    pub compact_result: Option<Result<String, String>>,
     pub warnings: Vec<String>,
 }
 
@@ -115,6 +117,25 @@ pub(crate) async fn run_respawn_io(input: RespawnIoInput) -> RespawnIoResult {
         }
     }
 
+    let compact_result = if let Some(ref conv_id) = input.pre_spawn_compact {
+        if let Some(ref cfg) = input.engine_config {
+            Some(
+                crate::infra::backends::BackendRegistry::compact_session(
+                    input.target_backend,
+                    cfg,
+                    conv_id,
+                )
+                .await,
+            )
+        } else {
+            Some(Err(String::from(
+                "Compaction is unavailable in replay mode.",
+            )))
+        }
+    } else {
+        None
+    };
+
     let hydrated_session = if input.should_hydrate {
         if let Some(cid_clone) = input.final_conv_id {
             let client = input.hydration_client;
@@ -161,6 +182,7 @@ pub(crate) async fn run_respawn_io(input: RespawnIoInput) -> RespawnIoResult {
         final_effort,
         final_mode,
         spawned,
+        compact_result,
         warnings,
     }
 }
