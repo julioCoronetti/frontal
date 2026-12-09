@@ -81,6 +81,9 @@ pub struct App {
     pub(crate) backend_models_discovered: std::collections::BTreeSet<crate::config::BackendKind>,
     pub(crate) model_discovery_retry_pending: bool,
     pub model_catalog: crate::model_catalog::ModelCatalog,
+    pub model_catalog_error: Option<String>,
+    pub(crate) model_catalog_retry_pending: bool,
+    pub(crate) model_catalog_in_flight: bool,
     pub user_config: crate::config::UserConfig,
     pub sidebar_visible: bool,
     pub viewport_bounds: (u16, u16, u16, u16),
@@ -162,6 +165,9 @@ impl App {
             backend_models_discovered: std::collections::BTreeSet::new(),
             model_discovery_retry_pending: false,
             model_catalog: crate::model_catalog::ModelCatalog::default(),
+            model_catalog_error: None,
+            model_catalog_retry_pending: false,
+            model_catalog_in_flight: false,
             user_config,
             sidebar_visible: true,
             viewport_bounds: (0, 0, 80, 20),
@@ -213,6 +219,9 @@ impl App {
             backend_models_discovered: std::collections::BTreeSet::new(),
             model_discovery_retry_pending: false,
             model_catalog: crate::model_catalog::ModelCatalog::default(),
+            model_catalog_error: None,
+            model_catalog_retry_pending: false,
+            model_catalog_in_flight: false,
             user_config: crate::config::UserConfig::new_isolated(),
             sidebar_visible: true,
             viewport_bounds: (0, 0, 80, 20),
@@ -271,9 +280,19 @@ impl App {
     }
 
     pub fn active_model_spec(&self) -> crate::model_spec::ModelSpec {
-        let tab = self.active_tab();
+        self.model_spec_for_tab(self.active_tab_index)
+    }
+
+    pub fn model_spec_for_tab(&self, tab_idx: usize) -> crate::model_spec::ModelSpec {
+        let Some(tab) = self.tabs.get(tab_idx) else {
+            return crate::model_spec::ModelSpec::default();
+        };
         let served = tab.served_model.as_deref().unwrap_or("");
-        let active = self.active_model_name();
+        let active = self
+            .session_manager
+            .get_metadata(&tab.session_id)
+            .and_then(|meta| meta.model.clone())
+            .unwrap_or_else(|| self.user_config.model.clone());
         crate::model_spec::ModelSpec::resolve_with_catalog(
             &[served, active.as_str()],
             tab.context_window_hint,
@@ -283,8 +302,53 @@ impl App {
     }
 
     pub fn set_model_catalog(&mut self, catalog: crate::model_catalog::ModelCatalog) {
+        self.model_catalog_in_flight = false;
         self.model_catalog = catalog;
+        if !self.model_catalog.is_empty() {
+            self.model_catalog_error = None;
+        }
         self.dirty = true;
+    }
+
+    pub fn set_model_catalog_result(
+        &mut self,
+        result: Result<crate::model_catalog::ModelCatalog, String>,
+    ) {
+        self.model_catalog_in_flight = false;
+        match result {
+            Ok(catalog) if !catalog.is_empty() => {
+                self.model_catalog = catalog;
+                self.model_catalog_error = None;
+            }
+            Ok(_) => {}
+            Err(err) => {
+                self.model_catalog_error = Some(err.clone());
+                if self.active_model_spec().usable().is_none() {
+                    self.active_tab_mut().status_text = format!("Catalog unavailable: {err}");
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub fn request_model_catalog_retry_if_needed(&mut self) {
+        if self.model_catalog.is_empty()
+            && !self.model_catalog_in_flight
+            && self.active_model_spec().usable().is_none()
+        {
+            self.model_catalog_retry_pending = true;
+        }
+    }
+
+    pub fn take_model_catalog_retry(&mut self) -> bool {
+        if !std::mem::take(&mut self.model_catalog_retry_pending) {
+            return false;
+        }
+        if !self.model_catalog.is_empty() || self.model_catalog_in_flight {
+            return false;
+        }
+        self.model_catalog_in_flight = true;
+        true
     }
 
     pub fn set_backend_models(

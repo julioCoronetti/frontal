@@ -39,14 +39,8 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
     BackendRegistry::spawn_model_discovery(engine_config, backend_models_tx.clone());
 
     let (catalog_tx, mut catalog_rx) = tokio::sync::mpsc::channel(1);
-    tokio::spawn(async move {
-        let catalog = tokio::task::spawn_blocking(
-            crate::infra::backends::BackendRegistry::load_combined_model_catalog,
-        )
-        .await
-        .unwrap_or_default();
-        let _ = catalog_tx.send(catalog).await;
-    });
+    app.model_catalog_in_flight = true;
+    BackendRegistry::spawn_model_catalog_load(catalog_tx.clone());
 
     let (paste_tx, mut paste_rx) = tokio::sync::mpsc::channel(8);
     let (bg_tx, mut bg_rx) = tokio::sync::mpsc::channel::<BgEvent>(16);
@@ -67,8 +61,8 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
             Some((backend, models)) = backend_models_rx.recv() => {
                 app.set_backend_models(backend, models);
             }
-            Some(catalog) = catalog_rx.recv() => {
-                app.set_model_catalog(catalog);
+            Some(catalog_res) = catalog_rx.recv() => {
+                app.set_model_catalog_result(catalog_res);
             }
             Some((token, paste_res)) = paste_rx.recv() => {
                 app.apply_paste_outcome(token, paste_res);
@@ -260,12 +254,18 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                         let tx = backend_models_tx.clone();
                         BackendRegistry::spawn_model_discovery_for(&retry, cfg, tx);
                     }
+                    if app.take_model_catalog_retry() {
+                        BackendRegistry::spawn_model_catalog_load(catalog_tx.clone());
+                    }
                 }
             }
             maybe_envelope = app.session_manager.recv() => {
                 if let Some(envelope) = maybe_envelope {
                     app.handle_engine_envelope(envelope);
                     app.flush_pending_engine_prompts();
+                    if app.take_model_catalog_retry() {
+                        BackendRegistry::spawn_model_catalog_load(catalog_tx.clone());
+                    }
                 }
             }
             _ = ticker.tick() => {

@@ -186,6 +186,7 @@ impl App {
         if is_different_conv {
             self.tabs[tab_idx].queued_prompts.clear();
         }
+        self.request_model_catalog_retry_if_needed();
         self.tabs[tab_idx].pending_spawn_op = Some(token);
         let plan = RespawnPlan {
             token,

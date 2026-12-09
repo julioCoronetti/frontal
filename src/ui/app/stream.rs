@@ -256,6 +256,12 @@ impl App {
                     .get_metadata(&self.tabs[tab_idx].session_id)
                     .and_then(|meta| meta.model.clone())
             });
+            let resolved_window = self.tabs[tab_idx]
+                .context_window_hint
+                .or_else(|| self.model_spec_for_tab(tab_idx).usable());
+            if resolved_window.is_none() {
+                self.request_model_catalog_retry_if_needed();
+            }
             let snapshot = crate::infra::history::TelemetrySnapshot {
                 last: last_usage.unwrap_or_default(),
                 accumulated: self.tabs[tab_idx].accumulated_usage,
@@ -264,7 +270,7 @@ impl App {
                 duration_millis: self.tabs[tab_idx]
                     .last_turn_duration_seconds
                     .map(|seconds| (seconds * 1000.0).round() as u64),
-                context_window: self.tabs[tab_idx].context_window_hint,
+                context_window: resolved_window,
                 model: model.filter(|model| !model.trim().is_empty()),
             };
             self.history.record_telemetry(&conversation_id, snapshot);
