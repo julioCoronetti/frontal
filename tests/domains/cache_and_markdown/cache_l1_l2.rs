@@ -1,5 +1,5 @@
 use frontal::protocol::{MediaItem, PromptPayload, StepState};
-use frontal::ui::cache::{BlockKind, RenderCache};
+use frontal::ui::cache::{BlockKind, RenderCache, TurnMeta};
 use frontal::ui::theme::{
     ACCENT_HIGHLIGHT, ACCENT_PRIMARY, ACCENT_RUBY, BG_USER_CONTAINER, BORDER_SUBTLE, TEXT_MUTED,
     TEXT_PRIMARY,
@@ -88,6 +88,81 @@ fn test_consolidate_active_turn_fallback_response() {
         .flat_map(|l| l.spans.iter().map(|s| s.content.as_ref()))
         .collect();
     assert!(text2.contains("actual response") && !text2.contains("fallback text"));
+}
+
+#[test]
+fn test_streaming_order_text_tool_text_stays_segmented_with_meta_at_end() {
+    let mut cache = RenderCache::new();
+    cache.push_user_message("prompt");
+    cache.append_streaming_delta(BlockKind::Assistant, "first text");
+    cache.upsert_tool_call(None, "read", StepState::Active, None, None);
+    cache.upsert_tool_call(None, "read", StepState::Done, None, Some("ok"));
+    cache.append_streaming_delta(BlockKind::Assistant, "second text");
+    cache.consolidate_active_turn_with_meta(
+        None,
+        Some(TurnMeta {
+            mode: "auto".to_string(),
+            model: "test-model".to_string(),
+            duration_seconds: Some(2.0),
+            output_tokens: Some(20),
+        }),
+    );
+
+    let contents: Vec<&str> = cache
+        .blocks()
+        .iter()
+        .map(|block| block.content.as_str())
+        .collect();
+    assert_eq!(contents, vec!["prompt", "first text", "ok", "second text"]);
+    assert!(cache.blocks()[1].turn_meta.is_none());
+    assert!(cache.blocks()[2].turn_meta.is_none());
+    assert!(cache.blocks()[3].turn_meta.is_some());
+
+    cache.ensure_visual_lines(80);
+    let text: String = cache
+        .visible_slice(0, 50)
+        .iter()
+        .flat_map(|line| line.spans.iter().map(|s| s.content.as_ref()))
+        .collect();
+    let first = text.find("first text").expect("first text rendered");
+    let tool = text.find("read").expect("tool rendered");
+    let second = text.find("second text").expect("second text rendered");
+    let meta = text.find("tok/s").expect("turn meta rendered");
+    assert!(first < tool && tool < second && second < meta);
+}
+
+#[test]
+fn test_streaming_order_turn_ending_in_tool_puts_meta_after_tool() {
+    let mut cache = RenderCache::new();
+    cache.push_user_message("prompt");
+    cache.append_streaming_delta(BlockKind::Assistant, "only text");
+    cache.upsert_tool_call(None, "shell", StepState::Done, None, Some("done-output"));
+    cache.consolidate_active_turn_with_meta(
+        None,
+        Some(TurnMeta {
+            mode: "auto".to_string(),
+            model: "test-model".to_string(),
+            duration_seconds: Some(4.0),
+            output_tokens: Some(40),
+        }),
+    );
+
+    let last = cache.blocks().last().expect("last block");
+    assert_eq!(last.kind, BlockKind::Assistant);
+    assert!(last.turn_meta.is_some());
+    assert!(cache.blocks()[1].turn_meta.is_none());
+    assert!(cache.blocks()[2].turn_meta.is_none());
+
+    cache.ensure_visual_lines(80);
+    let text: String = cache
+        .visible_slice(0, 50)
+        .iter()
+        .flat_map(|line| line.spans.iter().map(|s| s.content.as_ref()))
+        .collect();
+    let only = text.find("only text").expect("assistant text rendered");
+    let tool = text.find("shell").expect("tool rendered");
+    let meta = text.find("tok/s").expect("turn meta rendered");
+    assert!(only < tool && tool < meta);
 }
 
 #[test]
