@@ -44,7 +44,7 @@
 - `src/ui/viewport.rs`
 - `src/ui/app/`: `commands/mod.rs`, `commands/modals.rs`, `commands/resume.rs`, `compact.rs`, `events/keyboard.rs`, `events/mod.rs`, `events/mouse.rs`, `mod.rs`, `render/chrome.rs`, `render/input.rs`, `render/mod.rs`, `render/panes.rs`, `render/welcome.rs`, `respawn.rs`, `respawn_io.rs`, `respawn_tests.rs`, `stream.rs`, `tabs.rs`
 - `src/ui/cache/`: `format.rs`, `mod.rs`, `slice.rs`, `streaming.rs`, `user_format.rs`
-- `src/ui/editor/`: `mod.rs`, `mutations.rs`, `navigation.rs`
+- `src/ui/editor/`: `mod.rs`, `mutations.rs`, `navigation.rs`, `wrap.rs`
 - `src/ui/markdown/`: `mod.rs`, `normalize.rs`, `parse.rs`, `render.rs`, `wrap.rs`
 - `src/ui/modal/`: `commands.rs`, `danger.rs`, `mod.rs`, `model_effort/mod.rs`, `model_effort/providers.rs`, `model_effort/render.rs`, `select/mod.rs`, `select/render.rs`, `usage/fetch.rs`, `usage/input.rs`, `usage/mod.rs`, `usage/opencode_api.rs`, `usage/render.rs`, `usage/stats.rs`, `usage/stats_render.rs`
 

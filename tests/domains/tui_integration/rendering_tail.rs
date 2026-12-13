@@ -26,3 +26,41 @@ fn test_markdown_output_rendering_no_backticks_and_nested_indent() {
         .iter()
         .any(|c| c.bg == BG_SIDEBAR && c.fg == ACCENT_HIGHLIGHT));
 }
+
+#[test]
+fn test_tui_editor_and_user_message_render_word_aware_wrap() {
+    let (mut app, _) = test_app();
+    app.active_tab_mut()
+        .cache
+        .push_user_message("tudo funcionando perfeitamente [Image 1]");
+    app.active_tab_mut().editor.insert_str("tudo funcionando ");
+    app.active_tab_mut()
+        .editor
+        .insert_media_attachment("image/png".to_string(), "/tmp/test.png".to_string());
+
+    let mut terminal = Terminal::new(TestBackend::new(26, 20)).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+    let buf = terminal.backend().buffer();
+    let mut rows = Vec::new();
+    for y in 0..buf.area.height {
+        let mut line = String::new();
+        for x in 0..buf.area.width {
+            line.push_str(buf[(x, y)].symbol());
+        }
+        rows.push(line);
+    }
+
+    let funcionando_rows = rows.iter().filter(|r| r.contains("funcionando")).count();
+    assert!(
+        funcionando_rows >= 2,
+        "expected 'funcionando' intact in both user message and editor, rows: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("[Image 1]")),
+        "expected intact '[Image 1]' in user message, rows: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("[Image #1]")),
+        "expected intact '[Image #1]' in editor, rows: {rows:?}"
+    );
+}
