@@ -157,60 +157,71 @@ pub fn render_segments_to_lines_from(
                     .len()
                     .max(rows.iter().map(|r| r.len()).max().unwrap_or(0));
                 if col_count > 0 {
-                    let col_widths = compute_table_col_widths(headers, rows, col_count, width);
                     let border_style = Style::default().fg(TEXT_MUTED);
                     let header_style = Style::default()
                         .fg(ACCENT_HIGHLIGHT)
                         .add_modifier(Modifier::BOLD);
-
-                    output_lines.push(build_table_border_line(
-                        &col_widths,
-                        "┌",
-                        "┬",
-                        "┐",
-                        border_style,
-                    ));
-                    if !headers.is_empty() {
-                        output_lines.extend(build_table_row_lines(
+                    if let Some(col_widths) =
+                        compute_table_col_widths(headers, rows, col_count, width)
+                    {
+                        output_lines.push(build_table_border_line(
+                            &col_widths,
+                            "┌",
+                            "┬",
+                            "┐",
+                            border_style,
+                        ));
+                        if !headers.is_empty() {
+                            output_lines.extend(build_table_row_lines(
+                                headers,
+                                &col_widths,
+                                border_style,
+                                Some(header_style),
+                            ));
+                            if !rows.is_empty() {
+                                output_lines.push(build_table_border_line(
+                                    &col_widths,
+                                    "├",
+                                    "┼",
+                                    "┤",
+                                    border_style,
+                                ));
+                            }
+                        }
+                        for (r_idx, row) in rows.iter().enumerate() {
+                            output_lines.extend(build_table_row_lines(
+                                row,
+                                &col_widths,
+                                border_style,
+                                None,
+                            ));
+                            if r_idx + 1 < rows.len() {
+                                output_lines.push(build_table_border_line(
+                                    &col_widths,
+                                    "├",
+                                    "┼",
+                                    "┤",
+                                    border_style,
+                                ));
+                            }
+                        }
+                        output_lines.push(build_table_border_line(
+                            &col_widths,
+                            "└",
+                            "┴",
+                            "┘",
+                            border_style,
+                        ));
+                    } else {
+                        output_lines.extend(render_table_vertical_fallback(
                             headers,
-                            &col_widths,
+                            rows,
+                            col_count,
+                            width,
                             border_style,
-                            Some(header_style),
+                            header_style,
                         ));
-                        if !rows.is_empty() {
-                            output_lines.push(build_table_border_line(
-                                &col_widths,
-                                "├",
-                                "┼",
-                                "┤",
-                                border_style,
-                            ));
-                        }
                     }
-                    for (r_idx, row) in rows.iter().enumerate() {
-                        output_lines.extend(build_table_row_lines(
-                            row,
-                            &col_widths,
-                            border_style,
-                            None,
-                        ));
-                        if r_idx + 1 < rows.len() {
-                            output_lines.push(build_table_border_line(
-                                &col_widths,
-                                "├",
-                                "┼",
-                                "┤",
-                                border_style,
-                            ));
-                        }
-                    }
-                    output_lines.push(build_table_border_line(
-                        &col_widths,
-                        "└",
-                        "┴",
-                        "┘",
-                        border_style,
-                    ));
                 }
             }
             MarkdownSegment::Rule => {
@@ -226,56 +237,86 @@ pub fn render_segments_to_lines_from(
     output_lines
 }
 
+fn cell_longest_word(cell: &[Span<'static>]) -> usize {
+    let mut best = 0usize;
+    let mut cur = 0usize;
+    for sp in cell {
+        for ch in sp.content.chars() {
+            if ch.is_whitespace() {
+                best = best.max(cur);
+                cur = 0;
+            } else {
+                cur += 1;
+            }
+        }
+    }
+    best.max(cur)
+}
+
 fn compute_table_col_widths(
     headers: &[Vec<Span<'static>>],
     rows: &[Vec<Vec<Span<'static>>>],
     col_count: usize,
     width: usize,
-) -> Vec<usize> {
-    let mut col_widths = vec![4usize; col_count];
+) -> Option<Vec<usize>> {
+    let mut natural = vec![4usize; col_count];
+    let mut word_floors = vec![3usize; col_count];
     for (i, h) in headers.iter().enumerate().take(col_count) {
         let len: usize = h.iter().map(|s| s.content.chars().count()).sum();
-        col_widths[i] = col_widths[i].max(len + 2);
+        natural[i] = natural[i].max(len + 2);
+        word_floors[i] = word_floors[i].max(cell_longest_word(h) + 2);
     }
     for row in rows {
         for (i, cell) in row.iter().enumerate().take(col_count) {
             let len: usize = cell.iter().map(|s| s.content.chars().count()).sum();
-            col_widths[i] = col_widths[i].max(len + 2);
+            natural[i] = natural[i].max(len + 2);
+            word_floors[i] = word_floors[i].max(cell_longest_word(cell) + 2);
         }
+    }
+    for i in 0..col_count {
+        word_floors[i] = word_floors[i].min(natural[i]);
     }
 
     let avail = width.saturating_sub(col_count + 1);
-    if avail == 0 {
-        return vec![0; col_count];
+    let floor_sum: usize = word_floors.iter().sum();
+    if avail == 0 || avail < floor_sum {
+        return None;
     }
 
-    let sum_w: usize = col_widths.iter().sum();
+    let sum_w: usize = natural.iter().sum();
     let target_avail = ((avail * 85) / 100).max(col_count.min(avail));
 
     if sum_w > avail {
-        let min_w = if avail >= col_count * 3 {
-            3
-        } else if avail >= col_count * 2 {
-            2
-        } else {
-            usize::from(avail >= col_count)
-        };
-        for w in col_widths.iter_mut() {
-            *w = ((*w * avail) / sum_w).max(min_w);
-        }
-        while col_widths.iter().sum::<usize>() > avail {
-            if let Some(widest) = col_widths.iter_mut().filter(|w| **w > min_w).max() {
-                *widest -= 1;
-            } else if let Some(widest) = col_widths.iter_mut().filter(|w| **w > 0).max() {
-                *widest -= 1;
-            } else {
-                break;
+        let mut col_widths = word_floors;
+        let extra = avail - floor_sum;
+        let needs: Vec<usize> = (0..col_count)
+            .map(|i| natural[i].saturating_sub(col_widths[i]))
+            .collect();
+        let total_need: usize = needs.iter().sum();
+        if total_need > 0 && extra > 0 {
+            for i in 0..col_count {
+                let add = ((needs[i] * extra) / total_need).min(needs[i]);
+                col_widths[i] += add;
+            }
+            let mut remaining = avail.saturating_sub(col_widths.iter().sum::<usize>());
+            while remaining > 0 {
+                let best_col = (0..col_count)
+                    .filter(|&i| col_widths[i] < natural[i])
+                    .max_by_key(|&i| natural[i] - col_widths[i]);
+                match best_col {
+                    Some(i) => {
+                        col_widths[i] += 1;
+                        remaining -= 1;
+                    }
+                    None => break,
+                }
             }
         }
+        Some(col_widths)
     } else if sum_w < target_avail && sum_w > 0 {
-        let orig = col_widths.clone();
+        let mut col_widths = natural.clone();
         for (i, w) in col_widths.iter_mut().enumerate() {
-            *w = ((orig[i] * target_avail) / sum_w).max(orig[i]);
+            *w = ((natural[i] * target_avail) / sum_w).max(natural[i]);
         }
         let mut cur_sum: usize = col_widths.iter().sum();
         let mut idx = 0;
@@ -284,9 +325,63 @@ fn compute_table_col_widths(
             cur_sum += 1;
             idx += 1;
         }
+        Some(col_widths)
+    } else {
+        Some(natural)
+    }
+}
+
+fn render_table_vertical_fallback(
+    headers: &[Vec<Span<'static>>],
+    rows: &[Vec<Vec<Span<'static>>>],
+    col_count: usize,
+    width: usize,
+    border_style: Style,
+    header_style: Style,
+) -> Vec<Line<'static>> {
+    let target_w = width.max(1);
+    let cont_prefix: Vec<Span<'static>> = if target_w > 6 {
+        vec![Span::raw("  ")]
+    } else {
+        Vec::new()
+    };
+    let mut out = Vec::new();
+    if rows.is_empty() {
+        for h in headers.iter().take(col_count) {
+            let styled: Vec<Span<'static>> = h
+                .iter()
+                .map(|sp| Span::styled(sp.content.clone(), sp.style.patch(header_style)))
+                .collect();
+            out.extend(wrap_styled_spans(&styled, target_w, &[], &cont_prefix));
+        }
+        return out;
     }
 
-    col_widths
+    let rule = "─".repeat(target_w.clamp(1, 24));
+    for (r_idx, row) in rows.iter().enumerate() {
+        for i in 0..col_count {
+            let mut spans = Vec::new();
+            if let Some(h) = headers.get(i) {
+                if !h.is_empty() {
+                    for sp in h {
+                        spans.push(Span::styled(
+                            sp.content.clone(),
+                            sp.style.patch(header_style),
+                        ));
+                    }
+                    spans.push(Span::styled(": ", border_style));
+                }
+            }
+            if let Some(cell) = row.get(i) {
+                spans.extend(cell.iter().cloned());
+            }
+            out.extend(wrap_styled_spans(&spans, target_w, &[], &cont_prefix));
+        }
+        if r_idx + 1 < rows.len() {
+            out.push(Line::from(vec![Span::styled(rule.clone(), border_style)]));
+        }
+    }
+    out
 }
 
 fn build_table_border_line(
