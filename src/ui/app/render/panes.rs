@@ -7,7 +7,75 @@ use ratatui::Frame;
 use crate::core::model_spec::{format_compact_tokens, ContextSemaphore};
 use crate::ui::app::render::semaphore_color;
 use crate::ui::app::App;
+use crate::ui::tab::{TabState, TurnState};
 use crate::ui::theme::{ACCENT_PRIMARY, BG_SIDEBAR, TEXT_INTERRUPT_HINT, TEXT_MUTED, TEXT_PRIMARY};
+
+fn active_turn_label(tab: &TabState) -> String {
+    if matches!(tab.turn_state, TurnState::Interrupting) {
+        return String::from("Interrupting...");
+    }
+    let st = tab.status_text.trim();
+    if !st.is_empty()
+        && st != "Ready"
+        && st != "Waiting for response..."
+        && !st.starts_with("Conversation:")
+    {
+        st.to_string()
+    } else {
+        String::from("Thinking...")
+    }
+}
+
+fn build_turn_indicator_line(
+    status_margin: &'static str,
+    spinner_char: &str,
+    label: &str,
+    armed_interrupt: bool,
+    avail_width: usize,
+) -> Line<'static> {
+    let mut spans = Vec::new();
+    if !status_margin.is_empty() {
+        spans.push(Span::raw(status_margin));
+    }
+    spans.push(Span::styled(
+        format!("{} ", spinner_char),
+        Style::default()
+            .fg(ACCENT_PRIMARY)
+            .add_modifier(Modifier::BOLD),
+    ));
+    let label_style = Style::default().fg(TEXT_PRIMARY);
+    if armed_interrupt {
+        let label_w = label.chars().count();
+        let full_min_w = status_margin.chars().count() + 2 + label_w + 2 + 22;
+        if avail_width >= full_min_w {
+            spans.push(Span::styled(label.to_string(), label_style));
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(
+                "esc again to interrupt",
+                Style::default()
+                    .fg(TEXT_INTERRUPT_HINT)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        } else if avail_width >= 26 {
+            spans.push(Span::styled(
+                "esc again to interrupt",
+                Style::default()
+                    .fg(TEXT_INTERRUPT_HINT)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        } else {
+            spans.push(Span::styled(
+                "esc×2",
+                Style::default()
+                    .fg(TEXT_INTERRUPT_HINT)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
+    } else {
+        spans.push(Span::styled(label.to_string(), label_style));
+    }
+    Line::from(spans)
+}
 
 impl App {
     pub(crate) fn render_chat(
@@ -24,7 +92,12 @@ impl App {
             let total_lines = tab.cache.ensure_visual_lines(chat_area.width);
             let queued_count = tab.queued_prompts.len();
             let armed_interrupt = tab.is_interrupt_armed();
-            let show_turn_indicator = tab.is_waiting_for_response() || armed_interrupt;
+            let show_turn_indicator = tab.is_turn_active() || armed_interrupt;
+            let turn_label = if show_turn_indicator {
+                active_turn_label(tab)
+            } else {
+                String::new()
+            };
             let total_with_spinner = total_lines
                 + if show_turn_indicator { 1 } else { 0 }
                 + if queued_count > 0 { 1 } else { 0 };
@@ -34,62 +107,22 @@ impl App {
             let offset = tab.viewport.effective_offset();
             let visible_end = offset.saturating_add(chat_area.height as usize);
             let mut next_footer_abs = total_lines;
+            let mut pin_turn_indicator = false;
 
             let status_margin = if chat_area.width > 4 { "  " } else { "" };
             if show_turn_indicator {
                 let spinner_abs = next_footer_abs;
                 next_footer_abs += 1;
                 if spinner_abs >= offset && spinner_abs < visible_end {
-                    let mut spans = Vec::new();
-                    if !status_margin.is_empty() {
-                        spans.push(Span::raw(status_margin));
-                    }
-                    spans.push(Span::styled(
-                        format!("{} ", spinner_char),
-                        Style::default()
-                            .fg(ACCENT_PRIMARY)
-                            .add_modifier(Modifier::BOLD),
+                    visible_lines.push(build_turn_indicator_line(
+                        status_margin,
+                        spinner_char,
+                        &turn_label,
+                        armed_interrupt,
+                        chat_area.width as usize,
                     ));
-                    if armed_interrupt {
-                        let width = chat_area.width as usize;
-                        if width >= 39 {
-                            spans.push(Span::styled(
-                                "Thinking...",
-                                Style::default()
-                                    .fg(TEXT_MUTED)
-                                    .add_modifier(Modifier::ITALIC),
-                            ));
-                            spans.push(Span::raw("  "));
-                            spans.push(Span::styled(
-                                "esc again to interrupt",
-                                Style::default()
-                                    .fg(TEXT_INTERRUPT_HINT)
-                                    .add_modifier(Modifier::BOLD),
-                            ));
-                        } else if width >= 26 {
-                            spans.push(Span::styled(
-                                "esc again to interrupt",
-                                Style::default()
-                                    .fg(TEXT_INTERRUPT_HINT)
-                                    .add_modifier(Modifier::BOLD),
-                            ));
-                        } else {
-                            spans.push(Span::styled(
-                                "esc×2",
-                                Style::default()
-                                    .fg(TEXT_INTERRUPT_HINT)
-                                    .add_modifier(Modifier::BOLD),
-                            ));
-                        }
-                    } else {
-                        spans.push(Span::styled(
-                            "Thinking...",
-                            Style::default()
-                                .fg(TEXT_MUTED)
-                                .add_modifier(Modifier::ITALIC),
-                        ));
-                    }
-                    visible_lines.push(Line::from(spans));
+                } else if spinner_abs >= visible_end {
+                    pin_turn_indicator = true;
                 }
             }
 
@@ -115,10 +148,39 @@ impl App {
             let viewport_widget = Paragraph::new(visible_lines);
             frame.render_widget(viewport_widget, chat_area);
 
-            if !self.active_tab().viewport.is_anchored()
+            let show_scroll_pill = !self.active_tab().viewport.is_anchored()
                 && self.active_tab().viewport.total_lines()
-                    > self.active_tab().viewport.viewport_height()
-            {
+                    > self.active_tab().viewport.viewport_height();
+
+            if pin_turn_indicator && chat_area.height > 0 {
+                let scroll_pill_w = if show_scroll_pill {
+                    20u16.min(chat_area.width).saturating_add(2)
+                } else {
+                    0
+                };
+                let avail_w = chat_area.width.saturating_sub(scroll_pill_w);
+                if avail_w >= 6 {
+                    let pin_rect = Rect {
+                        x: chat_area.x,
+                        y: chat_area
+                            .y
+                            .saturating_add(chat_area.height.saturating_sub(1)),
+                        width: avail_w,
+                        height: 1,
+                    };
+                    let pin_line = build_turn_indicator_line(
+                        status_margin,
+                        spinner_char,
+                        &turn_label,
+                        armed_interrupt,
+                        avail_w as usize,
+                    );
+                    frame.render_widget(Clear, pin_rect);
+                    frame.render_widget(Paragraph::new(pin_line), pin_rect);
+                }
+            }
+
+            if show_scroll_pill {
                 let indicator_w = 20u16.min(chat_area.width);
                 let indicator_rect = Rect {
                     x: chat_area
