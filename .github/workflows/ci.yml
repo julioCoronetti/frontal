@@ -62,6 +62,12 @@ jobs:
         with:
           tool: cargo-deny@0.22.3
 
+      - name: Cache Quint Evaluator
+        uses: actions/cache@v4
+        with:
+          path: ~/.quint
+          key: quint-evaluator-${{ runner.os }}-0.35.0-v1
+
       - name: Install Quint
         run: npm install -g @informalsystems/quint@0.35.0
 
@@ -74,6 +80,8 @@ jobs:
           cargo check --locked --all-targets --quiet
 
       - name: Canonical Quality Gate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ATOMIC_OVERRIDE=1 .agents/skills/frontal-quality-gate/scripts/quality_gate.sh --full
 
   kani:
