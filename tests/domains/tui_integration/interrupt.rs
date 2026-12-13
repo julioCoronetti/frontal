@@ -180,3 +180,86 @@ fn test_thinking_line_renders_interrupt_hint_and_width_fallbacks() {
     let (_, text_narrow) = render_app(&mut app, 22, 24);
     assert!(text_narrow.contains("esc×2"));
 }
+
+#[test]
+fn test_turn_indicator_stays_visible_high_contrast_and_spaced_from_input() {
+    let (mut app, _) = test_app();
+    for i in 0..30 {
+        app.active_tab_mut()
+            .cache
+            .push_user_message(&format!("message line {i}"));
+    }
+    app.active_tab_mut().cache.consolidate_active_turn(None);
+    app.active_tab_mut()
+        .transition_turn(frontal::ui::tab::TurnEvent::Submit);
+    app.active_tab_mut().status_text = String::from("Thinking...");
+
+    let (term_sub, text_sub) = render_app(&mut app, 80, 24);
+    assert!(text_sub.contains("Thinking..."));
+    let buf = term_sub.backend().buffer();
+    let mut thinking_y = None;
+    let mut input_top_y = None;
+    for y in 0..buf.area.height {
+        let row: String = (0..buf.area.width)
+            .map(|x| buf.cell((x, y)).unwrap().symbol())
+            .collect();
+        if row.contains("Thinking...") {
+            thinking_y = Some(y);
+        }
+        if row.contains('┌') && row.contains('┐') {
+            input_top_y = Some(y);
+        }
+    }
+    let ty = thinking_y.expect("expected Thinking... row");
+    let iy = input_top_y.expect("expected input top border row");
+    assert!(
+        iy >= ty + 2,
+        "expected at least 1 blank row between Thinking (y={ty}) and input border (y={iy})"
+    );
+    let gap_row: String = (0..buf.area.width)
+        .map(|x| buf.cell((x, iy - 1)).unwrap().symbol())
+        .collect();
+    assert!(
+        gap_row.trim().is_empty(),
+        "expected blank gap row above input border, got: {gap_row:?}"
+    );
+    let has_high_contrast = (0..buf.area.width).any(|x| {
+        let cell = buf.cell((x, ty)).unwrap();
+        cell.symbol() == "T"
+            && cell.fg == frontal::ui::theme::TEXT_PRIMARY
+            && !cell.modifier.contains(ratatui::style::Modifier::ITALIC)
+    });
+    assert!(has_high_contrast);
+
+    app.active_tab_mut()
+        .transition_turn(frontal::ui::tab::TurnEvent::StreamActivity);
+    app.active_tab_mut().status_text = String::from("Streaming...");
+    let (_, text_stream) = render_app(&mut app, 80, 24);
+    assert!(text_stream.contains("Streaming..."));
+
+    app.active_tab_mut().status_text = String::from("Tool: run_command");
+    let (_, text_tool) = render_app(&mut app, 80, 24);
+    assert!(text_tool.contains("Tool: run_command"));
+
+    app.active_tab_mut().viewport.scroll_up(10);
+    let (_, text_scrolled) = render_app(&mut app, 80, 24);
+    assert!(text_scrolled.contains("Tool: run_command"));
+    assert!(text_scrolled.contains("Scroll to bottom"));
+
+    app.active_tab_mut()
+        .transition_turn(frontal::ui::tab::TurnEvent::InterruptRequested);
+    let (_, text_interrupt) = render_app(&mut app, 80, 24);
+    assert!(text_interrupt.contains("Interrupting..."));
+
+    for (w, h) in [(80, 8), (80, 10), (120, 10), (120, 12), (40, 8)] {
+        let _ = render_app(&mut app, w, h);
+    }
+
+    app.active_tab_mut()
+        .transition_turn(frontal::ui::tab::TurnEvent::TurnCompleted);
+    app.active_tab_mut().status_text = String::from("Ready");
+    let (_, text_idle) = render_app(&mut app, 80, 24);
+    assert!(!text_idle.contains("Thinking..."));
+    assert!(!text_idle.contains("Streaming..."));
+    assert!(!text_idle.contains("Interrupting..."));
+}

@@ -91,13 +91,22 @@ impl App {
             let input_lines =
                 (self.active_tab().editor.cached_visual_line_count(inner_w) as u16).clamp(1, 8);
             let bottom_height = input_lines + 3;
+            let chat_input_gap: u16 = if body_area.height >= bottom_height.saturating_add(4) {
+                1
+            } else {
+                0
+            };
             let body_chunks = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Min(3), Constraint::Length(bottom_height)])
+                .constraints([
+                    Constraint::Min(3),
+                    Constraint::Length(chat_input_gap),
+                    Constraint::Length(bottom_height),
+                ])
                 .split(body_area);
 
             let viewport_area = body_chunks[0];
-            let bottom_area = body_chunks[1];
+            let bottom_area = body_chunks[2];
 
             let input_height = (input_lines + 2).min(bottom_area.height);
             let input_area = Rect {

@@ -154,6 +154,10 @@ impl TabState {
         matches!(self.turn_state, TurnState::Submitting { .. })
     }
 
+    pub fn is_turn_active(&self) -> bool {
+        !matches!(self.turn_state, TurnState::Idle)
+    }
+
     pub fn transition_turn(&mut self, event: TurnEvent) {
         match event {
             TurnEvent::Submit => {
