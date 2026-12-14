@@ -34,10 +34,9 @@ fn test_table_cell_wrapping_and_wrap_styled_spans_edge_cases() {
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();
-    let nw = narrow_text[0].chars().count();
-    assert!(nw <= 5);
+    assert!(!narrow_text.is_empty());
     for l in &narrow_text {
-        assert_eq!(l.chars().count(), nw);
+        assert!(l.chars().count() <= 5);
     }
 
     let nl_wrapped = wrap_styled_spans(
@@ -262,4 +261,59 @@ fn test_editor_word_aware_wrap_and_cursor_parity() {
     assert_eq!(media_ed.cached_visual_cursor_position(15), (1, 10));
     media_ed.move_left();
     assert_eq!(media_ed.cached_visual_cursor_position(15), (1, 0));
+}
+
+#[test]
+fn test_table_word_floor_allocation_and_vertical_fallback() {
+    let md = "| Opção | Escopo | Descrição |\n|---|---|---|\n| word-aware | compartilhado | Mantém wrap_user_body sem quebrar palavras no meio |\n| mínimo | isolado | Garante legibilidade em larguras médias |\n";
+    let mut hl = Vec::new();
+
+    let medium_lines = render_markdown_to_lines(md, 60, true, &mut hl);
+    let medium_text: Vec<String> = medium_lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert!(medium_text[0].starts_with('┌') && medium_text[0].ends_with('┐'));
+    assert!(medium_text.iter().all(|l| l.chars().count() <= 60));
+    for word in [
+        "word-aware",
+        "compartilhado",
+        "wrap_user_body",
+        "mínimo",
+        "legibilidade",
+    ] {
+        assert!(
+            medium_text.iter().any(|l| l.contains(word)),
+            "expected '{word}' intact in medium grid, got: {medium_text:?}"
+        );
+    }
+
+    let narrow_lines = render_markdown_to_lines(md, 28, true, &mut hl);
+    let narrow_text: Vec<String> = narrow_lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert!(!narrow_text[0].starts_with('┌'));
+    assert!(narrow_text.iter().all(|l| l.chars().count() <= 28));
+    for expected in [
+        "Opção:",
+        "Escopo:",
+        "Descrição:",
+        "word-aware",
+        "compartilhado",
+        "wrap_user_body",
+        "mínimo",
+    ] {
+        assert!(
+            narrow_text.iter().any(|l| l.contains(expected)),
+            "expected '{expected}' intact in vertical fallback, got: {narrow_text:?}"
+        );
+    }
+
+    let tiny_lines = render_markdown_to_lines(md, 10, true, &mut hl);
+    assert!(!tiny_lines.is_empty());
+    for l in &tiny_lines {
+        let len: usize = l.spans.iter().map(|s| s.content.chars().count()).sum();
+        assert!(len <= 10);
+    }
 }
