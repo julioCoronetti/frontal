@@ -368,7 +368,7 @@ impl PromptHistory {
     }
 
     pub fn flush(&self) {
-        let _ = self.flush_with_timeout(Duration::from_millis(2000));
+        let _ = self.flush_with_timeout(Duration::from_secs(5));
     }
 
     pub fn flush_with_timeout(&self, timeout: Duration) -> bool {
