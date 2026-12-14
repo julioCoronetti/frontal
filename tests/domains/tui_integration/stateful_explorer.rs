@@ -45,6 +45,8 @@ enum UiAction {
     StreamTool(usize),
     TurnComplete,
     Resize(u16, u16),
+    RunHelpCommand,
+    RunCompactCommand,
 }
 
 fn generate_actions(seed: u64, len: usize) -> Vec<UiAction> {
@@ -53,7 +55,7 @@ fn generate_actions(seed: u64, len: usize) -> Vec<UiAction> {
     let sizes = [(24, 10), (48, 16), (80, 24), (120, 36), (160, 48)];
     let mut actions = Vec::with_capacity(len);
     for _ in 0..len {
-        let action = match rng.gen_range(15) {
+        let action = match rng.gen_range(17) {
             0 => UiAction::TypeChar(alphabet[rng.gen_range(alphabet.len())]),
             1 => UiAction::Backspace,
             2 => UiAction::Newline,
@@ -68,6 +70,8 @@ fn generate_actions(seed: u64, len: usize) -> Vec<UiAction> {
             11 => UiAction::StreamThought,
             12 => UiAction::StreamTool(rng.gen_range(3)),
             13 => UiAction::TurnComplete,
+            14 => UiAction::RunHelpCommand,
+            15 => UiAction::RunCompactCommand,
             _ => {
                 let (w, h) = sizes[rng.gen_range(sizes.len())];
                 UiAction::Resize(w, h)
@@ -104,15 +108,15 @@ fn check_sequence(actions: &[UiAction]) -> Result<(), String> {
     let mut width = 80u16;
     let mut height = 24u16;
     let delta_jsons = [
-        r#"{"type":"step_update","step_type":"response","state":"running","content":"Hello **world**\n"}"#,
-        r#"{"type":"step_update","step_type":"response","state":"running","content":"```rust\nfn main() {}\n```\n"}"#,
-        r#"{"type":"step_update","step_type":"response","state":"running","content":"- item 1\n- item 2\n"}"#,
-        r#"{"type":"step_update","step_type":"response","state":"running","content":"Unicode: café 🚀\n"}"#,
+        r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"Hello **world**\n"}}"#,
+        r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"```rust\nfn main() {}\n```\n"}}"#,
+        r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"- item 1\n- item 2\n"}}"#,
+        r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":4,"state":"ACTIVE","step_type":"agent_response","text_delta":"Unicode: café 🚀\n"}}"#,
     ];
     let tool_jsons = [
-        r#"{"type":"step_update","step_type":"tool_call","state":"running","tool":{"name":"read_file_0","parameters":{"path":"src/main.rs"}}}"#,
-        r#"{"type":"step_update","step_type":"tool_call","state":"completed","tool":{"name":"read_file_1","output":"ok"}}"#,
-        r#"{"type":"step_update","step_type":"tool_call","state":"running","tool":{"name":"read_file_2"}}"#,
+        r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":5,"state":"ACTIVE","step_type":"tool","tool_name":"read_file_0","tool_info":{"name":"read_file_0","parameters":{"path":"src/main.rs"}}}}"#,
+        r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":6,"state":"DONE","step_type":"tool","tool_name":"read_file_1","tool_info":{"name":"read_file_1","output":"ok"}}}"#,
+        r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":7,"state":"ACTIVE","step_type":"tool","tool_name":"read_file_2","tool_info":{"name":"read_file_2"}}}"#,
     ];
 
     for (step, action) in actions.iter().enumerate() {
@@ -140,7 +144,7 @@ fn check_sequence(actions: &[UiAction]) -> Result<(), String> {
                 dispatch_json_stream(
                     &mut app,
                     &session_id,
-                    r#"{"type":"step_update","step_type":"thought","state":"running","content":"thinking..."}"#,
+                    r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":8,"state":"ACTIVE","step_type":"thought","thought":"thinking..."}}"#,
                 );
             }
             UiAction::StreamTool(idx) => {
@@ -150,8 +154,22 @@ fn check_sequence(actions: &[UiAction]) -> Result<(), String> {
                 dispatch_json_stream(
                     &mut app,
                     &session_id,
-                    r#"{"type":"result","status":"success"}"#,
+                    r#"{"event":"result","result":{"conversation_id":"c1"}}"#,
                 );
+            }
+            UiAction::RunHelpCommand => {
+                if app.modals.is_empty() {
+                    app.active_tab_mut().editor.clear();
+                    app.active_tab_mut().editor.insert_str("/help");
+                    dispatch_key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+                }
+            }
+            UiAction::RunCompactCommand => {
+                if app.modals.is_empty() {
+                    app.active_tab_mut().editor.clear();
+                    app.active_tab_mut().editor.insert_str("/compact");
+                    dispatch_key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+                }
             }
             UiAction::Resize(w, h) => {
                 width = *w;
@@ -164,8 +182,40 @@ fn check_sequence(actions: &[UiAction]) -> Result<(), String> {
             }
         }
 
-        if step % 5 == 0 {
-            let _ = render_app(&mut app, width, height);
+        if step % 3 == 0 {
+            let (_term, rendered_text) = render_app(&mut app, width, height);
+            for forbidden in [
+                "Context sidebar shown",
+                "Context sidebar hidden",
+                "Selection copied to clipboard",
+                "Input cleared",
+                "Error: Frontal v",
+                "Error: OpenCode compacts",
+                "Error: Cannot compact",
+                "Error: No active conversation",
+            ] {
+                if rendered_text.contains(forbidden) {
+                    return Err(format!(
+                        "step {}: forbidden UI leak '{}' rendered on screen ({}x{})",
+                        step, forbidden, width, height
+                    ));
+                }
+            }
+        }
+
+        let inner_w = width.saturating_sub(4) as usize;
+        if inner_w > 0 {
+            let vlines = app.active_tab().editor.cached_visual_line_count(inner_w);
+            let (vrow, vcol) = app
+                .active_tab()
+                .editor
+                .cached_visual_cursor_position(inner_w);
+            if vlines == 0 || vrow >= vlines || vcol >= inner_w {
+                return Err(format!(
+                    "step {}: invalid editor visual cursor ({}, {}) for {} lines at width {}",
+                    step, vrow, vcol, vlines, inner_w
+                ));
+            }
         }
 
         if app.active_tab_index >= app.tab_count() {

@@ -67,12 +67,14 @@ fn test_compact_command_discovery_autocomplete_palette_and_help() {
         app.handle_terminal_event(press_key(KeyCode::Enter, KeyModifiers::NONE)),
         None
     );
-    assert!(app
-        .active_tab()
-        .cache
-        .blocks()
-        .iter()
-        .any(|b| b.content.contains("/compact")));
+    assert!(
+        app.active_tab()
+            .cache
+            .blocks()
+            .iter()
+            .any(|b| b.kind == frontal::ui::cache::BlockKind::Notice
+                && b.content.contains("/compact"))
+    );
 }
 
 #[test]
@@ -93,7 +95,24 @@ fn test_compact_command_opencode_displays_auto_managed_notice() {
         .cache
         .blocks()
         .iter()
-        .any(|b| b.content.contains(expected)));
+        .any(|b| b.kind == frontal::ui::cache::BlockKind::Notice && b.content.contains(expected)));
+    let total = app.active_tab_mut().cache.ensure_visual_lines(80);
+    let rendered: String = app
+        .active_tab()
+        .cache
+        .visible_slice(0, total)
+        .iter()
+        .map(|l| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("● Info: "));
+    assert!(rendered.contains("automatically"));
+    assert!(!rendered.contains("Error:"));
 }
 
 #[test]

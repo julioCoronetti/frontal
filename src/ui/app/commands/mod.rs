@@ -203,7 +203,7 @@ impl App {
                 let cmds = crate::ui::commands_registry::CommandRegistry::help_command_list();
                 let tab = self.active_tab_mut();
                 tab.cache.push_user_message("/help");
-                tab.cache.push_error(&format!(
+                tab.cache.push_notice(&format!(
                     "Frontal v{} - Available local commands: {}",
                     env!("CARGO_PKG_VERSION"),
                     cmds

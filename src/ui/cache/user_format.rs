@@ -1,7 +1,7 @@
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::ui::cache::format::sanitize_terminal_line;
+use crate::ui::cache::format::{sanitize_terminal_line, wrap_text_utf8};
 use crate::ui::cache::LineExtractMeta;
 use crate::ui::theme::{
     ACCENT_HIGHLIGHT, ACCENT_PRIMARY, ACCENT_RUBY, BG_USER_CONTAINER, TEXT_MUTED, TEXT_PRIMARY,
@@ -313,4 +313,61 @@ pub(crate) fn format_user_block_lines(
         text: String::new(),
     });
     (result, meta)
+}
+
+pub(crate) fn format_terminal_banner_lines(
+    content: &str,
+    width: u16,
+    margin: &str,
+    margin_cols: usize,
+    is_error: bool,
+) -> (Vec<Line<'static>>, Vec<LineExtractMeta>) {
+    let (first_prefix, first_cols, prefix_style, text_style) = if is_error {
+        (
+            "● Error: ",
+            9usize,
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            Style::default().fg(Color::LightRed),
+        )
+    } else {
+        (
+            "● Info: ",
+            8usize,
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+            Style::default().fg(TEXT_PRIMARY),
+        )
+    };
+    let mut result = Vec::new();
+    let mut extract_meta = Vec::new();
+    let wrapped = wrap_text_utf8(
+        content,
+        (width as usize).saturating_sub(first_cols + margin_cols),
+    );
+    for (i, row) in wrapped.into_iter().enumerate() {
+        let text = row.trim_end().to_string();
+        let (prefix, extra_cols) = if i == 0 {
+            (first_prefix, first_cols)
+        } else {
+            ("│ ", 2)
+        };
+        let mut spans = Vec::with_capacity(3);
+        if !margin.is_empty() {
+            spans.push(Span::raw(margin.to_string()));
+        }
+        spans.push(Span::styled(prefix.to_string(), prefix_style));
+        spans.push(Span::styled(row, text_style));
+        result.push(Line::from(spans));
+        extract_meta.push(LineExtractMeta::Text {
+            prefix_cols: margin_cols + extra_cols,
+            text,
+        });
+    }
+    result.push(Line::from(""));
+    extract_meta.push(LineExtractMeta::Text {
+        prefix_cols: 0,
+        text: String::new(),
+    });
+    (result, extract_meta)
 }

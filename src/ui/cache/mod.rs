@@ -32,6 +32,7 @@ pub enum BlockKind {
     Thought,
     Tool { name: String, state: StepState },
     Error,
+    Notice,
     Interrupted,
 }
 
@@ -389,6 +390,10 @@ impl RenderCache {
 
     pub fn push_error(&mut self, text: &str) -> u64 {
         self.push_terminal_notice(BlockKind::Error, text)
+    }
+
+    pub fn push_notice(&mut self, text: &str) -> u64 {
+        self.push_terminal_notice(BlockKind::Notice, text)
     }
 
     pub fn push_interrupted(&mut self) -> u64 {
