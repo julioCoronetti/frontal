@@ -319,10 +319,21 @@ impl App {
                 Span::styled(label, Style::default().fg(TEXT_MUTED)),
             ];
             if sem == ContextSemaphore::Red {
-                let hint = if footer_width >= 72 {
-                    " · run /compact"
-                } else {
-                    " · /compact"
+                let hint = match self.active_tab().backend.descriptor().compact_policy {
+                    crate::core::backend::CompactPolicy::ManualRespawn => {
+                        if footer_width >= 72 {
+                            " · run /compact"
+                        } else {
+                            " · /compact"
+                        }
+                    }
+                    crate::core::backend::CompactPolicy::AutoManaged(_) => {
+                        if footer_width >= 72 {
+                            " · auto-compact near"
+                        } else {
+                            " · auto-compact"
+                        }
+                    }
                 };
                 spans.push(Span::styled(
                     hint,

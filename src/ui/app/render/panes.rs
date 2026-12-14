@@ -4,6 +4,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 use ratatui::Frame;
 
+use crate::core::backend::CompactPolicy;
 use crate::core::model_spec::{format_compact_tokens, ContextSemaphore};
 use crate::ui::app::render::semaphore_color;
 use crate::ui::app::App;
@@ -15,10 +16,11 @@ fn active_turn_label(tab: &TabState) -> String {
         return String::from("Interrupting...");
     }
     let st = tab.status_text.trim();
-    if !st.is_empty()
-        && st != "Ready"
-        && st != "Waiting for response..."
-        && !st.starts_with("Conversation:")
+    if st == "Thinking..."
+        || st == "Streaming..."
+        || st == "Security confirmation required"
+        || st == "Compacting conversation context..."
+        || st.starts_with("Tool: ")
     {
         st.to_string()
     } else {
@@ -255,12 +257,11 @@ impl App {
                     Span::styled(summary, Style::default().fg(TEXT_MUTED).bg(BG_SIDEBAR)),
                 ]));
                 if sem == ContextSemaphore::Red {
-                    sb_lines.push(sidebar_line(
-                        "Run /compact",
-                        semaphore_color(sem),
-                        true,
-                        bar_style,
-                    ));
+                    let hint = match self.active_tab().backend.descriptor().compact_policy {
+                        CompactPolicy::ManualRespawn => "Run /compact",
+                        CompactPolicy::AutoManaged(_) => "Auto-compact near",
+                    };
+                    sb_lines.push(sidebar_line(hint, semaphore_color(sem), true, bar_style));
                 }
             }
             _ => sb_lines.push(sidebar_line("window unknown", TEXT_MUTED, false, bar_style)),

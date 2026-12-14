@@ -316,4 +316,15 @@ fn test_table_word_floor_allocation_and_vertical_fallback() {
         let len: usize = l.spans.iter().map(|s| s.content.chars().count()).sum();
         assert!(len <= 10);
     }
+
+    let url_md = "| Opção | Escopo | Link |\n|---|---|---|\n| word-aware | compartilhado | https://example.com/very/long/unbroken/path/exceeding/sixty/chars/index.html |\n";
+    let url_lines = render_markdown_to_lines(url_md, 80, true, &mut hl);
+    let url_text: Vec<String> = url_lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert!(url_text[0].starts_with('┌') && url_text[0].ends_with('┐'));
+    assert!(url_text.iter().all(|l| l.chars().count() <= 80));
+    assert!(url_text.iter().any(|l| l.contains("word-aware")));
+    assert!(url_text.iter().any(|l| l.contains("compartilhado")));
 }

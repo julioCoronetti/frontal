@@ -12,7 +12,7 @@ impl App {
             CompactPolicy::AutoManaged(notice) => {
                 let tab = self.active_tab_mut();
                 tab.cache.push_user_message("/compact");
-                tab.cache.push_error(notice);
+                tab.cache.push_notice(notice);
                 tab.status_text = notice.to_string();
                 self.dirty = true;
                 return Some(None);
@@ -24,7 +24,7 @@ impl App {
             let msg = "Cannot compact while a turn is active.";
             let tab = self.active_tab_mut();
             tab.cache.push_user_message("/compact");
-            tab.cache.push_error(msg);
+            tab.cache.push_notice(msg);
             tab.status_text = msg.to_string();
             self.dirty = true;
             return Some(None);
@@ -34,7 +34,7 @@ impl App {
             let msg = "Session operation already in progress.";
             let tab = self.active_tab_mut();
             tab.cache.push_user_message("/compact");
-            tab.cache.push_error(msg);
+            tab.cache.push_notice(msg);
             tab.status_text = msg.to_string();
             self.dirty = true;
             return Some(None);
@@ -53,7 +53,7 @@ impl App {
             let msg = "No active conversation to compact.";
             let tab = self.active_tab_mut();
             tab.cache.push_user_message("/compact");
-            tab.cache.push_error(msg);
+            tab.cache.push_notice(msg);
             tab.status_text = msg.to_string();
             self.dirty = true;
             return Some(None);
@@ -93,7 +93,7 @@ impl App {
     ) {
         match compact_result {
             Some(Ok(summary)) => {
-                self.tabs[tab_idx].cache.push_error(&summary);
+                self.tabs[tab_idx].cache.push_notice(&summary);
                 self.tabs[tab_idx].status_text = if all_warnings.is_empty() {
                     String::from("Context compacted")
                 } else {

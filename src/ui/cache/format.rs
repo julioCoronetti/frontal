@@ -5,7 +5,7 @@ use crate::protocol::StepState;
 use crate::ui::cache::streaming::{
     finalize_assistant_ast, render_assistant_streaming_lines, ParseMetrics,
 };
-use crate::ui::cache::user_format::format_user_block_lines;
+use crate::ui::cache::user_format::{format_terminal_banner_lines, format_user_block_lines};
 use crate::ui::cache::{BlockKind, CachedBlockLines, LineExtractMeta, MessageBlock, RenderCache};
 use crate::ui::markdown::render_segments_to_lines;
 use crate::ui::theme::{ACCENT_HIGHLIGHT, ACCENT_PRIMARY, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
@@ -445,35 +445,17 @@ impl RenderCache {
                 result.push(Line::from(""));
                 extract_meta.push(blank_meta());
             }
-            BlockKind::Error => {
-                let wrapped = wrap_text_utf8(
+            BlockKind::Error | BlockKind::Notice => {
+                let is_error = matches!(block.kind, BlockKind::Error);
+                let (lines, meta) = format_terminal_banner_lines(
                     &block.content,
-                    (width as usize).saturating_sub(9 + margin_cols),
+                    width,
+                    margin,
+                    margin_cols,
+                    is_error,
                 );
-                for (i, row) in wrapped.into_iter().enumerate() {
-                    let text = row.trim_end().to_string();
-                    let (prefix, extra_cols) = if i == 0 {
-                        ("● Error: ", 9)
-                    } else {
-                        ("│ ", 2)
-                    };
-                    result.push(with_left_margin(
-                        margin,
-                        vec![
-                            Span::styled(
-                                prefix.to_string(),
-                                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-                            ),
-                            Span::styled(row, Style::default().fg(Color::LightRed)),
-                        ],
-                    ));
-                    extract_meta.push(LineExtractMeta::Text {
-                        prefix_cols: margin_cols + extra_cols,
-                        text,
-                    });
-                }
-                result.push(Line::from(""));
-                extract_meta.push(blank_meta());
+                result.extend(lines);
+                extract_meta.extend(meta);
             }
             BlockKind::Interrupted => {
                 result.push(with_left_margin(

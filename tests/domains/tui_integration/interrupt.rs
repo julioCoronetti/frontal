@@ -241,6 +241,14 @@ fn test_turn_indicator_stays_visible_high_contrast_and_spaced_from_input() {
     let (_, text_tool) = render_app(&mut app, 80, 24);
     assert!(text_tool.contains("Tool: run_command"));
 
+    for ui_toast in ["Context sidebar shown", "Selection copied to clipboard"] {
+        app.active_tab_mut().status_text = String::from(ui_toast);
+        let (_, text_toast) = render_app(&mut app, 80, 24);
+        assert!(text_toast.contains("Thinking..."));
+        assert!(!text_toast.contains(ui_toast));
+    }
+
+    app.active_tab_mut().status_text = String::from("Tool: run_command");
     app.active_tab_mut().viewport.scroll_up(10);
     let (_, text_scrolled) = render_app(&mut app, 80, 24);
     assert!(text_scrolled.contains("Tool: run_command"));

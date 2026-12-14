@@ -273,8 +273,9 @@ fn compute_table_col_widths(
             word_floors[i] = word_floors[i].max(cell_longest_word(cell) + 2);
         }
     }
+    const MAX_WORD_FLOOR: usize = 26;
     for i in 0..col_count {
-        word_floors[i] = word_floors[i].min(natural[i]);
+        word_floors[i] = word_floors[i].min(natural[i]).min(MAX_WORD_FLOOR);
     }
 
     let avail = width.saturating_sub(col_count + 1);
