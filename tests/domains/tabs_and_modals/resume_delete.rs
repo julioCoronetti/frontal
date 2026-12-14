@@ -250,6 +250,7 @@ async fn test_resume_delete_persists_tombstone_and_invokes_opencode_delete() {
     app.history.flush();
     {
         let conn = Connection::open(&history_db).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
         telemetry::upsert(
             &conn,
             "conv-agy-del",
@@ -299,6 +300,7 @@ async fn test_resume_delete_persists_tombstone_and_invokes_opencode_delete() {
 
     {
         let conn = Connection::open(&history_db).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
         let sess_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
             .unwrap();

@@ -167,6 +167,13 @@ if [[ "$errors" -gt 0 ]]; then
   exit 1
 fi
 
+TEST_EXTRA_ARGS=()
+if [[ -n "${FRONTAL_TEST_THREADS:-}" ]]; then
+  TEST_EXTRA_ARGS=(-- "--test-threads=${FRONTAL_TEST_THREADS}")
+elif [[ "${CI:-}" == "true" ]]; then
+  TEST_EXTRA_ARGS=(-- "--test-threads=4")
+fi
+
 case "$MODE" in
   fast)
     cargo check --all-targets --quiet
@@ -174,12 +181,12 @@ case "$MODE" in
     ;;
   domain)
     cargo clippy --all-targets -- -D warnings
-    cargo test --test suite "domains::${DOMAIN}" --quiet
+    cargo test --test suite "domains::${DOMAIN}" --quiet ${TEST_EXTRA_ARGS[@]+"${TEST_EXTRA_ARGS[@]}"}
     echo "Quality gate (--domain ${DOMAIN}) passed: hooks, ${LINE_CEILING}-line ceiling, fmt, clippy, and domain tests verified."
     ;;
   full)
     cargo clippy --all-targets -- -D warnings
-    cargo test --quiet
+    cargo test --quiet ${TEST_EXTRA_ARGS[@]+"${TEST_EXTRA_ARGS[@]}"}
     if command -v cargo-deny >/dev/null 2>&1; then
       cargo deny check --hide-inclusion-graph
     elif [[ "${CI:-}" == "true" ]]; then

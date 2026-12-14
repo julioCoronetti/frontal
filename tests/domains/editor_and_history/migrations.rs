@@ -45,10 +45,11 @@ fn test_legacy_user_version_zero_migration_and_indexes() {
     }
 
     let history = PromptHistory::open_with_external_dbs(&db_path, None, None).unwrap();
-    assert!(history.flush_with_timeout(Duration::from_millis(1000)));
+    assert!(history.flush_with_timeout(Duration::from_secs(5)));
     drop(history);
 
     let conn = Connection::open(&db_path).unwrap();
+    conn.busy_timeout(Duration::from_secs(5)).unwrap();
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
@@ -129,7 +130,7 @@ fn test_history_snapshot_publishes_versioned_updates() {
         title_source: TitleSource::Semantic,
         created_at: 1234,
     });
-    assert!(history.flush_with_timeout(Duration::from_millis(1000)));
+    assert!(history.flush_with_timeout(Duration::from_secs(5)));
     let updated = history.snapshot();
     assert!(updated.version >= 1);
     assert!(updated
@@ -185,14 +186,15 @@ fn test_v1_to_v2_backend_backfill_and_idempotent_reopen() {
     }
 
     let history = PromptHistory::open_with_external_dbs(&db_path, None, None).unwrap();
-    assert!(history.flush_with_timeout(Duration::from_millis(1000)));
+    assert!(history.flush_with_timeout(Duration::from_secs(5)));
     drop(history);
 
     let reopened = PromptHistory::open_with_external_dbs(&db_path, None, None).unwrap();
-    assert!(reopened.flush_with_timeout(Duration::from_millis(1000)));
+    assert!(reopened.flush_with_timeout(Duration::from_secs(5)));
     drop(reopened);
 
     let conn = Connection::open(&db_path).unwrap();
+    conn.busy_timeout(Duration::from_secs(5)).unwrap();
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
