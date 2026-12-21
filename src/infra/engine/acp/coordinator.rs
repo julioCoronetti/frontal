@@ -257,7 +257,7 @@ impl CoordinatorCtx {
                         .unwrap_or_else(|e| e.into_inner())
                         .take()
                     {
-                        guard.signal(libc::SIGTERM);
+                        guard.terminate();
                         guard.disarm();
                     }
                     let tail = self.stderr_tail.lock().await.iter().cloned().collect();
@@ -375,7 +375,7 @@ pub(super) async fn run_coordinator(
                         } else if let Some(ref g) =
                             *ctx.pgid_guard.lock().unwrap_or_else(|e| e.into_inner())
                         {
-                            g.signal(libc::SIGINT);
+                            g.interrupt();
                         }
                     }
                     Some(AcpCommand::CloseStdin) | None => {

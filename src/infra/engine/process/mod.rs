@@ -1,3 +1,9 @@
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod os;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod os;
 mod reaper;
 
 use std::collections::VecDeque;
@@ -31,6 +37,13 @@ pub use reaper::{
     unregister_child_pgid,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessSignal {
+    Interrupt,
+    Terminate,
+    Kill,
+}
+
 pub struct ProcessGroupGuard {
     pgid: i32,
     armed: bool,
@@ -59,26 +72,28 @@ impl ProcessGroupGuard {
         }
     }
 
-    pub fn signal(&self, sig: i32) {
+    pub fn interrupt(&self) {
         if self.armed {
-            signal_pgid(self.pgid, sig);
+            signal_process_group(self.pgid, ProcessSignal::Interrupt);
+        }
+    }
+
+    pub fn terminate(&self) {
+        if self.armed {
+            signal_process_group(self.pgid, ProcessSignal::Terminate);
         }
     }
 
     pub fn kill_sigkill_and_disarm(&mut self) {
         if self.armed {
-            signal_pgid(self.pgid, libc::SIGKILL);
+            signal_process_group(self.pgid, ProcessSignal::Kill);
         }
         self.disarm();
     }
 }
 
-pub fn signal_pgid(pgid: i32, sig: i32) {
-    if pgid > 0 {
-        unsafe {
-            libc::killpg(pgid, sig);
-        }
-    }
+pub fn signal_process_group(pgid: i32, sig: ProcessSignal) {
+    os::signal_group(pgid, sig);
 }
 
 impl Drop for ProcessGroupGuard {
@@ -87,7 +102,7 @@ impl Drop for ProcessGroupGuard {
             return;
         }
         self.armed = false;
-        signal_pgid(self.pgid, libc::SIGTERM);
+        signal_process_group(self.pgid, ProcessSignal::Terminate);
         let deadline = Instant::now() + Duration::from_millis(250);
         if let Some((gen_id, tx)) = reaper_sender() {
             if tx
@@ -102,9 +117,8 @@ impl Drop for ProcessGroupGuard {
             clear_reaper_sender(gen_id);
         }
         if take_registered_pgid(self.pgid) {
-            unsafe {
-                libc::killpg(self.pgid, libc::SIGKILL);
-            }
+            signal_process_group(self.pgid, ProcessSignal::Kill);
+            let _ = os::take_job_for_release(self.pgid);
         }
     }
 }
@@ -112,22 +126,9 @@ impl Drop for ProcessGroupGuard {
 pub fn spawn_std_isolated(
     cmd: &mut std::process::Command,
 ) -> std::io::Result<(std::process::Child, ProcessGroupGuard)> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let parent_pid = unsafe { libc::getpid() };
-        cmd.process_group(0);
-        unsafe {
-            cmd.pre_exec(move || {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-                if libc::getppid() != parent_pid {
-                    libc::_exit(1);
-                }
-                Ok(())
-            });
-        }
-    }
+    os::configure_std_command(cmd);
     let child = cmd.spawn()?;
+    os::attach_std_child(&child);
     let guard = ProcessGroupGuard::from_pid(child.id());
     Ok((child, guard))
 }
@@ -135,18 +136,9 @@ pub fn spawn_std_isolated(
 pub(crate) fn spawn_tokio_isolated(
     cmd: &mut Command,
 ) -> std::io::Result<(Child, ProcessGroupGuard)> {
-    let parent_pid = unsafe { libc::getpid() };
-    cmd.process_group(0);
-    unsafe {
-        cmd.pre_exec(move || {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            if libc::getppid() != parent_pid {
-                libc::_exit(1);
-            }
-            Ok(())
-        });
-    }
+    os::configure_tokio_command(cmd);
     let child = cmd.spawn()?;
+    os::attach_tokio_child(&child);
     let guard = ProcessGroupGuard::from_pid(child.id().unwrap_or(0));
     Ok((child, guard))
 }
@@ -156,6 +148,15 @@ pub(crate) fn spawn_piped_isolated(
     args: &[String],
     cwd: Option<&Path>,
 ) -> Result<(Child, ProcessGroupGuard), EngineError> {
+    #[cfg(windows)]
+    if bin
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+        && !bin.is_file()
+    {
+        return Err(EngineError::ProcessNotFound(bin.display().to_string()));
+    }
     let mut cmd = Command::new(bin);
     cmd.args(args)
         .stdin(Stdio::piped())
@@ -224,25 +225,19 @@ pub(crate) async fn shutdown_isolated_child(
     let exit_status = match wait_result {
         Ok(Ok(status)) => {
             if let Some(pid) = child_pid {
-                unsafe {
-                    libc::killpg(pid as libc::pid_t, libc::SIGTERM);
-                }
+                signal_process_group(pid as i32, ProcessSignal::Terminate);
             }
             status.code()
         }
         _ => {
             if let Some(pid) = child_pid {
-                unsafe {
-                    libc::killpg(pid as libc::pid_t, libc::SIGTERM);
-                }
+                signal_process_group(pid as i32, ProcessSignal::Terminate);
             }
             match timeout(Duration::from_millis(1000), child.wait()).await {
                 Ok(Ok(status)) => status.code(),
                 _ => {
                     if let Some(pid) = child_pid {
-                        unsafe {
-                            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-                        }
+                        signal_process_group(pid as i32, ProcessSignal::Kill);
                     }
                     child.wait().await.ok().and_then(|s| s.code())
                 }

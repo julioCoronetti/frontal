@@ -172,7 +172,7 @@ impl AcpEngine {
         }
         let guard = self.pgid_guard.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref g) = *guard {
-            g.signal(libc::SIGINT);
+            g.interrupt();
             Ok(())
         } else {
             Err(EngineError::ProcessNotRunning)

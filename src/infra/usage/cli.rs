@@ -82,7 +82,7 @@ pub fn run_bounded_command(
             #[cfg(not(unix))]
             timed_out.store(true, std::sync::atomic::Ordering::Release);
             if let Some(ref g) = *guard.lock().unwrap_or_else(|e| e.into_inner()) {
-                g.signal(libc::SIGTERM);
+                g.terminate();
             }
             if rx.recv_timeout(Duration::from_millis(50)).is_err() {
                 if let Some(mut g) = guard.lock().unwrap_or_else(|e| e.into_inner()).take() {
