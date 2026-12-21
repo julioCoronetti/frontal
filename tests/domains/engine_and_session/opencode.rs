@@ -13,31 +13,26 @@ use frontal::transport::EngineConfig;
 use frontal::ui::cache::BlockKind;
 use frontal::ui::tab::{StreamOutcome, TabState};
 
-use crate::common::{TempFileGuard, PGID_TEST_LOCK};
+use crate::common::mock_script::write_mock_bash;
+use crate::common::{TempDirGuard, TempFileGuard, PGID_TEST_LOCK};
 
 #[tokio::test]
 async fn test_opencode_engine_multi_turn_session_persistence() {
     let _lock = PGID_TEST_LOCK.lock().await;
     let marker = TempFileGuard::new("opencode_session_marker", "txt", "");
+    let marker_path = marker.path().display().to_string().replace('\\', "/");
     let script = format!(
-        "#!/usr/bin/env bash\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"--session\" ]; then echo seen > {}; fi\ndone\necho '{{\"type\":\"step_start\",\"sessionID\":\"ses_mock\"}}'\necho '{{\"type\":\"text\",\"sessionID\":\"ses_mock\",\"part\":{{\"text\":\"hi\"}}}}'\necho '{{\"type\":\"step_finish\",\"sessionID\":\"ses_mock\",\"part\":{{\"tokens\":{{\"input\":10,\"output\":5}}}}}}'\necho '{{\"type\":\"step_finish\",\"sessionID\":\"ses_mock\",\"part\":{{\"tokens\":{{\"input\":10,\"output\":5}}}}}}'\n",
-        marker.path().display()
+        "#!/usr/bin/env bash\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"--session\" ]; then echo seen > \"{}\"; fi\ndone\necho '{{\"type\":\"step_start\",\"sessionID\":\"ses_mock\"}}'\necho '{{\"type\":\"text\",\"sessionID\":\"ses_mock\",\"part\":{{\"text\":\"hi\"}}}}'\necho '{{\"type\":\"step_finish\",\"sessionID\":\"ses_mock\",\"part\":{{\"tokens\":{{\"input\":10,\"output\":5}}}}}}'\necho '{{\"type\":\"step_finish\",\"sessionID\":\"ses_mock\",\"part\":{{\"tokens\":{{\"input\":10,\"output\":5}}}}}}'\n",
+        marker_path
     );
-    let mock = TempFileGuard::new("mock_opencode_test", "sh", &script);
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(mock.path(), perms).unwrap();
-    }
+    let mock_dir = TempDirGuard::new("mock_opencode_test");
+    let mock_bin = write_mock_bash(mock_dir.path(), "mock_opencode_test", &script);
 
     let session_id = SessionId::new();
     let (tx, mut rx) = mpsc::channel(100);
     let mut config = EngineConfig::new_isolated();
     config.backend = BackendKind::OpenCode;
-    config.opencode_bin = mock.path().to_path_buf();
+    config.opencode_bin = mock_bin;
     config.model = Some("opencode-go/deepseek-v4.1-flash".to_string());
 
     let mut engine = OpenCodeEngine::new(session_id.clone(), config, tx);
@@ -156,20 +151,13 @@ async fn test_error_event_unwedges_session_and_tab() {
 async fn test_opencode_interrupt_emits_terminal_result_and_releases_pgid() {
     let _lock = PGID_TEST_LOCK.lock().await;
     let script = "#!/usr/bin/env bash\ntrap 'kill -TERM $! 2>/dev/null || true; exit 130' SIGINT\nsleep 30 >/dev/null 2>&1 &\necho '{\"type\":\"step_start\",\"sessionID\":\"ses_int\"}'\nwait $!\n";
-    let mock = TempFileGuard::new("mock_opencode_interrupt", "sh", script);
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(mock.path(), perms).unwrap();
-    }
+    let mock_dir = TempDirGuard::new("mock_opencode_interrupt");
+    let mock_bin = write_mock_bash(mock_dir.path(), "mock_opencode_interrupt", script);
 
     let mut manager = SessionManager::new();
     let mut config = EngineConfig::new_isolated();
     config.backend = BackendKind::OpenCode;
-    config.opencode_bin = mock.path().to_path_buf();
+    config.opencode_bin = mock_bin;
     config.model = Some("opencode-go/deepseek-v4.1-flash".to_string());
     let session_id = manager.create_subprocess_session(config).await.unwrap();
     let _ = manager.recv().await;
@@ -220,19 +208,13 @@ async fn test_opencode_interrupt_emits_terminal_result_and_releases_pgid() {
 async fn test_opencode_engine_emits_single_terminal_event_on_stream_error() {
     let _lock = PGID_TEST_LOCK.lock().await;
     let script = "#!/usr/bin/env bash\necho '{\"type\":\"step_start\",\"sessionID\":\"ses_err\"}'\necho '{\"type\":\"error\",\"error\":{\"type\":\"permission.rejected\",\"message\":\"denied\"}}'\n";
-    let mock = TempFileGuard::new("mock_opencode_error", "sh", script);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(mock.path(), perms).unwrap();
-    }
+    let mock_dir = TempDirGuard::new("mock_opencode_error");
+    let mock_bin = write_mock_bash(mock_dir.path(), "mock_opencode_error", script);
 
     let (tx, mut rx) = mpsc::channel(100);
     let mut config = EngineConfig::new_isolated();
     config.backend = BackendKind::OpenCode;
-    config.opencode_bin = mock.path().to_path_buf();
+    config.opencode_bin = mock_bin;
     let mut engine = OpenCodeEngine::new(SessionId::new(), config, tx);
     let _ = rx.recv().await;
     engine.send_prompt("trigger").await.unwrap();
@@ -258,23 +240,17 @@ async fn test_opencode_engine_emits_single_terminal_event_on_stream_error() {
 #[tokio::test]
 async fn test_opencode_engine_reports_non_zero_exit_as_error() {
     let _lock = PGID_TEST_LOCK.lock().await;
-    let mock = TempFileGuard::new(
+    let mock_dir = TempDirGuard::new("mock_opencode_exit");
+    let mock_bin = write_mock_bash(
+        mock_dir.path(),
         "mock_opencode_exit",
-        "sh",
         "#!/usr/bin/env bash\necho 'boom' >&2\nexit 3\n",
     );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(mock.path(), perms).unwrap();
-    }
 
     let (tx, mut rx) = mpsc::channel(100);
     let mut config = EngineConfig::new_isolated();
     config.backend = BackendKind::OpenCode;
-    config.opencode_bin = mock.path().to_path_buf();
+    config.opencode_bin = mock_bin;
     let mut engine = OpenCodeEngine::new(SessionId::new(), config, tx);
     let _ = rx.recv().await;
     engine.send_prompt("fails").await.unwrap();

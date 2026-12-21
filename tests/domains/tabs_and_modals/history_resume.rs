@@ -388,21 +388,13 @@ async fn test_respawn_active_session_preserves_old_session_on_spawn_failure() {
     use frontal::ui::app::App;
 
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
-    let script_guard =
-        crate::common::TempFileGuard::new("respawn_fail", "sh", "#!/usr/bin/env bash\nsleep 5\n");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(script_guard.path())
-            .unwrap()
-            .permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(script_guard.path(), perms).unwrap();
-    }
+    let script_dir = TempDirGuard::new("respawn_fail");
+    let script_path =
+        crate::common::mock_script::write_mock_bash(script_dir.path(), "respawn_fail", "sleep 5\n");
 
     let mut manager = SessionManager::new();
     let mut config = EngineConfig::new_isolated();
-    config.agy_bin = script_guard.path().to_path_buf();
+    config.agy_bin = script_path.clone();
     let old_id = manager.create_subprocess_session(config).await.unwrap();
 
     let mut app = App::new_isolated(manager, old_id.clone());
@@ -411,7 +403,8 @@ async fn test_respawn_active_session_preserves_old_session_on_spawn_failure() {
         PromptPayload::from_text("queued".to_string()),
     ));
 
-    drop(script_guard);
+    let _ = std::fs::remove_file(&script_path);
+    drop(script_dir);
     app.dirty = false;
 
     let res = app

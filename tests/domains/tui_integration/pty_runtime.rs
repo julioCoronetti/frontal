@@ -1,13 +1,24 @@
+use std::process::Command;
+
+#[cfg(unix)]
 use crate::common::TempDirGuard;
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::io;
+#[cfg(unix)]
 use std::os::unix::io::FromRawFd;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::process::Stdio;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 struct FdGuard(libc::c_int);
 
+#[cfg(unix)]
 impl Drop for FdGuard {
     fn drop(&mut self) {
         if self.0 >= 0 {
@@ -18,8 +29,10 @@ impl Drop for FdGuard {
     }
 }
 
+#[cfg(unix)]
 struct ChildPgidGuard(std::process::Child);
 
+#[cfg(unix)]
 impl Drop for ChildPgidGuard {
     fn drop(&mut self) {
         let pid = self.0.id() as libc::pid_t;
@@ -32,6 +45,7 @@ impl Drop for ChildPgidGuard {
     }
 }
 
+#[cfg(unix)]
 fn drain_nonblocking(fd: libc::c_int, out: &mut Vec<u8>) {
     let mut buf = [0u8; 4096];
     loop {
@@ -44,6 +58,7 @@ fn drain_nonblocking(fd: libc::c_int, out: &mut Vec<u8>) {
     }
 }
 
+#[cfg(unix)]
 fn wait_for_ctrl_q_exit(
     master_fd: libc::c_int,
     child: &mut std::process::Child,
@@ -83,6 +98,7 @@ fn test_frontal_cli_version_matches_cargo_pkg_version() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn test_frontal_binary_real_pty_startup_render_and_clean_exit() {
     let tmp = TempDirGuard::new("pty_runtime");
@@ -206,6 +222,7 @@ fn test_frontal_binary_real_pty_startup_render_and_clean_exit() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn test_frontal_binary_real_pty_sigwinch_and_bracketed_paste() {
     let tmp = TempDirGuard::new("pty_sigwinch");

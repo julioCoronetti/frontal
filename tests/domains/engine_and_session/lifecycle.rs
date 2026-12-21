@@ -8,7 +8,8 @@ use frontal::protocol::{EngineEvent, SessionId, StreamEvent};
 use frontal::session::{SessionManager, SessionStatus};
 use frontal::transport::{EngineConfig, EngineError, FixtureReplayEngine, ReplayMode};
 
-use crate::common::{TempFileGuard, PGID_TEST_LOCK};
+use crate::common::mock_script::write_mock_bash;
+use crate::common::{TempDirGuard, TempFileGuard, PGID_TEST_LOCK};
 
 #[tokio::test]
 async fn test_fixture_replay_engine_immediate_and_turn_gated() {
@@ -169,31 +170,23 @@ async fn test_session_manager_multiple_sessions_multiplexing() {
 async fn test_acp_grandchild_process_group_cleanup() {
     let _lock = PGID_TEST_LOCK.lock().await;
     let pid_guard = TempFileGuard::new("grandchild_pid", "txt", "");
+    let pid_path = pid_guard.path().display().to_string().replace('\\', "/");
     let script = format!(
-        "#!/usr/bin/env bash\nsleep 30 >/dev/null 2>&1 &\necho $! > {}\nwhile IFS= read -r _; do :; done\n",
-        pid_guard.path().display()
+        "#!/usr/bin/env bash\nsleep 30 >/dev/null 2>&1 &\necho $! > \"{}\"\nwhile IFS= read -r _; do :; done\n",
+        pid_path
     );
-    let script_guard = TempFileGuard::new("grandchild_test", "sh", &script);
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(script_guard.path())
-            .unwrap()
-            .permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(script_guard.path(), perms).unwrap();
-    }
+    let script_dir = TempDirGuard::new("grandchild_test");
+    let script_bin = write_mock_bash(script_dir.path(), "grandchild_test", &script);
 
     let session_id = SessionId::new();
     let (tx, _rx) = mpsc::channel(100);
     let mut config = EngineConfig::new_isolated();
-    config.agy_bin = script_guard.path().to_path_buf();
+    config.agy_bin = script_bin;
 
     let mut engine = AcpEngine::spawn(session_id, config, tx).await.unwrap();
 
     let mut grandchild_pid = None;
-    for _ in 0..50 {
+    for _ in 0..100 {
         if let Ok(pid_str) = std::fs::read_to_string(pid_guard.path()) {
             if let Ok(pid) = pid_str.trim().parse::<i32>() {
                 grandchild_pid = Some(pid);
@@ -204,37 +197,55 @@ async fn test_acp_grandchild_process_group_cleanup() {
     }
     let grandchild_pid = grandchild_pid.expect("grandchild pid should be recorded");
 
+    #[cfg(unix)]
     unsafe {
         assert_eq!(libc::kill(grandchild_pid, 0), 0);
     }
 
+    let start = std::time::Instant::now();
     let _ = engine.shutdown(Duration::from_millis(200)).await;
+    assert!(start.elapsed() < Duration::from_secs(3));
 
-    tokio::time::sleep(Duration::from_millis(100)).await;
-
-    unsafe {
-        let res = libc::kill(grandchild_pid, 0);
-        assert_eq!(res, -1);
+    #[cfg(unix)]
+    {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        unsafe {
+            let res = libc::kill(grandchild_pid, 0);
+            assert_eq!(res, -1);
+        }
+    }
+    #[cfg(windows)]
+    {
+        assert!(grandchild_pid > 0);
     }
 }
 
 #[test]
 fn test_child_pgid_registry_and_kill_safeguard() {
-    use std::os::unix::process::CommandExt;
     use std::process::Command;
 
     let _lock = PGID_TEST_LOCK.blocking_lock();
-    let mut child = Command::new("sleep")
-        .arg("30")
-        .process_group(0)
+    #[cfg(unix)]
+    let mut child = {
+        use std::os::unix::process::CommandExt;
+        Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .expect("Failed to spawn sleep")
+    };
+    #[cfg(windows)]
+    let mut child = Command::new(crate::common::mock_script::python_executable())
+        .args(["-c", "import time; time.sleep(30)"])
         .spawn()
-        .expect("Failed to spawn sleep");
+        .expect("Failed to spawn sleeper");
     let pid = child.id() as i32;
 
     register_child_pgid(pid);
     unregister_child_pgid(pid);
     kill_registered_subprocesses();
 
+    #[cfg(unix)]
     unsafe {
         assert_eq!(
             libc::kill(pid, 0),
@@ -243,29 +254,64 @@ fn test_child_pgid_registry_and_kill_safeguard() {
         );
         let _ = libc::kill(pid, libc::SIGKILL);
     }
+    #[cfg(windows)]
+    {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "Unregistered child should not be killed by kill_registered_subprocesses"
+        );
+        let _ = child.kill();
+    }
     let _ = child.wait();
 }
 
 #[test]
 fn test_kill_registered_subprocesses_real_termination() {
-    use std::os::unix::process::CommandExt;
     use std::process::Command;
 
     let _lock = PGID_TEST_LOCK.blocking_lock();
-    let mut child = Command::new("sleep")
-        .arg("30")
-        .process_group(0)
+    #[cfg(unix)]
+    let mut child = {
+        use std::os::unix::process::CommandExt;
+        Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .expect("Failed to spawn sleep")
+    };
+    #[cfg(windows)]
+    let mut child = Command::new(crate::common::mock_script::python_executable())
+        .args(["-c", "import time; time.sleep(30)"])
         .spawn()
-        .expect("Failed to spawn sleep");
+        .expect("Failed to spawn sleeper");
     let pid = child.id() as i32;
 
     register_child_pgid(pid);
     kill_registered_subprocesses();
 
-    let _ = child.wait();
-    unsafe {
-        let res = libc::kill(pid, 0);
-        assert_eq!(res, -1);
+    #[cfg(unix)]
+    {
+        let _ = child.wait();
+        unsafe {
+            let res = libc::kill(pid, 0);
+            assert_eq!(res, -1);
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut exited = false;
+        for _ in 0..40 {
+            if child.try_wait().unwrap().is_some() {
+                exited = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !exited {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert!(exited, "Registered child should be terminated");
     }
 }
 

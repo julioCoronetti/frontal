@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -12,6 +11,7 @@ use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 use ratatui::Terminal;
 
+use crate::common::mock_script::write_mock_bash;
 use crate::common::{TempDirGuard, PGID_TEST_LOCK};
 
 struct EnvRestore {
@@ -165,15 +165,12 @@ async fn test_opencode_usage_modal_subpage_navigation_and_refresh() {
 
     let dir = TempDirGuard::new("opencode_stats_bin");
     let count_file = dir.path().join("invocations.txt");
-    let script_path = dir.path().join("opencode");
+    let count_file_posix = count_file.to_string_lossy().replace('\\', "/");
     let script = format!(
-        "#!/usr/bin/env bash\necho \"$*\" >> \"{}\"\ncat <<'JSON'\n{{\"sessions\":7,\"subagents\":1,\"prompts\":19,\"steps\":42,\"tokens\":{{\"input\":5000,\"output\":1200,\"reasoning\":300,\"cache\":{{\"read\":9000,\"write\":0}}}},\"cost\":0.42,\"activeDays\":2,\"streak\":2,\"tools\":{{\"totals\":{{\"calls\":10,\"succeeded\":10,\"failed\":0,\"unfinished\":0}},\"usage\":[{{\"name\":\"read\",\"calls\":10,\"succeeded\":10,\"failed\":0,\"durationP50\":12}}]}},\"models\":[]}}\nJSON\n",
-        count_file.display()
+        "echo \"$*\" >> \"{}\"\ncat <<'JSON'\n{{\"sessions\":7,\"subagents\":1,\"prompts\":19,\"steps\":42,\"tokens\":{{\"input\":5000,\"output\":1200,\"reasoning\":300,\"cache\":{{\"read\":9000,\"write\":0}}}},\"cost\":0.42,\"activeDays\":2,\"streak\":2,\"tools\":{{\"totals\":{{\"calls\":10,\"succeeded\":10,\"failed\":0,\"unfinished\":0}},\"usage\":[{{\"name\":\"read\",\"calls\":10,\"succeeded\":10,\"failed\":0,\"durationP50\":12}}]}},\"models\":[]}}\nJSON\n",
+        count_file_posix
     );
-    std::fs::write(&script_path, script).unwrap();
-    let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&script_path, perms).unwrap();
+    let script_path = write_mock_bash(dir.path(), "opencode", &script);
 
     let _env_guard = EnvRestore::set("FRONTAL_OPENCODE_BIN", &script_path);
 
@@ -244,15 +241,7 @@ async fn test_opencode_stats_error_and_command_timeout() {
     let _lock = PGID_TEST_LOCK.lock().await;
 
     let dir = TempDirGuard::new("opencode_stats_err");
-    let fail_script = dir.path().join("opencode_fail");
-    std::fs::write(
-        &fail_script,
-        "#!/usr/bin/env bash\necho 'boom' >&2\nexit 1\n",
-    )
-    .unwrap();
-    let mut perms = std::fs::metadata(&fail_script).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&fail_script, perms).unwrap();
+    let fail_script = write_mock_bash(dir.path(), "opencode_fail", "echo 'boom' >&2\nexit 1\n");
 
     let _env_guard = EnvRestore::set("FRONTAL_OPENCODE_BIN", &fail_script);
 
@@ -272,11 +261,7 @@ async fn test_opencode_stats_error_and_command_timeout() {
     let state = modal.stats_state.borrow().clone();
     assert!(matches!(state, StatsState::Unavailable(ref msg) if msg.contains("boom")));
 
-    let hang_script = dir.path().join("opencode_hang");
-    std::fs::write(&hang_script, "#!/usr/bin/env bash\nsleep 10\n").unwrap();
-    let mut perms = std::fs::metadata(&hang_script).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&hang_script, perms).unwrap();
+    let hang_script = write_mock_bash(dir.path(), "opencode_hang", "sleep 10\n");
     let _hang_env = EnvRestore::set("FRONTAL_OPENCODE_BIN", &hang_script);
 
     let res =
@@ -316,13 +301,9 @@ async fn test_stats_fetch_async_coalesces_concurrent_waiters() {
     let _lock = PGID_TEST_LOCK.lock().await;
     let service = UsageService::new();
     let dir = TempDirGuard::new("stats_coalesce");
-    let script = dir.path().join("opencode");
     let body = r#"{"models":{"opencode-go/deepseek-v4.1-flash":{"requests":12,"input":100,"output":50,"cacheRead":25,"cost":0.1}}}"#;
-    let script_src = format!("#!/usr/bin/env bash\nsleep 0.05\nprintf '%s' '{}'\n", body);
-    std::fs::write(&script, script_src).unwrap();
-    let mut perms = std::fs::metadata(&script).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&script, perms).unwrap();
+    let script_src = format!("sleep 0.05\nprintf '%s' '{}'\n", body);
+    let script = write_mock_bash(dir.path(), "opencode", &script_src);
     let _env_guard = EnvRestore::set("FRONTAL_OPENCODE_BIN", &script);
 
     let (tx1, rx1) = std::sync::mpsc::channel();

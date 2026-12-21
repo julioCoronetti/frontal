@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -16,14 +15,13 @@ use frontal::protocol::{EngineEvent, ResultStatus, SessionId, StreamEvent};
 use frontal::session::{SessionManager, SessionMetadata, SessionStatus};
 use frontal::transport::{EngineConfig, EngineError};
 
-use crate::common::{TempDirGuard, TempFileGuard};
+use crate::common::mock_script::{write_executable_script, write_mock_bash};
+use crate::common::TempDirGuard;
 
-fn write_acp_script(name: &str, body: &str) -> TempFileGuard {
-    let guard = TempFileGuard::new(&format!("acp_lifecycle_{}", name), "sh", body);
-    let mut perms = std::fs::metadata(guard.path()).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(guard.path(), perms).unwrap();
-    guard
+fn write_acp_script(name: &str, body: &str) -> (TempDirGuard, PathBuf) {
+    let dir = TempDirGuard::new(&format!("acp_lifecycle_{}", name));
+    let bin = write_executable_script(dir.path(), name, body);
+    (dir, bin)
 }
 
 #[test]
@@ -82,7 +80,7 @@ fn dormant_metadata_mutators_update_status_metadata_and_prompt() {
 
 #[tokio::test]
 async fn reconfigure_preserves_live_engine_when_spawn_fails() {
-    let script = write_acp_script(
+    let (_dir, script_bin) = write_acp_script(
         "reconf_fail",
         r#"#!/usr/bin/env bash
 while IFS= read -r line; do
@@ -102,7 +100,7 @@ done
     let sid = SessionId::new();
     let cfg = EngineConfig {
         backend: BackendKind::Agy,
-        agy_bin: script.path().to_path_buf(),
+        agy_bin: script_bin,
         ..Default::default()
     };
     let mut engine = AcpEngine::spawn(sid, cfg, tx).await.unwrap();
@@ -142,7 +140,7 @@ done
 
 #[tokio::test]
 async fn eof_mid_handshake_fails_queued_prompts_and_reaps_child() {
-    let script = write_acp_script(
+    let (_dir, script_bin) = write_acp_script(
         "eof_hs",
         r#"#!/usr/bin/env bash
 read -r line
@@ -153,7 +151,7 @@ exit 7
     let sid = SessionId::new();
     let cfg = EngineConfig {
         backend: BackendKind::Agy,
-        agy_bin: script.path().to_path_buf(),
+        agy_bin: script_bin,
         ..Default::default()
     };
     let mut engine = AcpEngine::spawn(sid, cfg, tx).await.unwrap();
@@ -181,7 +179,7 @@ exit 7
 
 #[tokio::test]
 async fn eof_mid_turn_emits_error_result_and_reaps_child() {
-    let script = write_acp_script(
+    let (_dir, script_bin) = write_acp_script(
         "eof_turn",
         r#"#!/usr/bin/env bash
 while IFS= read -r line; do
@@ -201,7 +199,7 @@ done
     let sid = SessionId::new();
     let cfg = EngineConfig {
         backend: BackendKind::Agy,
-        agy_bin: script.path().to_path_buf(),
+        agy_bin: script_bin,
         ..Default::default()
     };
     let mut engine = AcpEngine::spawn(sid, cfg, tx).await.unwrap();
@@ -247,7 +245,7 @@ done
 
 #[tokio::test]
 async fn setup_pending_unrelated_error_preserves_mode_fallback() {
-    let script = write_acp_script(
+    let (_dir, script_bin) = write_acp_script(
         "setup_fb",
         r#"#!/usr/bin/env bash
 while IFS= read -r line; do
@@ -269,7 +267,7 @@ done
     let sid = SessionId::new();
     let cfg = EngineConfig {
         backend: BackendKind::Agy,
-        agy_bin: script.path().to_path_buf(),
+        agy_bin: script_bin,
         model: Some("m1".to_string()),
         mode: Some("auto".to_string()),
         ..Default::default()
@@ -334,15 +332,11 @@ fn acp_id_null_is_notification_and_permission_fallback_rejects_non_allow() {
 #[test]
 fn opencode_timeout_kills_grandchild_holding_stdout() {
     let dir = TempDirGuard::new("opencode_grandchild_timeout");
-    let bin_path = dir.path().join("fake_opencode.sh");
-    std::fs::write(
-        &bin_path,
+    let bin_path = write_mock_bash(
+        dir.path(),
+        "fake_opencode",
         "#!/usr/bin/env bash\n(trap '' TERM; sleep 10) &\ntrap 'exit 0' TERM\nwhile :; do sleep 0.05; done\n",
-    )
-    .unwrap();
-    let mut perms = std::fs::metadata(&bin_path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&bin_path, perms).unwrap();
+    );
 
     let start = std::time::Instant::now();
     let res = run_opencode_command_with_bin(&bin_path, &["models"], Duration::from_millis(120));
@@ -436,19 +430,12 @@ for line in sys.stdin:
         }), flush=True)
         print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{"sessionId":"conv-load-1"}}), flush=True)
 "#;
-    let mock = TempFileGuard::new("mock_acp_load_usage", "py", script);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(mock.path(), perms).unwrap();
-    }
+    let (_dir, mock_bin) = write_acp_script("load_usage", script);
 
     let sid = SessionId::new();
     let (tx, mut rx) = mpsc::channel(32);
     let mut config = EngineConfig::new_isolated();
-    config.agy_bin = mock.path().to_path_buf();
+    config.agy_bin = mock_bin;
     config.conversation_id = Some("conv-load-1".to_string());
 
     let mut engine = AcpEngine::spawn(sid, config, tx).await.unwrap();

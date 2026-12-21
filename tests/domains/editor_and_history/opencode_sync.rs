@@ -287,7 +287,6 @@ fn test_custom_rename_blocks_semantic_upgrade_for_opencode_and_agy() {
 
 #[tokio::test]
 async fn test_delete_ext_prefix_tombstone_and_nonblocking_drop() {
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
@@ -305,11 +304,8 @@ async fn test_delete_ext_prefix_tombstone_and_nonblocking_drop() {
         .unwrap();
     }
 
-    let slow_script = dir.path().join("opencode_slow");
-    std::fs::write(&slow_script, "#!/usr/bin/env bash\nsleep 1\n").unwrap();
-    let mut perms = std::fs::metadata(&slow_script).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&slow_script, perms).unwrap();
+    let slow_script =
+        crate::common::mock_script::write_mock_bash(dir.path(), "opencode_slow", "sleep 1\n");
     let prev_bin = std::env::var("FRONTAL_OPENCODE_BIN").ok();
     std::env::set_var("FRONTAL_OPENCODE_BIN", &slow_script);
 
