@@ -65,11 +65,12 @@ pub fn clean_user_prompt(raw: &str) -> String {
 }
 
 pub fn transcript_path_for_conversation(conv_id: &str) -> Option<PathBuf> {
-    let home = std::env::var("HOME").ok()?;
-    let path = PathBuf::from(home)
-        .join(".gemini/antigravity-cli/brain")
+    let path = crate::infra::paths::agy_data_dir()?
+        .join("brain")
         .join(conv_id)
-        .join(".system_generated/logs/transcript.jsonl");
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl");
     if path.is_file() {
         Some(path)
     } else {

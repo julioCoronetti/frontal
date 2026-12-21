@@ -115,13 +115,8 @@ impl EngineConfig {
                 return candidate;
             }
         }
-        if let Ok(home) = env::var("HOME") {
-            let default_local = PathBuf::from(home).join(".local/bin/agy");
-            if default_local.is_file() {
-                return default_local;
-            }
-        }
-        PathBuf::from("agy")
+        let candidates = crate::infra::paths::default_agy_candidates();
+        crate::infra::paths::resolve_executable("agy", &candidates)
     }
 
     pub fn default_fallback_models() -> Vec<(String, String)> {

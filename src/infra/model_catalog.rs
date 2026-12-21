@@ -1,4 +1,3 @@
-use std::env;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,17 +9,7 @@ use crate::model_catalog::ModelCatalog;
 const CATALOG_KEY_PATTERN: &str = "models-dev:%:catalog";
 
 pub fn default_path() -> Option<PathBuf> {
-    if let Ok(data_home) = env::var("XDG_DATA_HOME") {
-        let candidate = PathBuf::from(data_home)
-            .join("opencode")
-            .join("opencode.db");
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    env::var("HOME")
-        .ok()
-        .map(|home| PathBuf::from(home).join(".local/share/opencode/opencode.db"))
+    crate::infra::paths::opencode_db_path()
 }
 
 pub fn load_default() -> ModelCatalog {

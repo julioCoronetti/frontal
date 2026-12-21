@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
@@ -17,15 +16,7 @@ pub fn resolve_go_token() -> Option<String> {
             return Some(trimmed.to_string());
         }
     }
-    let data_dir = std::env::var("XDG_DATA_HOME")
-        .ok()
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|home| PathBuf::from(home).join(".local/share"))
-        })?;
-    let db_path = data_dir.join("opencode").join("opencode.db");
+    let db_path = crate::infra::paths::opencode_db_path()?;
     if !db_path.is_file() {
         return None;
     }

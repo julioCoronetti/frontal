@@ -139,11 +139,20 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
+fn strip_windows_uri_leading_slash(decoded: String) -> String {
+    let bytes = decoded.as_bytes();
+    if bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
+        decoded[1..].to_string()
+    } else {
+        decoded
+    }
+}
+
 pub fn media_uri_to_path(uri: &str) -> String {
     if let Some(rest) = uri.strip_prefix("file://localhost") {
-        percent_decode_utf8(rest)
+        strip_windows_uri_leading_slash(percent_decode_utf8(rest))
     } else if let Some(rest) = uri.strip_prefix("file://") {
-        percent_decode_utf8(rest)
+        strip_windows_uri_leading_slash(percent_decode_utf8(rest))
     } else {
         uri.to_string()
     }
