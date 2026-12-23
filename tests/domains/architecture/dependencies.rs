@@ -7,7 +7,6 @@ const ALLOWED_DEPENDENCIES: &[&str] = &[
     "bytes",
     "crossterm",
     "futures-util",
-    "libc",
     "pulldown-cmark",
     "ratatui",
     "ropey",
@@ -18,6 +17,8 @@ const ALLOWED_DEPENDENCIES: &[&str] = &[
     "tokio",
     "tokio-util",
 ];
+
+const ALLOWED_UNIX_DEPENDENCIES: &[&str] = &["libc"];
 
 const ALLOWED_DEV_DEPENDENCIES: &[&str] = &["loom", "proptest"];
 
@@ -76,6 +77,35 @@ fn test_cargo_dependencies_and_lint_governance() {
         "Cargo.toml [dependencies] governance ratchet failed.\nUnauthorized: {:?}\nRemoved/stale allowlist entries: {:?}",
         unauthorized,
         stale
+    );
+
+    let unix_deps: BTreeSet<&str> = sections
+        .get("target.'cfg(unix)'.dependencies")
+        .map(|m| m.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let allowed_unix: BTreeSet<&str> = ALLOWED_UNIX_DEPENDENCIES.iter().copied().collect();
+    let unauthorized_unix: Vec<&str> = unix_deps.difference(&allowed_unix).copied().collect();
+    let stale_unix: Vec<&str> = allowed_unix.difference(&unix_deps).copied().collect();
+    assert!(
+        unauthorized_unix.is_empty() && stale_unix.is_empty(),
+        "Cargo.toml [target.'cfg(unix)'.dependencies] governance ratchet failed.\nUnauthorized: {:?}\nStale allowlist entries: {:?}",
+        unauthorized_unix,
+        stale_unix
+    );
+
+    let unexpected_target_sections: Vec<&str> = sections
+        .keys()
+        .map(String::as_str)
+        .filter(|s| {
+            s.starts_with("target.")
+                && s.ends_with(".dependencies")
+                && *s != "target.'cfg(unix)'.dependencies"
+        })
+        .collect();
+    assert!(
+        unexpected_target_sections.is_empty(),
+        "Unauthorized target dependency sections in Cargo.toml: {:?}",
+        unexpected_target_sections
     );
 
     let dev_deps: BTreeSet<&str> = sections

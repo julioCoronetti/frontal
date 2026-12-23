@@ -156,7 +156,7 @@ def parse_dependencies():
     for raw in manifest.splitlines():
         line = raw.strip()
         if line.startswith("[") and line.endswith("]"):
-            in_deps = line == "[dependencies]"
+            in_deps = line in ("[dependencies]", "[target.'cfg(unix)'.dependencies]")
             continue
         if in_deps and line and not line.startswith("#") and "=" in line:
             deps.append(line.split("=", 1)[0].strip())
