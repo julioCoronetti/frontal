@@ -7,9 +7,7 @@ pub use crate::core::history::StoredMessage;
 use crate::infra::sqlite;
 
 pub fn default_history_path() -> Option<PathBuf> {
-    std::env::var("HOME")
-        .ok()
-        .map(|home| PathBuf::from(home).join(".frontal").join("history.db"))
+    crate::infra::paths::frontal_dir().map(|dir| dir.join("history.db"))
 }
 
 pub fn conversation_messages_at(path: &Path, conv_id: &str) -> Vec<StoredMessage> {

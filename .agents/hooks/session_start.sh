@@ -4,7 +4,12 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 PAYLOAD="$(cat)"
 
-python3 -B - "$ROOT_DIR" "$PAYLOAD" <<'PY'
+PYTHON_BIN="${PYTHON_BIN:-python3}"
+if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+fi
+
+"$PYTHON_BIN" -B - "$ROOT_DIR" "$PAYLOAD" <<'PY'
 import json
 import os
 import subprocess

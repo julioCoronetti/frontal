@@ -17,6 +17,10 @@ const ADR_ENFORCEMENT_MAP: &[(&str, &str)] = &[
     ("ADR-006", ".agents/scripts/worktree.sh"),
     ("ADR-007", "tests/domains/architecture/governance.rs"),
     ("ADR-008", "tests/domains/architecture/dag.rs"),
+    (
+        "ADR-009",
+        "tests/domains/engine_and_session/pgid_runtime.rs",
+    ),
 ];
 
 const REQUIRED_AUDIT_SURFACES: &[&str] = &[
@@ -82,7 +86,18 @@ fn collect_hook_commands(val: &Value, out: &mut BTreeSet<String>) {
 
 fn run_pre_tool_use(root: &Path, payload: &Value) -> Value {
     let hook = root.join(".agents/hooks/pre_tool_use.sh");
-    let mut child = Command::new(&hook)
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new(crate::common::mock_script::bash_executable());
+        c.arg(&hook);
+        c.env(
+            "PYTHON_BIN",
+            crate::common::mock_script::python_executable(),
+        );
+        c
+    } else {
+        Command::new(&hook)
+    };
+    let mut child = cmd
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

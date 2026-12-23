@@ -29,12 +29,7 @@ pub struct SavedMediaImage {
 }
 
 fn default_media_cache_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| {
-        PathBuf::from(home)
-            .join(".frontal")
-            .join("cache")
-            .join("media")
-    })
+    crate::infra::paths::frontal_dir().map(|dir| dir.join("cache").join("media"))
 }
 
 struct ClipboardState {

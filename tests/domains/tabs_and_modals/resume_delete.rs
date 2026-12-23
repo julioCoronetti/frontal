@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -145,15 +144,10 @@ async fn test_resume_delete_persists_tombstone_and_invokes_opencode_delete() {
     let guard = TempDirGuard::new("resume_delete_full");
 
     let cli_log = guard.path().join("opencode_calls.log");
-    let script_path = guard.path().join("opencode");
-    let script = format!(
-        "#!/usr/bin/env bash\necho \"$*\" >> \"{}\"\nexit 0\n",
-        cli_log.display()
-    );
-    std::fs::write(&script_path, script).unwrap();
-    let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&script_path, perms).unwrap();
+    let cli_log_posix = cli_log.to_string_lossy().replace('\\', "/");
+    let script = format!("echo \"$*\" >> \"{}\"\nexit 0\n", cli_log_posix);
+    let script_path =
+        crate::common::mock_script::write_mock_bash(guard.path(), "opencode", &script);
     let _env_guard = EnvRestore::set("FRONTAL_OPENCODE_BIN", &script_path);
 
     let agy_db = guard.path().join("conversation_summaries.db");

@@ -1,4 +1,3 @@
-use std::env;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -6,9 +5,7 @@ use std::path::PathBuf;
 use crate::config::UserConfig;
 
 pub fn config_path() -> Option<PathBuf> {
-    env::var("HOME")
-        .ok()
-        .map(|h| PathBuf::from(h).join(".frontal").join("config.toml"))
+    crate::infra::paths::frontal_dir().map(|dir| dir.join("config.toml"))
 }
 
 pub fn load() -> UserConfig {

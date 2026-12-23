@@ -7,6 +7,11 @@ WIKI_DIR="$COMMON_ROOT/.wiki"
 cd "$ROOT_DIR"
 source "$ROOT_DIR/.agents/scripts/constants.sh"
 
+PYTHON_BIN="${PYTHON_BIN:-python3}"
+if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+fi
+
 MODE="full"
 DOMAIN=""
 
@@ -51,7 +56,7 @@ errors=0
 if [[ ! -f "$ROOT_DIR/.agents/hooks.json" ]]; then
   echo "Error: .agents/hooks.json is missing." >&2
   errors=$((errors + 1))
-elif ! python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$ROOT_DIR/.agents/hooks.json"; then
+elif ! "$PYTHON_BIN" -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$ROOT_DIR/.agents/hooks.json"; then
   echo "Error: .agents/hooks.json contains invalid JSON." >&2
   errors=$((errors + 1))
 fi
@@ -60,14 +65,14 @@ if [[ "$MODE" != "full" ]]; then
   if [[ ! -f "$ROOT_DIR/.agents/feature_map.json" ]]; then
     echo "Error: .agents/feature_map.json is missing." >&2
     errors=$((errors + 1))
-  elif ! python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$ROOT_DIR/.agents/feature_map.json"; then
+  elif ! "$PYTHON_BIN" -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$ROOT_DIR/.agents/feature_map.json"; then
     echo "Error: .agents/feature_map.json contains invalid JSON." >&2
     errors=$((errors + 1))
   fi
 fi
 
 hook_state="$ROOT_DIR/.agents/hooks/_state.py"
-if [[ ! -f "$hook_state" ]] || ! python3 -B -c '
+if [[ ! -f "$hook_state" ]] || ! "$PYTHON_BIN" -B -c '
 import sys
 with open(sys.argv[1], encoding="utf-8") as f:
     compile(f.read(), sys.argv[1], "exec")
@@ -93,7 +98,7 @@ for spath in "$ROOT_DIR"/.agents/scripts/*.sh "$ROOT_DIR"/.agents/skills/*/scrip
 done
 
 wf_script="$ROOT_DIR/.agents/skills/frontal-quality-gate/scripts/audit_workflow.py"
-if [[ ! -f "$wf_script" ]] || ! python3 -c '
+if [[ ! -f "$wf_script" ]] || ! "$PYTHON_BIN" -c '
 import sys
 with open(sys.argv[1], encoding="utf-8") as f:
     wrapped = "async def _wf():\n" + "".join("    " + line for line in f)

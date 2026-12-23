@@ -5,7 +5,12 @@ ROOT_DIR="$(git rev-parse --show-toplevel)"
 cd "$ROOT_DIR"
 source "$ROOT_DIR/.agents/scripts/constants.sh"
 
-python3 - "$ROOT_DIR" "$NEAR_CEILING" <<'PY'
+PYTHON_BIN="${PYTHON_BIN:-python3}"
+if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+fi
+
+"$PYTHON_BIN" - "$ROOT_DIR" "$NEAR_CEILING" <<'PY'
 import json
 import os
 import re

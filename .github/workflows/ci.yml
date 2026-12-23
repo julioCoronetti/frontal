@@ -84,6 +84,34 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ATOMIC_OVERRIDE=1 .agents/skills/frontal-quality-gate/scripts/quality_gate.sh --full
 
+  verify-windows:
+    name: Windows Verification Pipeline
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo Build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows
+
+      - name: Format Check
+        run: cargo fmt --check
+
+      - name: Check Locked Targets
+        run: cargo check --locked --all-targets --quiet
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test Suite
+        run: cargo test --quiet -- --test-threads=4
+
   kani:
     name: Kani Formal Proofs
     runs-on: ubuntu-latest

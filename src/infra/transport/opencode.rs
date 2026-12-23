@@ -14,7 +14,7 @@ pub fn resolve_opencode_binary() -> PathBuf {
             return candidate;
         }
     }
-    PathBuf::from("opencode")
+    crate::infra::paths::resolve_executable("opencode", &[])
 }
 
 pub fn is_valid_opencode_session_id(s: &str) -> bool {
@@ -226,7 +226,7 @@ pub fn run_opencode_command_with_bin(
             return Err(err.to_string());
         }
         None => {
-            guard.signal(libc::SIGTERM);
+            guard.terminate();
             let sigterm_deadline = Instant::now() + Duration::from_millis(50);
             let mut terminated = false;
             while Instant::now() < sigterm_deadline {

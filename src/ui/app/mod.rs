@@ -128,10 +128,9 @@ impl App {
         let mut initial_tab = TabState::new(active_session.clone(), String::from("New session"));
         initial_tab.backend = backend;
         let cwd_path = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let cwd_display = if let Ok(home) = std::env::var("HOME") {
-            let home_path = std::path::PathBuf::from(&home);
+        let cwd_display = if let Some(home_path) = crate::infra::paths::home_dir() {
             if let Ok(rel) = cwd_path.strip_prefix(&home_path) {
-                format!("~/{}", rel.display())
+                format!("~/{}", rel.to_string_lossy().replace('\\', "/"))
             } else {
                 cwd_path.display().to_string()
             }

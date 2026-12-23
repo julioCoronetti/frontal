@@ -45,6 +45,9 @@ fn has_process_group_primitive(tokens: &[CodeToken]) -> bool {
     has_ident(tokens, "killpg")
         || has_ident(tokens, "setpgid")
         || has_ident(tokens, "PR_SET_PDEATHSIG")
+        || has_ident(tokens, "CreateJobObjectW")
+        || has_ident(tokens, "AssignProcessToJobObject")
+        || has_ident(tokens, "TerminateJobObject")
 }
 
 fn has_raw_subprocess_spawn(tokens: &[CodeToken]) -> bool {

@@ -1,5 +1,4 @@
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -13,9 +12,14 @@ use frontal::ui::autocomplete::AutocompletePopover;
 use frontal::ui::modal::CommandsModal;
 use frontal::ui::tab::TurnEvent;
 
-use crate::common::{press_key, test_app, TempFileGuard};
+use crate::common::mock_script::write_mock_bash;
+use crate::common::{press_key, test_app, TempDirGuard};
 
-fn write_mock_agy_binary(name: &str, compact_exit: i32, compact_out: &str) -> TempFileGuard {
+fn write_mock_agy_binary(
+    name: &str,
+    compact_exit: i32,
+    compact_out: &str,
+) -> (TempDirGuard, PathBuf) {
     let body = format!(
         "#!/usr/bin/env bash\n\
          if [[ \"${{1:-}}\" == \"--conversation\" ]]; then\n\
@@ -42,9 +46,9 @@ fn write_mock_agy_binary(name: &str, compact_exit: i32, compact_out: &str) -> Te
         exit_code = compact_exit,
         msg = compact_out
     );
-    let guard = TempFileGuard::new(&format!("frontal_mock_agy_compact_{}", name), "sh", &body);
-    fs::set_permissions(guard.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    guard
+    let dir = TempDirGuard::new(&format!("frontal_mock_agy_compact_{}", name));
+    let bin = write_mock_bash(dir.path(), "agy", &body);
+    (dir, bin)
 }
 
 #[test]
@@ -181,11 +185,11 @@ fn test_compact_command_agy_pre_flight_guards() {
 
 #[tokio::test]
 async fn test_compact_active_session_agy_success_and_failure_reconnect_preserve_uuid() {
-    let ok_bin = write_mock_agy_binary("ok", 0, "Context compacted to 1.2k tokens.");
+    let (_ok_dir, ok_bin) = write_mock_agy_binary("ok", 0, "Context compacted to 1.2k tokens.");
     let mut manager = SessionManager::new();
     let cfg = EngineConfig {
         backend: BackendKind::Agy,
-        agy_bin: ok_bin.path().to_path_buf(),
+        agy_bin: ok_bin,
         conversation_id: Some("conv-compact-99".to_string()),
         ..EngineConfig::default()
     };
@@ -229,11 +233,11 @@ async fn test_compact_active_session_agy_success_and_failure_reconnect_preserve_
         .shutdown_all(std::time::Duration::from_millis(200))
         .await;
 
-    let fail_bin = write_mock_agy_binary("fail", 1, "context db temporarily locked");
+    let (_fail_dir, fail_bin) = write_mock_agy_binary("fail", 1, "context db temporarily locked");
     let mut manager_fail = SessionManager::new();
     let cfg_fail = EngineConfig {
         backend: BackendKind::Agy,
-        agy_bin: fail_bin.path().to_path_buf(),
+        agy_bin: fail_bin,
         conversation_id: Some("conv-compact-99".to_string()),
         ..EngineConfig::default()
     };

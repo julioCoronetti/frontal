@@ -4,11 +4,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use super::os;
+use super::ProcessSignal;
+
 pub(super) enum ReaperCmd {
     Schedule {
         pgid: i32,
         deadline: Instant,
     },
+    #[cfg(windows)]
+    ReleaseJob(os::OwnedJobRef),
     Drain {
         done: std::sync::mpsc::SyncSender<bool>,
     },
@@ -86,9 +91,8 @@ fn run_pgid_reaper(rx: std::sync::mpsc::Receiver<ReaperCmd>) {
             }
             if let Some(Reverse((_, pgid))) = queue.pop() {
                 if take_registered_pgid(pgid) {
-                    unsafe {
-                        libc::killpg(pgid, libc::SIGKILL);
-                    }
+                    os::signal_group(pgid, ProcessSignal::Kill);
+                    let _ = os::take_job_for_release(pgid);
                 }
             }
         }
@@ -111,6 +115,10 @@ fn run_pgid_reaper(rx: std::sync::mpsc::Receiver<ReaperCmd>) {
         match msg {
             Ok(ReaperCmd::Schedule { pgid, deadline }) => {
                 queue.push(Reverse((deadline, pgid)));
+            }
+            #[cfg(windows)]
+            Ok(ReaperCmd::ReleaseJob(job)) => {
+                drop(job);
             }
             Ok(ReaperCmd::Drain { done }) => {
                 if reaper_drained(&mut queue) {
@@ -151,6 +159,12 @@ pub fn unregister_child_pgid(pgid: i32) {
         } else {
             false
         };
+        #[cfg(windows)]
+        if let Some(job) = os::take_job_for_release(pgid) {
+            if let Some((_, tx)) = existing_reaper_sender() {
+                let _ = tx.send(ReaperCmd::ReleaseJob(job));
+            }
+        }
         if became_empty && HAS_DRAIN_WAITERS.load(Ordering::Acquire) {
             if let Some((_, tx)) = existing_reaper_sender() {
                 let _ = tx.send(ReaperCmd::Wake);
@@ -168,11 +182,12 @@ pub(super) fn take_registered_pgid(pgid: i32) -> bool {
     false
 }
 
-fn signal_pgids(pgids: Vec<i32>, sig: i32) {
+fn signal_pgids(pgids: Vec<i32>, sig: ProcessSignal, release_jobs: bool) {
     for pgid in pgids {
         if pgid > 0 {
-            unsafe {
-                libc::killpg(pgid, sig);
+            os::signal_group(pgid, sig);
+            if release_jobs {
+                let _ = os::take_job_for_release(pgid);
             }
         }
     }
@@ -184,7 +199,7 @@ pub fn kill_registered_subprocesses() {
         .ok()
         .map(|set| set.iter().copied().collect());
     if let Some(pgids) = pgids {
-        signal_pgids(pgids, libc::SIGTERM);
+        signal_pgids(pgids, ProcessSignal::Terminate, false);
     }
 }
 
@@ -192,7 +207,7 @@ pub(super) fn drain_and_sigkill_active_pgids() {
     if let Ok(mut set) = active_pgids().lock() {
         let pgids: Vec<i32> = set.drain().collect();
         drop(set);
-        signal_pgids(pgids, libc::SIGKILL);
+        signal_pgids(pgids, ProcessSignal::Kill, true);
     }
 }
 
@@ -211,7 +226,7 @@ pub fn drain_pgid_reaper(wait: Duration) -> bool {
         if pgids.is_empty() {
             return true;
         }
-        signal_pgids(pgids, libc::SIGKILL);
+        signal_pgids(pgids, ProcessSignal::Kill, true);
         return false;
     };
     let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);

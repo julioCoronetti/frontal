@@ -158,18 +158,16 @@ for line in sys.stdin:
     elif method == "session/new":
         print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{"sessionId":"acp-downgrade","configOptions":[{"id":"mode","currentValue":"auto","options":[{"value":"auto"}]}]}}), flush=True)
 "#;
-    let mock = crate::common::TempFileGuard::new("mock_acp_downgrade", "py", script);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(mock.path(), perms).unwrap();
-    }
+    let mock_dir = crate::common::TempDirGuard::new("mock_acp_downgrade");
+    let mock_bin = crate::common::mock_script::write_mock_python(
+        mock_dir.path(),
+        "mock_acp_downgrade",
+        script,
+    );
 
     let mut manager = SessionManager::new();
     let mut acp_cfg = EngineConfig::new_isolated();
-    acp_cfg.agy_bin = mock.path().to_path_buf();
+    acp_cfg.agy_bin = mock_bin;
     acp_cfg.mode = Some("plan".to_string());
     let sid = manager.create_subprocess_session(acp_cfg).await.unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(2), manager.recv())
@@ -226,17 +224,15 @@ for line in sys.stdin:
     elif method == "session/set_config_option":
         print(json.dumps({"jsonrpc":"2.0","id":mid,"error":{"code":-32000,"message":"mode rejected"}}), flush=True)
 "#;
-    let err_mock = crate::common::TempFileGuard::new("mock_acp_mode_err", "py", rpc_err_script);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(err_mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(err_mock.path(), perms).unwrap();
-    }
+    let err_mock_dir = crate::common::TempDirGuard::new("mock_acp_mode_err");
+    let err_mock_bin = crate::common::mock_script::write_mock_python(
+        err_mock_dir.path(),
+        "mock_acp_mode_err",
+        rpc_err_script,
+    );
     let mut err_mgr = SessionManager::new();
     let mut err_cfg = EngineConfig::new_isolated();
-    err_cfg.agy_bin = err_mock.path().to_path_buf();
+    err_cfg.agy_bin = err_mock_bin;
     err_cfg.mode = Some("plan".to_string());
     let err_sid = err_mgr.create_subprocess_session(err_cfg).await.unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(2), err_mgr.recv())

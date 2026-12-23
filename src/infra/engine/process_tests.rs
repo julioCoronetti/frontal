@@ -54,6 +54,7 @@ fn drain_pgid_reaper_clears_disconnected_or_wedged_sender() {
     assert!(existing_reaper_sender().is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn drain_pgid_reaper_handles_uninitialized_all_clear_wake_and_escalate() {
     use std::os::unix::process::ExitStatusExt;
@@ -127,4 +128,40 @@ fn drain_pgid_reaper_handles_uninitialized_all_clear_wake_and_escalate() {
     assert!(active_pgids().lock().is_ok_and(|set| set.is_empty()));
     let status2 = child2.wait().expect("wait escalated child2");
     assert_eq!(status2.signal(), Some(libc::SIGKILL));
+}
+
+#[cfg(windows)]
+#[test]
+fn drain_pgid_reaper_handles_uninitialized_all_clear_wake_and_escalate() {
+    let _lock = TEST_REAPER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _reset = ReaperTestGuard;
+
+    assert!(drain_pgid_reaper(Duration::from_millis(10)));
+
+    let mut cmd = std::process::Command::new("cmd");
+    cmd.args(["/C", "ping -n 15 127.0.0.1 >nul"]);
+    let (mut child, guard) = spawn_std_isolated(&mut cmd).expect("spawn isolated child");
+    let _leaked_guard = std::mem::ManuallyDrop::new(guard);
+    assert!(!drain_pgid_reaper(Duration::from_millis(10)));
+    assert!(active_pgids().lock().is_ok_and(|set| set.is_empty()));
+    let status = child.wait().expect("wait killed child");
+    assert!(!status.success());
+
+    init_pgid_reaper();
+    assert!(drain_pgid_reaper(Duration::from_millis(100)));
+
+    let mut cmd_wake = std::process::Command::new("cmd");
+    cmd_wake.args(["/C", "ping -n 15 127.0.0.1 >nul"]);
+    let (mut child_wake, mut guard_wake) =
+        spawn_std_isolated(&mut cmd_wake).expect("spawn wake child");
+    let start = Instant::now();
+    let drain_thread = std::thread::spawn(|| drain_pgid_reaper(Duration::from_millis(500)));
+    while !HAS_DRAIN_WAITERS.load(Ordering::Acquire) && start.elapsed() < Duration::from_millis(200)
+    {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(HAS_DRAIN_WAITERS.load(Ordering::Acquire));
+    guard_wake.kill_sigkill_and_disarm();
+    assert!(drain_thread.join().expect("join drain thread"));
+    let _ = child_wake.wait();
 }

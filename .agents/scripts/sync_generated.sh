@@ -15,7 +15,12 @@ elif [[ -n "${1:-}" ]]; then
   exit 1
 fi
 
-python3 - "$ROOT_DIR" "$MODE" <<'PY'
+PYTHON_BIN="${PYTHON_BIN:-python3}"
+if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+fi
+
+"$PYTHON_BIN" - "$ROOT_DIR" "$MODE" <<'PY'
 import json
 import os
 import re
