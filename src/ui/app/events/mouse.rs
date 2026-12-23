@@ -5,10 +5,15 @@ use crate::ui::app::{App, AppAction, HitAction};
 impl App {
     pub(crate) fn handle_mouse(&mut self, mouse: MouseEvent) -> Option<AppAction> {
         if !self.modals.is_empty() {
-            let action = self.modals.handle_mouse_event(mouse);
-            self.dirty = true;
-            if let Some(res) = self.dispatch_modal_action(action) {
-                return res;
+            if matches!(
+                mouse.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown | MouseEventKind::Down(_)
+            ) {
+                let action = self.modals.handle_mouse_event(mouse);
+                self.dirty = true;
+                if let Some(res) = self.dispatch_modal_action(action) {
+                    return res;
+                }
             }
             return None;
         }
