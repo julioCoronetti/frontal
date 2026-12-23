@@ -52,12 +52,8 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
     let mut applied_osc52_seq: u64 = 0;
     let mut pending_osc52: Option<(u64, String)> = None;
 
-    let _ = guard.terminal_mut().hide_cursor();
-    let mut run_result: Result<(), Box<dyn std::error::Error>> = guard
-        .terminal_mut()
-        .draw(|f| app.render(f))
-        .map(|_| ())
-        .map_err(Into::into);
+    let mut run_result: Result<(), Box<dyn std::error::Error>> =
+        guard.draw_frame(|f| app.render(f)).map_err(Into::into);
 
     while run_result.is_ok() && !app.should_quit {
         tokio::select! {
@@ -305,8 +301,7 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                     app.dirty = true;
                 }
                 if app.dirty {
-                    let _ = guard.terminal_mut().hide_cursor();
-                    if let Err(err) = guard.terminal_mut().draw(|f| app.render(f)) {
+                    if let Err(err) = guard.draw_frame(|f| app.render(f)) {
                         run_result = Err(err.into());
                         break;
                     }
