@@ -183,6 +183,14 @@ fn test_frontal_binary_real_pty_startup_render_and_clean_exit() {
         "frontal did not enter alternate screen on real PTY (captured {} bytes)",
         captured.len()
     );
+    assert!(
+        captured.windows(8).any(|w| w == b"\x1b[?2026h"),
+        "frontal did not emit BeginSynchronizedUpdate on real PTY"
+    );
+    assert!(
+        captured.windows(8).any(|w| w == b"\x1b[?2026l"),
+        "frontal did not emit EndSynchronizedUpdate on real PTY"
+    );
 
     let exit_status = wait_for_ctrl_q_exit(
         master.0,

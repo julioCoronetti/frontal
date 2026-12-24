@@ -411,3 +411,50 @@ fn test_resume_command_opens_dialog_select_and_filters_query() {
         panic!("Expected Modal::Select");
     }
 }
+
+#[test]
+fn test_modal_ignores_inert_mouse_events_without_marking_dirty() {
+    use crossterm::event::{Event, MouseButton, MouseEvent, MouseEventKind};
+
+    let (mut app, _) = test_app();
+    app.active_tab_mut().editor.insert_str("/resume");
+    app.handle_terminal_event(press_key(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!app.modals.is_empty());
+
+    let mk_mouse = |kind: MouseEventKind| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: 10,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+
+    for inert in [
+        MouseEventKind::Moved,
+        MouseEventKind::Drag(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        app.dirty = false;
+        app.handle_terminal_event(mk_mouse(inert));
+        assert!(
+            !app.dirty,
+            "inert mouse event {:?} should not mark dirty while modal is open",
+            inert
+        );
+    }
+
+    for active in [
+        MouseEventKind::ScrollDown,
+        MouseEventKind::ScrollUp,
+        MouseEventKind::Down(MouseButton::Left),
+    ] {
+        app.dirty = false;
+        app.handle_terminal_event(mk_mouse(active));
+        assert!(
+            app.dirty,
+            "active mouse event {:?} should mark dirty while modal is open",
+            active
+        );
+    }
+}
