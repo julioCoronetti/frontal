@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(git rev-parse --show-toplevel)"
+cd "$ROOT_DIR"
+
+PYTHON_BIN="${PYTHON_BIN:-python3}"
+if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+fi
+
+"$ROOT_DIR/.agents/scripts/sync_generated.sh" --check
+
+while IFS= read -r file; do
+  [[ -z "$file" || ! -f "$file" ]] && continue
+  case "$file" in
+    *.sh|.githooks/*)
+      bash -n "$file"
+      ;;
+    *.py)
+      "$PYTHON_BIN" -B -c '
+import sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    src = f.read()
+if sys.argv[1].endswith("audit_workflow.py"):
+    src = "async def _wf():\n" + "".join("    " + line for line in src.splitlines(True))
+compile(src, sys.argv[1], "exec")
+' "$file"
+      ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACM)
