@@ -5,7 +5,7 @@ description: Validates commit messages and trailers, bumps SemVer versions, crea
 
 ## Card Workflow
 1. Implement in test-driven slices, keeping `Cargo.toml` version unchanged during `Card-Status: In Progress` and committing via `card_lifecycle.sh commit`.
-2. Before committing `Card-Status: In Review`, verify `.wiki/` is clean via `.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh check` and attach a valid advisor mode in the commit trailer (`Reviewed-By: Argon-Advisor <mode:none>` is rejected for `In Review`).
+2. Before committing `Card-Status: In Review`, verify `docs/wiki/` invariants via `.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh check` and attach a valid advisor mode in the commit trailer (`Reviewed-By: Argon-Advisor <mode:none>` is rejected for `In Review`).
 3. After explicit operator authorization for `Card-Status: Done`, bump SemVer (`bump-patch` for `fix`/`refactor`; `bump-minor` for structural features), create the annotated `vX.Y.Z` tag, and close the Board #8 item, keeping CLI (`-V`) and TUI (`/help`) versions identical.
 
 ## Commit Format
@@ -16,7 +16,7 @@ description: Validates commit messages and trailers, bumps SemVer versions, crea
 
 - Why: <technical justification or root cause>
 - What: <concise summary of structural or behavioral changes>
-- Invariants: <preserved invariants: L1/L2 cache, O(1) TabState indexing, POSIX pgid, etc.>
+- Invariants: <preserved invariants: L1/L2 cache, O(1) TabState indexing, cross-platform process isolation (PGID/Job Objects), etc.>
 
 Refs: #<card_or_issue>
 Card-Status: <In Progress | In Review | Done>

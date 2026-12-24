@@ -59,7 +59,7 @@
 - `tests/domains/mod.rs`
 - `tests/domains/protocol_and_cli.rs`
 - `tests/domains/viewport_and_clipboard.rs`
-- `tests/domains/architecture/`: `anti_bypass.rs`, `boundaries.rs`, `boundaries_tests.rs`, `boundary_matchers.rs`, `dag.rs`, `dependencies.rs`, `feature_map.rs`, `governance.rs`, `invariants.rs`, `lexer.rs`, `mod.rs`, `runtime_safety.rs`
+- `tests/domains/architecture/`: `anti_bypass.rs`, `boundaries.rs`, `boundaries_tests.rs`, `boundary_matchers.rs`, `dag.rs`, `dependencies.rs`, `doc_drift.rs`, `feature_map.rs`, `governance.rs`, `invariants.rs`, `lexer.rs`, `mod.rs`, `runtime_safety.rs`
 - `tests/domains/cache_and_markdown/`: `cache_l1_l2.rs`, `markdown_ast.rs`, `mod.rs`, `property_invariants.rs`, `proptest_suite.rs`, `scale_baseline.rs`, `table_wrap.rs`, `tool_clamping.rs`
 - `tests/domains/editor_and_history/`: `agent_async.rs`, `core.rs`, `media.rs`, `migrations.rs`, `mod.rs`, `opencode_sync.rs`, `shortcuts.rs`
 - `tests/domains/engine_and_session/`: `acp.rs`, `acp_lifecycle.rs`, `compact.rs`, `init_race.rs`, `lifecycle.rs`, `loom_concurrency.rs`, `media.rs`, `mod.rs`, `model_catalog.rs`, `model_identity.rs`, `opencode.rs`, `pgid_runtime.rs`, `turn_meta.rs`

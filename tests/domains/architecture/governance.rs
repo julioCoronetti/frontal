@@ -39,7 +39,7 @@ const REQUIRED_AUDIT_SURFACES: &[&str] = &[
     "ARCHITECTURE.md",
     "AGENTS.md",
     "README.md",
-    ".wiki",
+    "docs/wiki",
 ];
 
 fn parse_hook_scripts_from_constants(content: &str) -> BTreeSet<String> {

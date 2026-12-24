@@ -91,7 +91,7 @@ for h in "${HOOK_SCRIPTS[@]}"; do
   fi
 done
 
-for spath in "$ROOT_DIR"/.agents/scripts/*.sh "$ROOT_DIR"/.agents/skills/*/scripts/*.sh; do
+for spath in "$ROOT_DIR"/.agents/scripts/*.sh "$ROOT_DIR"/.agents/skills/*/scripts/*.sh "$ROOT_DIR"/.githooks/*; do
   if [[ -f "$spath" ]] && ! bash -n "$spath"; then
     errors=$((errors + 1))
   fi
@@ -161,7 +161,7 @@ if ! cargo fmt --check; then
   errors=$((errors + 1))
 fi
 
-if [[ "$MODE" == "full" ]] && [[ -d "$WIKI_DIR/.git" ]]; then
+if [[ "$MODE" == "full" ]] && [[ -d "$ROOT_DIR/docs/wiki" ]]; then
   if ! "$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" check-invariants; then
     errors=$((errors + 1))
   fi

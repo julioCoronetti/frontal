@@ -1,6 +1,6 @@
 # Frontal
 
-Asynchronous, decoupled Terminal User Interface (TUI) harness in **Rust** for driving agentic CLI backends — **Antigravity CLI (`agy`)** over ACP (JSON-RPC 2.0) and **OpenCode (`opencode`)** over NDJSON — at a stable **60 FPS** with zero external runtime dependencies.
+Asynchronous, decoupled, cross-platform (**Linux, native Windows, and macOS**) Terminal User Interface (TUI) harness in **Rust** for driving agentic CLI backends — **Antigravity CLI (`agy`)** over ACP (JSON-RPC 2.0) and **OpenCode (`opencode`)** over NDJSON — at a stable **60 FPS** with zero external runtime dependencies.
 
 ---
 
@@ -30,8 +30,13 @@ Frontal isolates terminal rendering from AI engine execution by communicating wi
 
 The canonical catalog of slash commands, modals, keybindings, and dependencies is auto-generated in [.agents/feature_map.json](./.agents/feature_map.json) (and available in-app via `/help` and `Ctrl+P`). Key essentials:
 
-- **Core Slash Commands:** `/new`, `/model`, `/mode`, `/resume`, `/rename <title>`, `/compact`, `/quota`, `/clear`, `/help`, `/quit` (`/exit`).
+<!-- AUTO-GEN:COMMANDS:START -->
+- **Core Slash Commands:** `/new`, `/model`, `/mode`, `/resume`, `/rename`, `/quota`, `/clear`, `/compact`, `/quit` (`/exit`), `/help`.
+<!-- AUTO-GEN:COMMANDS:END -->
 - **Core Keybindings:** `Enter` (submit), `Shift+Enter` / `Alt+Enter` / `Ctrl+J` (newline), `Esc` ×2 (interrupt turn), `Ctrl+P` (command palette), `Ctrl+T` / `Ctrl+W` / `Alt+1..9` (tabs), `Ctrl+B` (sidebar), `Ctrl+V` / `Alt+V` (paste text/image), `Ctrl+C` (copy/clear/quit), `Ctrl+Q` (quit).
+<!-- AUTO-GEN:CI_PLATFORMS:START -->
+- **CI Verification Targets:** `ubuntu-latest`, `windows-latest`.
+<!-- AUTO-GEN:CI_PLATFORMS:END -->
 
 ---
 

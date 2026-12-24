@@ -22,7 +22,7 @@ jobs:
 
       - name: Agent Hooks, Workflow & Script Syntax Check
         run: |
-          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh
+          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh .githooks/*
           python3 -B -c '
           import json
           json.load(open(".agents/hooks.json", encoding="utf-8"))
@@ -79,6 +79,11 @@ jobs:
           .agents/scripts/sync_generated.sh --check
           cargo check --locked --all-targets --quiet
 
+      - name: Verify Markdown Links & Anchors
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --no-progress README.md ARCHITECTURE.md AGENTS.md docs/wiki .agents/docs .agents/skills
+
       - name: Canonical Quality Gate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -103,6 +108,10 @@ jobs:
       - name: Format Check
         run: cargo fmt --check
 
+      - name: Verify Generated Metadata
+        shell: bash
+        run: .agents/scripts/sync_generated.sh --check
+
       - name: Check Locked Targets
         run: cargo check --locked --all-targets --quiet
 
@@ -111,6 +120,51 @@ jobs:
 
       - name: Test Suite
         run: cargo test --quiet -- --test-threads=4
+
+  structural-doc-guard:
+    name: Structural Doc & Context Guard
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Enforce Doc/Context Review on Structural Changes
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ ",$PR_LABELS," == *",docs-not-needed,"* ]]; then
+            echo "Bypassed via label 'docs-not-needed'."
+            exit 0
+          fi
+
+          changed=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+          structural=()
+          docs_touched=0
+
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            case "$file" in
+              Cargo.toml|deny.toml|.github/workflows/ci.yml|src/ui/commands_registry.rs|src/infra/paths.rs|src/infra/engine/process/*)
+                structural+=("$file")
+                ;;
+            esac
+            case "$file" in
+              README.md|ARCHITECTURE.md|AGENTS.md|docs/wiki/*|.agents/docs/*|.agents/skills/*)
+                docs_touched=1
+                ;;
+            esac
+          done <<< "$changed"
+
+          if [[ ${#structural[@]} -gt 0 ]] && [[ "$docs_touched" -eq 0 ]]; then
+            echo "Error: Structural files changed without updating documentation/context:" >&2
+            printf '  - %s\n' "${structural[@]}" >&2
+            echo "Update the relevant docs (README.md, ARCHITECTURE.md, AGENTS.md, docs/wiki/, or .agents/docs/) or apply label 'docs-not-needed'." >&2
+            exit 1
+          fi
+          echo "Structural doc guard passed."
 
   kani:
     name: Kani Formal Proofs

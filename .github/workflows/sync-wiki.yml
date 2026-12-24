@@ -1,0 +1,48 @@
+name: Sync GitHub Wiki on Release
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "docs/wiki/**"
+      - ".github/workflows/sync-wiki.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-wiki
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish-wiki:
+    name: Publish docs/wiki to GitHub Wiki
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Checkout GitHub Wiki
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: .wiki-publish
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify Wiki Invariants
+        run: .agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh check-invariants
+
+      - name: Sync docs/wiki into Wiki Repository
+        run: |
+          cp docs/wiki/*.md .wiki-publish/
+          cd .wiki-publish
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "Wiki is already up to date."
+            exit 0
+          fi
+          git add -A
+          git commit -m "docs(wiki): sync release docs from main [skip ci]"
+          git push origin HEAD

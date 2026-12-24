@@ -4,6 +4,7 @@ pub mod boundaries_tests;
 mod boundary_matchers;
 pub mod dag;
 pub mod dependencies;
+pub mod doc_drift;
 pub mod feature_map;
 pub mod governance;
 pub mod invariants;
