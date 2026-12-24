@@ -281,10 +281,80 @@ def build_structure_md():
     return "\n".join(sections)
 
 
+def format_commands_line():
+    parts = []
+    for cmd in parse_commands():
+        slash = cmd.get("slash")
+        if not slash:
+            continue
+        alias = cmd.get("alias")
+        if alias:
+            parts.append(f"`{slash}` (`{alias}`)")
+        else:
+            parts.append(f"`{slash}`")
+    return "- **Core Slash Commands:** " + ", ".join(parts) + "."
+
+
+def format_dependencies_line():
+    manifest = read_text("Cargo.toml")
+    deps = []
+    section = ""
+    for raw in manifest.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line
+            continue
+        if line and not line.startswith("#") and "=" in line:
+            name = line.split("=", 1)[0].strip()
+            if section == "[dependencies]":
+                deps.append((name, f"`{name}`"))
+            elif section == "[target.'cfg(unix)'.dependencies]":
+                deps.append((name, f"`{name}` (Unix)"))
+    deps.sort(key=lambda item: item[0])
+    return ", ".join(label for _, label in deps)
+
+
+def format_ci_platforms_line():
+    ci_src = read_text(".github/workflows/ci.yml")
+    runners = sorted(set(re.findall(r"^\s*runs-on:\s*([A-Za-z0-9._-]+)", ci_src, re.M)))
+    joined = ", ".join(f"`{r}`" for r in runners)
+    return f"- **CI Verification Targets:** {joined}."
+
+
+def apply_autogen_blocks(text, blocks):
+    updated = text
+    for key, body in blocks.items():
+        pattern = re.compile(
+            rf"(<!-- AUTO-GEN:{re.escape(key)}:START -->\n).*?(\n<!-- AUTO-GEN:{re.escape(key)}:END -->)",
+            re.S,
+        )
+        if not pattern.search(updated):
+            raise RuntimeError(f"Missing AUTO-GEN:{key} markers")
+        updated = pattern.sub(lambda m: f"{m.group(1)}{body}{m.group(2)}", updated, count=1)
+    return updated
+
+
 outputs = {
     ".agents/feature_map.json": json.dumps(build_feature_map(), indent=2) + "\n",
     ".agents/docs/structure.md": build_structure_md(),
 }
+
+autogen_targets = {
+    "README.md": {
+        "COMMANDS": format_commands_line(),
+        "CI_PLATFORMS": format_ci_platforms_line(),
+    },
+    "docs/wiki/Home.md": {
+        "DEPENDENCIES": format_dependencies_line(),
+    },
+}
+
+for rel_path, blocks in autogen_targets.items():
+    full_path = os.path.join(root, rel_path)
+    if os.path.isfile(full_path):
+        with open(full_path, "r", encoding="utf-8") as f:
+            raw = f.read().replace("\r\n", "\n")
+        outputs[rel_path] = apply_autogen_blocks(raw, blocks)
 
 drifted = []
 for rel_path, expected in outputs.items():
@@ -292,12 +362,12 @@ for rel_path, expected in outputs.items():
     current = None
     if os.path.isfile(full_path):
         with open(full_path, "r", encoding="utf-8") as f:
-            current = f.read()
+            current = f.read().replace("\r\n", "\n")
     if current != expected:
         drifted.append(rel_path)
         if mode == "write":
-            os.makedirs(os.path.dirname(full_path), exist_ok=True)
-            with open(full_path, "w", encoding="utf-8") as f:
+            os.makedirs(os.path.dirname(full_path) or root, exist_ok=True)
+            with open(full_path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(expected)
 
 if mode == "check":
@@ -309,7 +379,11 @@ if mode == "check":
             file=sys.stderr,
         )
         sys.exit(1)
-    print("Generated metadata check passed (.agents/feature_map.json, .agents/docs/structure.md).")
+    print(
+        "Generated metadata check passed ("
+        + ", ".join(sorted(outputs.keys()))
+        + ")."
+    )
 else:
     if drifted:
         print("Regenerated: " + ", ".join(drifted))
