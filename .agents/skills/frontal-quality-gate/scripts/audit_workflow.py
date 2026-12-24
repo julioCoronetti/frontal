@@ -15,7 +15,7 @@ targets = args.get("targets") or [
     "ARCHITECTURE.md",
     "AGENTS.md",
     "README.md",
-    ".wiki",
+    "docs/wiki",
 ]
 objective = args.get("objective") or "Trace architecture invariants, error handling, and test coverage gaps."
 

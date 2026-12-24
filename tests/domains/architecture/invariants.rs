@@ -315,18 +315,19 @@ fn test_documentation_and_metadata_sync() {
             );
         }
     }
-    let wiki_dir = root.join(".wiki");
-    if wiki_dir.is_dir() {
-        for entry in fs::read_dir(&wiki_dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().and_then(|s| s.to_str()) == Some("md") {
-                let content = fs::read_to_string(&path).unwrap();
-                if let Some(found) = find_hardcoded_semver(&content) {
-                    panic!(
-                        "{} must not hardcode SemVer '{}' (Cargo.toml is the single source of truth)",
-                        path.display(),
-                        found
-                    );
+    for wiki_dir in [root.join("docs").join("wiki"), root.join(".wiki")] {
+        if wiki_dir.is_dir() {
+            for entry in fs::read_dir(&wiki_dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().and_then(|s| s.to_str()) == Some("md") {
+                    let content = fs::read_to_string(&path).unwrap();
+                    if let Some(found) = find_hardcoded_semver(&content) {
+                        panic!(
+                            "{} must not hardcode SemVer '{}' (Cargo.toml is the single source of truth)",
+                            path.display(),
+                            found
+                        );
+                    }
                 }
             }
         }
