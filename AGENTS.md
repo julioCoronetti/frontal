@@ -8,7 +8,7 @@
 - Sync generated manifests (`--check` to verify drift): `.agents/scripts/sync_generated.sh`
 - Atomic commit (`.git/FRONTAL_COMMIT_EDITMSG` or flags): `.agents/skills/frontal-card-lifecycle/scripts/card_lifecycle.sh commit`
 - Quality gate (`--fast`, `--domain <name>`, `--full`): `.agents/skills/frontal-quality-gate/scripts/quality_gate.sh`
-- Install local 7-pillar verification tools (`nightly`, `cargo-deny`, `quint`, `cargo-kani`, `cargo-fuzz`, `cargo-mutants`): `.agents/scripts/install_verification_tools.sh`
+- Install local 7-pillar verification tools on Linux (`nightly`, `cargo-deny`, `quint`, `cargo-kani`, `cargo-fuzz`, `cargo-mutants`; on Windows, run `.agents/` scripts via Git Bash while Kani/Fuzz/Mutants/Quint run in CI `ubuntu-latest`): `.agents/scripts/install_verification_tools.sh`
 - Full suite (`tests/suite.rs`): `cargo test --quiet`
 - Targeted domain (discover active domains via `bootstrap.sh` or `.agents/feature_map.json`): `cargo test --test suite domains::<domain>`
 

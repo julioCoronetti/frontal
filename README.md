@@ -22,7 +22,7 @@ Frontal isolates terminal rendering from AI engine execution by communicating wi
 - **Multiline Prompt Editor & Multimodal Input:** `ropey` B-Tree buffer with layout caching, atomic `@file` / `/command` / `[Image #N]` extmarks, automatic paste folding (`> 5` lines), native clipboard RGBA-to-PNG capture (`Ctrl+V` / `Alt+V`) backed by a pure-Rust DEFLATE encoder and SHA-256 LRU media cache (`~/.frontal/cache/media/`), drag-and-drop image paths, and OSC 52 copy fallback.
 - **Context Telemetry & `/compact` Indicator:** Responsive Context Sidebar (`>= 100` cols, `Ctrl+B` toggle) and narrow-screen footer gauge displaying real token usage against the model's usable context window, semaphore status (`< 50%` green, `50–74%` yellow, `>= 75%` red with explicit `Run /compact` warning), and live updates from ACP `usage_update.used`.
 - **Unified Multi-Backend Workflows:** Runtime model discovery (`agy models`, `opencode models`) with live modal refresh and effort selector (`/model`), backend-aware execution modes (`/mode`), real CLI/API quota and OpenCode stats (`/quota`), and unified SQLite WAL + external session history (`/resume`, `/rename`, two-step deletion).
-- **Process Isolation & Safety Guardian:** Every child engine spawns in its own POSIX process group (`setpgid(0, 0)`, `PR_SET_PDEATHSIG(SIGTERM)`) with dedicated reaper escalation (`SIGINT` -> `SIGTERM` -> `SIGKILL`). Destructive shell/SQL tool calls trigger an interactive containment modal before execution.
+- **Process Isolation, Synchronized Rendering & Safety Guardian:** Every child engine spawns in an isolated process group (`setpgid(0, 0)` + `PR_SET_PDEATHSIG(SIGTERM)` on Unix; zero-dependency Win32 Job Objects on Windows, ADR-009) with dedicated reaper escalation, while `TerminalGuard` buffers stdout and wraps frames in DEC Mode 2026 (`BeginSynchronizedUpdate`/`EndSynchronizedUpdate`). Destructive shell/SQL tool calls trigger an interactive containment modal before execution.
 
 ---
 
@@ -30,7 +30,7 @@ Frontal isolates terminal rendering from AI engine execution by communicating wi
 
 The canonical catalog of slash commands, modals, keybindings, and dependencies is auto-generated in [.agents/feature_map.json](./.agents/feature_map.json) (and available in-app via `/help` and `Ctrl+P`). Key essentials:
 
-- **Core Slash Commands:** `/new`, `/model`, `/mode`, `/resume`, `/rename <title>`, `/quota`, `/clear`, `/help`, `/quit` (`/exit`).
+- **Core Slash Commands:** `/new`, `/model`, `/mode`, `/resume`, `/rename <title>`, `/compact`, `/quota`, `/clear`, `/help`, `/quit` (`/exit`).
 - **Core Keybindings:** `Enter` (submit), `Shift+Enter` / `Alt+Enter` / `Ctrl+J` (newline), `Esc` ×2 (interrupt turn), `Ctrl+P` (command palette), `Ctrl+T` / `Ctrl+W` / `Alt+1..9` (tabs), `Ctrl+B` (sidebar), `Ctrl+V` / `Alt+V` (paste text/image), `Ctrl+C` (copy/clear/quit), `Ctrl+Q` (quit).
 
 ---
@@ -42,7 +42,7 @@ Frontal is organized into a single Cargo crate with mechanically enforced unidir
 | Layer | Responsibility | Key Crates |
 | :--- | :--- | :--- |
 | **Core (`src/core/`)** | Pure domain types, NDJSON/ACP parsers, backend descriptors, `ModelSpec`, risk matrix, config/usage schemas (zero I/O) | `serde`, `serde_json` |
-| **Infra (`src/infra/`)** | `BackendRegistry`, `AcpEngine`, `OpenCodeEngine`, POSIX process reaper, `SessionManager`, SQLite WAL `PromptHistory`, `UsageService`, clipboard/PNG/LRU cache | `tokio`, `tokio-util`, `rusqlite`, `arboard`, `libc`, `bytes`, `futures-util` |
+| **Infra (`src/infra/`)** | `BackendRegistry`, `AcpEngine`, `OpenCodeEngine`, cross-platform process reaper, `paths`, `SessionManager`, SQLite WAL `PromptHistory`, `UsageService`, clipboard/PNG/LRU cache | `tokio`, `tokio-util`, `rusqlite`, `arboard`, `libc` (Unix), `bytes`, `futures-util` |
 | **UI (`src/ui/`)** | Non-blocking 60 FPS event loop, `TabState`/`TurnState`, L1/L2 `RenderCache`, Markdown/highlighting, `PromptEditor`, floating modals, Atlas Crimson theme | `ratatui`, `crossterm`, `ropey`, `pulldown-cmark`, `syntect` |
 
 Layer rules, runtime invariants, ADRs, and the 10-release structural audit protocol are defined in [ARCHITECTURE.md](./ARCHITECTURE.md).
@@ -52,7 +52,7 @@ Layer rules, runtime invariants, ADRs, and the 10-release structural audit proto
 ## 5. Build, Test, and Run
 
 ### Prerequisites
-- Stable Rust toolchain (`cargo`, `rustc`, 2021 edition).
+- Stable Rust toolchain (`cargo`, `rustc`, 2021 edition). On Windows, Visual Studio C++ Build Tools (MSVC) and Git Bash (for `.agents/` scripts).
 - At least one supported backend binary in `PATH` (`agy` and/or `opencode`), or explicit paths via `--agy-bin` / `--opencode-bin`.
 
 ### Build & Verification

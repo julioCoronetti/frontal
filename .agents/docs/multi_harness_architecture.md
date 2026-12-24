@@ -19,7 +19,7 @@ Technical reference for Frontal's multi-backend architecture (`Agy` via ACP JSON
 | :--- | :--- | :--- | :--- |
 | **Backend Descriptors** | `BackendKind`, `BackendDescriptor`, `SessionKey` | `src/core/backend.rs` | Pure identifiers, capabilities, mode/effort policies, and composite session keys. |
 | **Backend Registry** | `BackendAdapter`, `BackendRegistry` | `src/infra/backends/{mod.rs,agy.rs,opencode.rs}` | Static dispatch for engine spawn, model discovery, catalog loading, external history/deletion, and usage/stats. |
-| **Engine Dispatcher** | `FrontalEngine` | `src/infra/session/{mod.rs,config.rs,lifecycle.rs}` | Unified session multiplexing (`Acp`, `OpenCode`, `Replay`) and pre-attach envelope buffering. |
+| **Engine Dispatcher** | `FrontalEngine` | `src/infra/engine/mod.rs` & `src/infra/session/{mod.rs,config.rs,lifecycle.rs}` | Unified session multiplexing (`Acp`, `OpenCode`, `Replay`) and pre-attach envelope buffering. |
 | **Agy Engine** | `AcpEngine` | `src/infra/engine/acp/{mod.rs,coordinator.rs,handshake.rs,setup.rs}` | Persistent `agy acp --stdio` JSON-RPC 2.0 client with Base64 `ImageContentBlock` attachments and `usage_update` (`size` + `used`) handling. |
 | **OpenCode Engine** | `OpenCodeEngine` | `src/infra/engine/opencode.rs` | Per-turn `opencode run` supervisor with `--file` attachments and lock-free `AtomicI32` `interrupt()`. |
 | **Stream Parsers** | `AgyStreamParser`, `OpenCodeStreamParser`, `parse_session_update` | `src/core/protocol/{agy.rs,opencode.rs,acp.rs}` | Pure protocol decoders producing canonical `StreamEvent` values (`AgyStreamParser` retained for `FixtureReplayEngine`). |
@@ -48,8 +48,8 @@ Technical reference for Frontal's multi-backend architecture (`Agy` via ACP JSON
    - Builds CLI arguments: `["run", "--format", "json", "--thinking", "--auto", "--model", "<provider>/<model>#<variant>", ...("--file", "<path>"), "--", "<prompt>"]` (or `--agent plan` in `plan` mode).
    - Maps effort into `#<variant>` (`Low -> low`, `Medium -> high`, `High -> max`; verbatim if `#` is already present).
    - Appends `["--session", id]` when `conversation_id` starts with `ses_`.
-   - Spawns with `setpgid(0, 0)`, `PR_SET_PDEATHSIG(libc::SIGTERM)`, `stdin = Stdio::null()`, and PGID ownership via `ProcessGroupGuard` (`src/infra/engine/process/{mod.rs,reaper.rs}`).
-   - `interrupt()` reads `active_pgid: AtomicI32` with `SeqCst` `pending_interrupt` pairing and signals `process::signal_pgid(pgid, libc::SIGINT)` without locking any mutex on the UI thread.
+   - Spawns via `spawn_tokio_isolated` (`stdin = Stdio::null()`) with OS isolation (`setpgid(0, 0)` + `PR_SET_PDEATHSIG` on Unix; Win32 Job Objects on Windows) and `ProcessGroupGuard` ownership (`src/infra/engine/process/{mod.rs,reaper.rs,unix.rs,windows.rs}`).
+   - `interrupt()` reads `active_pgid: AtomicI32` with `SeqCst` `pending_interrupt` pairing and calls `process::signal_process_group(pgid, ProcessSignal::Interrupt)` without locking any mutex on the UI thread.
 3. **Turn Termination & Non-Blocking Guarantee:**
    - Clean exit (`0`) emits synthesized `StreamEvent::Result` with accumulated `TokenUsage` and never emits `EngineEvent::ProcessExited`.
    - Non-zero exit without prior `StreamEvent::Error` emits `StreamEvent::Error` containing `stderr` tail.
