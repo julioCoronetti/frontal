@@ -1,7 +1,7 @@
 # Frontal Architecture Contract & ADRs
 
 **Version Source:** [Cargo.toml](./Cargo.toml) (`CARGO_PKG_VERSION`) | **Status:** Canonical architectural reference  
-**Companion docs:** [AGENTS.md](./AGENTS.md) (guardrails & commands) · [.agents/docs/structure.md](./.agents/docs/structure.md) (module index) · [.agents/docs/multi_harness_architecture.md](./.agents/docs/multi_harness_architecture.md) (multi-backend guide) · [.wiki/Frontal-Architecture.md](./.wiki/Frontal-Architecture.md) (narrative overview)
+**Companion docs:** [AGENTS.md](./AGENTS.md) (guardrails & commands) · [.agents/docs/structure.md](./.agents/docs/structure.md) (module index) · [.agents/docs/multi_harness_architecture.md](./.agents/docs/multi_harness_architecture.md) (multi-backend guide) · [docs/wiki/Frontal-Architecture.md](./docs/wiki/Frontal-Architecture.md) (narrative overview)
 
 ---
 
