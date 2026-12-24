@@ -1,16 +1,17 @@
 ---
 name: frontal-wiki-sync
-description: Audits wiki documentation invariants and commits updates in the local .wiki/ mirror. Use when editing .wiki/ pages or before committing Card-Status: In Review or Done.
+description: Audits wiki documentation invariants in docs/wiki/ (published automatically to GitHub Wiki on releases to main via sync-wiki.yml).
 ---
 
-## Mirror Governance
-- Keep `.wiki/` clean before `Card-Status: In Review` or `Done` commits.
-- Never hardcode package versions in `.wiki/` Markdown (`Cargo.toml` is the single source of truth).
+## Wiki Governance
+- Canonical wiki pages live inside the repository under `docs/wiki/` (`Home.md`, `Frontal-Architecture.md`) and are reviewed in normal PRs targeting `develop`.
+- GitHub Wiki (`frontal.wiki.git`) is published automatically on release merges to `main` via `.github/workflows/sync-wiki.yml` (never maintain or push a manual `.wiki/` mirror).
+- Never hardcode package versions in `docs/wiki/` Markdown (`Cargo.toml` is the single source of truth).
 
 ## Steps
-1. Inspect `.wiki/` working tree status:
+1. Inspect `docs/wiki/` working tree status:
    `.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh status`
-2. Stage, validate, and commit `.wiki/` updates (exits `0` cleanly when no-op):
-   `.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh commit "update architecture docs for card #<id>"`
-3. Verify clean mirror state and invariants (must exit `0`):
+2. Verify clean state and invariants (must exit `0`):
    `.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh check`
+3. Run invariant checks only (used by CI and `quality_gate.sh`):
+   `.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh check-invariants`

@@ -2,13 +2,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
-COMMON_ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 cd "$ROOT_DIR"
 
-WIKI_DIR="$COMMON_ROOT/.wiki"
+WIKI_SOURCE_DIR="$ROOT_DIR/docs/wiki"
 
 usage() {
-  echo "Usage: $0 {status|check|check-invariants|commit <summary>}" >&2
+  echo "Usage: $0 {status|check|check-invariants}" >&2
   exit 1
 }
 
@@ -17,7 +16,7 @@ validate_docs() {
   current_version=$(grep '^version = ' Cargo.toml | cut -d '"' -f 2)
 
   local doc
-  for doc in "$WIKI_DIR/Home.md" "$WIKI_DIR/Frontal-Architecture.md"; do
+  for doc in "$WIKI_SOURCE_DIR/Home.md" "$WIKI_SOURCE_DIR/Frontal-Architecture.md"; do
     if [[ ! -f "$doc" ]]; then
       echo "Error: Expected wiki page missing: $doc" >&2
       exit 1
@@ -28,24 +27,19 @@ validate_docs() {
     fi
   done
 
-  echo "Wiki invariant checks passed (Cargo.toml version: $current_version; zero hardcoded versions in wiki)."
+  echo "Wiki invariant checks passed (Cargo.toml version: $current_version; zero hardcoded versions in docs/wiki)."
 }
 
 cmd="${1:-}"
 
-if [[ ! -d "$WIKI_DIR/.git" ]]; then
-  echo "Error: .wiki repository mirror not found at $WIKI_DIR." >&2
-  exit 1
-fi
-
 case "$cmd" in
   status)
-    git -C "$WIKI_DIR" status -s
+    git status -s -- docs/wiki
     ;;
   check)
-    uncommitted=$(git -C "$WIKI_DIR" status --porcelain)
+    uncommitted=$(git status --porcelain -- docs/wiki)
     if [[ -n "$uncommitted" ]]; then
-      echo "Error: Uncommitted changes detected in .wiki mirror:" >&2
+      echo "Error: Uncommitted changes detected in docs/wiki:" >&2
       echo "$uncommitted" >&2
       exit 1
     fi
@@ -53,25 +47,6 @@ case "$cmd" in
     ;;
   check-invariants)
     validate_docs
-    ;;
-  commit)
-    if [[ "$ROOT_DIR" != "$COMMON_ROOT" ]] && [[ "${WIKI_WORKTREE_ALLOW:-0}" != "1" ]]; then
-      echo "Error: Committing .wiki from a linked worktree is blocked to prevent mirror races. Commit .wiki from $COMMON_ROOT on develop (or set WIKI_WORKTREE_ALLOW=1)." >&2
-      exit 1
-    fi
-    summary="${2:-}"
-    if [[ -z "$summary" ]]; then
-      echo "Error: Commit summary required (e.g. 'update architecture docs for card #<id>')." >&2
-      exit 1
-    fi
-    if [[ -z "$(git -C "$WIKI_DIR" status --porcelain)" ]]; then
-      echo "No changes to commit in .wiki mirror."
-      exit 0
-    fi
-    validate_docs
-    git -C "$WIKI_DIR" add -A
-    git -C "$WIKI_DIR" commit -m "docs(wiki): $summary"
-    echo "Committed changes in .wiki mirror."
     ;;
   *)
     usage
