@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 
 SUBAGENT_TTL = 45
 WORKFLOW_TTL = 180
@@ -9,7 +10,7 @@ WORKFLOW_TTL = 180
 
 def get_state_dir(root_dir, create=False):
     ws_hash = hashlib.md5(root_dir.encode("utf-8")).hexdigest()[:12]
-    state_dir = f"/tmp/frontal-hooks-{ws_hash}"
+    state_dir = os.path.join(tempfile.gettempdir(), f"frontal-hooks-{ws_hash}")
     if create:
         os.makedirs(state_dir, exist_ok=True)
     return state_dir
