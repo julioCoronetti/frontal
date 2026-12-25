@@ -10,7 +10,7 @@ on:
 
 concurrency:
   group: sync-wiki
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -18,25 +18,38 @@ permissions:
 jobs:
   publish-wiki:
     name: Publish docs/wiki to GitHub Wiki
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Checkout GitHub Wiki
+      - name: Checkout Main Repository
         uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository }}.wiki
-          path: .wiki-publish
-          token: ${{ secrets.GITHUB_TOKEN }}
+          ref: main
 
       - name: Verify Wiki Invariants
         run: .agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh check-invariants
 
+      - name: Clone GitHub Wiki
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          WIKI_DIR="${{ runner.temp }}/wiki-publish"
+          if ! git clone "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.wiki.git" "$WIKI_DIR"; then
+            echo "Error: Failed to clone ${GITHUB_REPOSITORY}.wiki.git. Ensure GitHub Wiki is enabled and initialized." >&2
+            exit 1
+          fi
+
       - name: Sync docs/wiki into Wiki Repository
         run: |
-          cp docs/wiki/*.md .wiki-publish/
-          cd .wiki-publish
+          WIKI_DIR="${{ runner.temp }}/wiki-publish"
+          shopt -s nullglob
+          pages=(docs/wiki/*.md)
+          if [[ ${#pages[@]} -eq 0 ]]; then
+            echo "Error: docs/wiki/ contains no markdown pages; aborting destructive sync." >&2
+            exit 1
+          fi
+          rsync -a --delete --exclude='.git' docs/wiki/ "$WIKI_DIR/"
+          cd "$WIKI_DIR"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [[ -z "$(git status --porcelain)" ]]; then

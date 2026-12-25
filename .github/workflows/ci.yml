@@ -10,6 +10,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -19,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Agent Hooks, Workflow & Script Syntax Check
         run: |
@@ -35,21 +40,33 @@ jobs:
               compile("async def _wf():\n" + "".join("    " + l for l in f), wf, "exec")
           '
 
-      - name: Validate HEAD Commit Contract
-        if: github.event_name == 'push'
+      - name: Validate Commit Contract
         run: |
           source .agents/scripts/constants.sh
-          if [[ "$(git cat-file -p HEAD | grep -c '^parent ')" -le 1 ]]; then
-            msg=$(git log -1 --pretty=format:"%B")
+          validate_sha() {
+            local sha="$1"
+            local msg header tmp_file
+            msg=$(git log -1 --pretty=format:"%B" "$sha" | tr -d '\r')
             header=$(printf '%s\n' "$msg" | head -n 1)
             if ! [[ "$header" =~ $COMMIT_HEADER_REGEX ]]; then
-              echo "Error: Commit header must follow Conventional Commits (<type>(<scope>): <summary>, max 72 chars)." >&2
+              echo "Error: Commit $sha header must follow Conventional Commits (<type>(<scope>): <summary>, max 72 chars)." >&2
               echo "Header: '$header'" >&2
               exit 1
             fi
             if printf '%s\n' "$msg" | grep -qE "^(Refs|Card-Status): "; then
-              .agents/skills/frontal-card-lifecycle/scripts/card_lifecycle.sh validate-commit --head
+              tmp_file="$(mktemp)"
+              printf '%s\n' "$msg" > "$tmp_file"
+              .agents/skills/frontal-card-lifecycle/scripts/card_lifecycle.sh validate-commit "$tmp_file"
+              rm -f "$tmp_file"
             fi
+          }
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            while IFS= read -r sha; do
+              [[ -z "$sha" ]] && continue
+              validate_sha "$sha"
+            done < <(git rev-list --no-merges "origin/${{ github.base_ref }}..HEAD")
+          elif [[ "$(git cat-file -p HEAD | grep -c '^parent ')" -le 1 ]]; then
+            validate_sha HEAD
           fi
 
       - name: Install Rust Toolchain
@@ -80,9 +97,9 @@ jobs:
           cargo check --locked --all-targets --quiet
 
       - name: Verify Markdown Links & Anchors
-        uses: lycheeverse/lychee-action@v2
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8
         with:
-          args: --offline --no-progress README.md ARCHITECTURE.md AGENTS.md docs/wiki .agents/docs .agents/skills
+          args: --offline --include-fragments --no-progress *.md docs .agents/docs .agents/skills
 
       - name: Canonical Quality Gate
         env:
@@ -94,6 +111,27 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Verify Scripts, Hooks, JSON & Wiki Invariants
+        shell: bash
+        run: |
+          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh .githooks/*
+          PYTHON_BIN="${PYTHON_BIN:-python3}"
+          if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
+            PYTHON_BIN="python"
+          fi
+          "$PYTHON_BIN" -B -c '
+          import json
+          json.load(open(".agents/hooks.json", encoding="utf-8"))
+          json.load(open(".agents/feature_map.json", encoding="utf-8"))
+          st = ".agents/hooks/_state.py"
+          with open(st, encoding="utf-8") as f:
+              compile(f.read(), st, "exec")
+          wf = ".agents/skills/frontal-quality-gate/scripts/audit_workflow.py"
+          with open(wf, encoding="utf-8") as f:
+              compile("async def _wf():\n" + "".join("    " + l for l in f), wf, "exec")
+          '
+          .agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh check-invariants
 
       - name: Install Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -119,52 +157,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Test Suite
-        run: cargo test --quiet -- --test-threads=4
-
-  structural-doc-guard:
-    name: Structural Doc & Context Guard
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Enforce Doc/Context Review on Structural Changes
-        env:
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if [[ ",$PR_LABELS," == *",docs-not-needed,"* ]]; then
-            echo "Bypassed via label 'docs-not-needed'."
-            exit 0
-          fi
-
-          changed=$(git diff --name-only "origin/${BASE_REF}...HEAD")
-          structural=()
-          docs_touched=0
-
-          while IFS= read -r file; do
-            [[ -z "$file" ]] && continue
-            case "$file" in
-              Cargo.toml|deny.toml|.github/workflows/ci.yml|src/ui/commands_registry.rs|src/infra/paths.rs|src/infra/engine/process/*)
-                structural+=("$file")
-                ;;
-            esac
-            case "$file" in
-              README.md|ARCHITECTURE.md|AGENTS.md|docs/wiki/*|.agents/docs/*|.agents/skills/*)
-                docs_touched=1
-                ;;
-            esac
-          done <<< "$changed"
-
-          if [[ ${#structural[@]} -gt 0 ]] && [[ "$docs_touched" -eq 0 ]]; then
-            echo "Error: Structural files changed without updating documentation/context:" >&2
-            printf '  - %s\n' "${structural[@]}" >&2
-            echo "Update the relevant docs (README.md, ARCHITECTURE.md, AGENTS.md, docs/wiki/, or .agents/docs/) or apply label 'docs-not-needed'." >&2
-            exit 1
-          fi
-          echo "Structural doc guard passed."
+        run: cargo test --quiet -- --test-threads=2
 
   kani:
     name: Kani Formal Proofs
@@ -178,18 +171,18 @@ jobs:
       - name: Cache Cargo & Kani
         uses: Swatinem/rust-cache@v2
         with:
-          key: kani
+          key: kani-0.69.0
 
       - name: Cache Kani Setup
         uses: actions/cache@v4
         with:
           path: ~/.kani
-          key: kani-setup-${{ runner.os }}-v1
+          key: kani-setup-${{ runner.os }}-0.69.0-v1
 
       - name: Install Kani Verifier
         run: |
           if ! command -v cargo-kani >/dev/null 2>&1; then
-            cargo install --locked kani-verifier
+            cargo install --locked kani-verifier --version 0.69.0
           fi
           if [ ! -d "$HOME/.kani" ]; then
             cargo kani setup
@@ -218,7 +211,7 @@ jobs:
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
         with:
-          tool: cargo-fuzz
+          tool: cargo-fuzz@0.13.2
 
       - name: Cache Fuzz Build
         uses: Swatinem/rust-cache@v2
@@ -238,20 +231,34 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check src/core/ Diff Scope
+        id: core-diff
+        run: |
+          if [[ -n "$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- src/core/)" ]]; then
+            echo "has_core=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_core=false" >> "$GITHUB_OUTPUT"
+            echo "No src/core/ changes in PR diff; skipping mutation testing."
+          fi
+
       - name: Install Rust Toolchain
+        if: steps.core-diff.outputs.has_core == 'true'
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install cargo-mutants & cargo-nextest
+        if: steps.core-diff.outputs.has_core == 'true'
         uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
         with:
-          tool: cargo-mutants,cargo-nextest
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.154
 
       - name: Cache Cargo Build
+        if: steps.core-diff.outputs.has_core == 'true'
         uses: Swatinem/rust-cache@v2
         with:
           key: mutants
 
       - name: Run cargo-mutants on PR Diff
+        if: steps.core-diff.outputs.has_core == 'true'
         run: |
-          git diff "origin/${{ github.base_ref }}...HEAD" > pr.diff
-          cargo mutants --config tests/mutants.toml --test-tool nextest --in-diff pr.diff --jobs 2
+          git diff "origin/${{ github.base_ref }}...HEAD" > "${{ runner.temp }}/pr.diff"
+          cargo mutants --config tests/mutants.toml --test-tool nextest --in-diff "${{ runner.temp }}/pr.diff" --jobs 2

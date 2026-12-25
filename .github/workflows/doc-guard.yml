@@ -1,0 +1,60 @@
+name: Structural Doc Guard
+
+on:
+  pull_request:
+    branches: [ "main", "develop" ]
+    types: [ opened, synchronize, reopened, labeled, unlabeled ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  structural-doc-guard:
+    name: Structural Doc & Context Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Enforce Doc/Context Review on Structural Changes
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ ",$PR_LABELS," == *",docs-not-needed,"* ]]; then
+            echo "Bypassed via label 'docs-not-needed'."
+            exit 0
+          fi
+
+          changed=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+          structural=()
+          docs_touched=0
+
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            case "$file" in
+              Cargo.toml|deny.toml|clippy.toml|rustfmt.toml|.gitattributes|.gitignore|.githooks/*|.github/workflows/*|.agents/hooks.json|.agents/hooks/*|.agents/scripts/*|tests/domains/architecture/*|src/ui/commands_registry.rs|src/ui/modal/mod.rs|src/ui/app/events/keyboard.rs|src/core/backend.rs|src/infra/paths.rs|src/infra/process/*)
+                structural+=("$file")
+                ;;
+            esac
+            case "$file" in
+              .agents/docs/structure.md)
+                ;;
+              README.md|ARCHITECTURE.md|AGENTS.md|docs/wiki/*|.agents/docs/*|.agents/skills/*/SKILL.md)
+                docs_touched=1
+                ;;
+            esac
+          done <<< "$changed"
+
+          if [[ ${#structural[@]} -gt 0 ]] && [[ "$docs_touched" -eq 0 ]]; then
+            echo "Error: Structural files changed without updating documentation/context:" >&2
+            printf '  - %s\n' "${structural[@]}" >&2
+            echo "Update the relevant docs (README.md, ARCHITECTURE.md, AGENTS.md, docs/wiki/, .agents/docs/, or .agents/skills/*/SKILL.md) or apply label 'docs-not-needed'." >&2
+            exit 1
+          fi
+          echo "Structural doc guard passed."

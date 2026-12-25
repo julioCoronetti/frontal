@@ -11,6 +11,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -35,7 +38,7 @@ jobs:
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
         with:
-          tool: cargo-fuzz
+          tool: cargo-fuzz@0.13.2
 
       - name: Cache Fuzz Build
         uses: Swatinem/rust-cache@v2
@@ -58,18 +61,18 @@ jobs:
       - name: Cache Cargo & Kani
         uses: Swatinem/rust-cache@v2
         with:
-          key: kani-deep
+          key: kani-deep-0.69.0
 
       - name: Cache Kani Setup
         uses: actions/cache@v4
         with:
           path: ~/.kani
-          key: kani-setup-${{ runner.os }}-v1
+          key: kani-setup-${{ runner.os }}-0.69.0-v1
 
       - name: Install Kani Verifier
         run: |
           if ! command -v cargo-kani >/dev/null 2>&1; then
-            cargo install --locked kani-verifier
+            cargo install --locked kani-verifier --version 0.69.0
           fi
           if [ ! -d "$HOME/.kani" ]; then
             cargo kani setup
@@ -94,7 +97,7 @@ jobs:
       - name: Install cargo-mutants & cargo-nextest
         uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
         with:
-          tool: cargo-mutants,cargo-nextest
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.154
 
       - name: Cache Cargo Build
         uses: Swatinem/rust-cache@v2
