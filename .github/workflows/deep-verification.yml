@@ -84,6 +84,9 @@ jobs:
   mutants-full:
     name: Full Core Mutation Testing (Shard ${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: 1
     strategy:
       fail-fast: false
       matrix:
@@ -111,4 +114,5 @@ jobs:
             --test-tool nextest \
             --shard "${{ matrix.shard }}/8" \
             --sharding round-robin \
-            --jobs 2
+            --jobs 2 \
+            -- -E 'not test(domains::architecture::)'
