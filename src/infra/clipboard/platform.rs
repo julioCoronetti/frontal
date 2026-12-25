@@ -15,7 +15,7 @@ fn run_command_bounded(program: &str, args: &[&str], max_bytes: usize) -> Option
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let (mut child, mut guard) = crate::engine::spawn_std_isolated(&mut cmd).ok()?;
+    let (mut child, mut guard) = crate::infra::process::spawn_std_isolated(&mut cmd).ok()?;
     let stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();

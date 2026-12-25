@@ -20,7 +20,7 @@
 - Keep generated `.agents/feature_map.json` and `.agents/docs/structure.md` synchronized via `.agents/scripts/sync_generated.sh` (mechanically verified by `quality_gate.sh --full` and `domains::architecture::feature_map`).
 - Isolate test fixtures with `PromptHistory::open_in_memory()` and `SystemClipboard::new_isolated()`.
 - Resolve OS directories and executables (`HOME`/`USERPROFILE`, `XDG_DATA_HOME`/`LOCALAPPDATA`, `.exe`/`.cmd`) exclusively through `src/infra/paths.rs`.
-- Never use `libc` or `std::os::unix` outside `#[cfg(unix)]` (in production `src/`, `libc` is restricted to `src/infra/engine/process/unix.rs`).
+- Never use `libc` or `std::os::unix` outside `#[cfg(unix)]` (in production `src/`, `libc` is restricted to `src/infra/process/unix.rs`).
 - Write mock subprocess tests via `tests/common/mock_script.rs` (`write_mock_bash` / `write_mock_python`) normalizing `\` to `/` in interpolated Bash paths; on Windows run `quality_gate.sh --full` via Git Bash with `FRONTAL_TEST_THREADS=2`.
 
 ## Documentation & Knowledge Index

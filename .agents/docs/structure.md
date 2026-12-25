@@ -21,11 +21,13 @@
 - `src/infra/mod.rs`
 - `src/infra/model_catalog.rs`
 - `src/infra/paths.rs`
+- `src/infra/process_tests.rs`
 - `src/infra/sqlite.rs`
 - `src/infra/backends/`: `agent.rs`, `agy.rs`, `compact.rs`, `mod.rs`, `opencode.rs`, `opencode_store/messages.rs`, `opencode_store/mod.rs`, `transcript.rs`
 - `src/infra/clipboard/`: `deflate.rs`, `image_codec.rs`, `media_cache.rs`, `mod.rs`, `platform.rs`
-- `src/infra/engine/`: `acp/coordinator.rs`, `acp/handshake.rs`, `acp/mod.rs`, `acp/setup.rs`, `mod.rs`, `opencode.rs`, `process/mod.rs`, `process/reaper.rs`, `process/unix.rs`, `process/windows.rs`, `process_tests.rs`
+- `src/infra/engine/`: `acp/coordinator.rs`, `acp/handshake.rs`, `acp/mod.rs`, `acp/setup.rs`, `lifecycle.rs`, `mod.rs`, `opencode.rs`
 - `src/infra/history/`: `api.rs`, `external.rs`, `hydrate.rs`, `messages.rs`, `migrations.rs`, `mod.rs`, `session_types.rs`, `sessions.rs`, `sync.rs`, `telemetry.rs`, `worker.rs`
+- `src/infra/process/`: `mod.rs`, `reaper.rs`, `unix.rs`, `windows.rs`
 - `src/infra/session/`: `config.rs`, `lifecycle.rs`, `mod.rs`
 - `src/infra/transport/`: `mod.rs`, `opencode.rs`, `replay.rs`
 - `src/infra/usage/`: `cli.rs`, `fetch.rs`, `mod.rs`, `opencode_api.rs`, `stats.rs`

@@ -167,7 +167,7 @@ pub fn run_opencode_command_with_bin(
         .stderr(Stdio::piped());
 
     let (mut child, mut guard) =
-        crate::engine::spawn_std_isolated(&mut cmd).map_err(|e| e.to_string())?;
+        crate::infra::process::spawn_std_isolated(&mut cmd).map_err(|e| e.to_string())?;
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();

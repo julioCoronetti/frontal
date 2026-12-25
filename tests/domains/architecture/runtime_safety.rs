@@ -118,16 +118,16 @@ fn test_runtime_safety_anti_pattern_ratchets() {
             }
         }
 
-        if has_process_group_primitive(&tokens) && !rel.starts_with("src/infra/engine/process/") {
+        if has_process_group_primitive(&tokens) && !rel.starts_with("src/infra/process/") {
             violations.push(format!(
-                "{}: killpg/setpgid/PR_SET_PDEATHSIG must be centralized in src/infra/engine/process/",
+                "{}: OS process-group/Job primitives must be centralized in src/infra/process/",
                 rel
             ));
         }
 
-        if has_raw_subprocess_spawn(&tokens) && !rel.starts_with("src/infra/engine/process/") {
+        if has_raw_subprocess_spawn(&tokens) && !rel.starts_with("src/infra/process/") {
             violations.push(format!(
-                "{}: raw Command .spawn()/.output()/.status() forbidden outside src/infra/engine/process/ (use spawn_*_isolated)",
+                "{}: raw Command .spawn()/.output()/.status() forbidden outside src/infra/process/ (use spawn_*_isolated)",
                 rel
             ));
         }

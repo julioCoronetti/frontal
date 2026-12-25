@@ -13,9 +13,8 @@ use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
 
 use futures_util::StreamExt;
 
-use super::process::{
-    shutdown_isolated_child, spawn_piped_isolated, spawn_stderr_tail_task, ProcessGroupGuard,
-};
+use super::lifecycle::{shutdown_isolated_child, spawn_piped_isolated, spawn_stderr_tail_task};
+use crate::infra::process::ProcessGroupGuard;
 use crate::protocol::acp::{parse_acp_line, AcpIncoming};
 use crate::protocol::{PromptPayload, ProtocolError, SessionEnvelope, SessionId};
 use crate::transport::{EngineConfig, EngineError};

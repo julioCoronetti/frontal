@@ -7,6 +7,7 @@ pub(super) fn configure_std_command(cmd: &mut std::process::Command) {
     cmd.process_group(0);
     unsafe {
         cmd.pre_exec(move || {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             if libc::getppid() != parent_pid {
                 libc::_exit(1);
@@ -21,6 +22,7 @@ pub(super) fn configure_tokio_command(cmd: &mut tokio::process::Command) {
     cmd.process_group(0);
     unsafe {
         cmd.pre_exec(move || {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             if libc::getppid() != parent_pid {
                 libc::_exit(1);
@@ -33,6 +35,10 @@ pub(super) fn configure_tokio_command(cmd: &mut tokio::process::Command) {
 pub(super) fn attach_std_child(_child: &std::process::Child) {}
 
 pub(super) fn attach_tokio_child(_child: &tokio::process::Child) {}
+
+pub(super) fn has_tracked_target(pgid: i32) -> bool {
+    pgid > 0
+}
 
 pub(super) fn signal_group(pgid: i32, sig: ProcessSignal) {
     if pgid > 0 {

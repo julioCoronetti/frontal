@@ -18,7 +18,7 @@ pub fn run_bounded_command(
     .stderr(Stdio::piped());
 
     let (mut child, guard) =
-        crate::engine::spawn_std_isolated(&mut cmd).map_err(|e| e.to_string())?;
+        crate::infra::process::spawn_std_isolated(&mut cmd).map_err(|e| e.to_string())?;
     let guard = std::sync::Arc::new(std::sync::Mutex::new(Some(guard)));
     let thread_guard = std::sync::Arc::clone(&guard);
     #[cfg(not(unix))]

@@ -8,8 +8,8 @@ use std::path::Path;
 const ALLOW_SUPPRESSION_ALLOWLIST: &[(&str, usize)] = &[("tests/suite.rs", 1)];
 
 const UNSAFE_PROD_ALLOWLIST: &[(&str, usize)] = &[
-    ("src/infra/engine/process/unix.rs", 5),
-    ("src/infra/engine/process/windows.rs", 8),
+    ("src/infra/process/unix.rs", 5),
+    ("src/infra/process/windows.rs", 8),
 ];
 
 pub fn count_lint_suppressions(content: &str) -> usize {
