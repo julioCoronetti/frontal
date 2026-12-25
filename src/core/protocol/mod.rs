@@ -148,14 +148,45 @@ fn strip_windows_uri_leading_slash(decoded: String) -> String {
     }
 }
 
-pub fn media_uri_to_path(uri: &str) -> String {
-    if let Some(rest) = uri.strip_prefix("file://localhost") {
-        strip_windows_uri_leading_slash(percent_decode_utf8(rest))
-    } else if let Some(rest) = uri.strip_prefix("file://") {
-        strip_windows_uri_leading_slash(percent_decode_utf8(rest))
+fn strip_file_scheme(uri: &str) -> Option<&str> {
+    if uri
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
+    {
+        Some(&uri[7..])
     } else {
-        uri.to_string()
+        None
     }
+}
+
+pub fn media_uri_to_path(uri: &str) -> String {
+    let Some(rest) = strip_file_scheme(uri) else {
+        return uri.to_string();
+    };
+    if rest
+        .get(..9)
+        .is_some_and(|host| host.eq_ignore_ascii_case("localhost"))
+        && rest.as_bytes().get(9) == Some(&b'/')
+    {
+        return strip_windows_uri_leading_slash(percent_decode_utf8(&rest[9..]));
+    }
+    if rest.starts_with('/') {
+        return strip_windows_uri_leading_slash(percent_decode_utf8(rest));
+    }
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return percent_decode_utf8(rest);
+    }
+    if let Some((host, share)) = rest.split_once('/') {
+        if !host.is_empty() && !host.contains(':') && !share.is_empty() {
+            return format!(
+                "\\\\{}\\{}",
+                percent_decode_utf8(host),
+                percent_decode_utf8(share).replace('/', "\\")
+            );
+        }
+    }
+    strip_windows_uri_leading_slash(percent_decode_utf8(rest))
 }
 
 pub fn media_source_label(uri: &str) -> String {

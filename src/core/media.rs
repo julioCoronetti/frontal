@@ -49,7 +49,10 @@ pub fn extract_pasted_image_path(raw: &str) -> Option<(PathBuf, &'static str)> {
     } else {
         trimmed
     };
-    if unquoted.starts_with("file://") {
+    if unquoted
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
+    {
         let path = PathBuf::from(media_uri_to_path(unquoted));
         let mime = image_mime_for_path(&path)?;
         return if path.is_file() {
