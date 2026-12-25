@@ -13,7 +13,6 @@ fi
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 
@@ -39,17 +38,20 @@ GENERATED_FILES = {
 }
 
 VERSION_BANNED_DOCS = {
-    "AGENTS.md",
-    "ARCHITECTURE.md",
-    "README.md",
+    "agents.md",
+    "architecture.md",
+    "readme.md",
 }
+
 
 def save_state():
     _state.save_state(state_dir, conv_id, role, rs_reads)
 
+
 def deny(reason):
     print(json.dumps({"decision": "deny", "reason": reason}))
     sys.exit(0)
+
 
 def allow(overwrite=None):
     out = {"decision": "allow"}
@@ -58,38 +60,62 @@ def allow(overwrite=None):
     print(json.dumps(out))
     sys.exit(0)
 
-def rel_repo_path(raw_path):
-    if not raw_path:
-        return ""
-    norm_root = os.path.abspath(root_dir)
-    abs_path = os.path.abspath(raw_path) if os.path.isabs(raw_path) else os.path.abspath(os.path.join(norm_root, raw_path))
-    try:
-        rel = os.path.relpath(abs_path, norm_root)
-    except ValueError:
-        return raw_path
-    return rel.replace(os.sep, "/")
 
 def split_shell_segments(cmd):
-    try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|()")
-        lex.whitespace_split = True
-        tokens = list(lex)
-    except ValueError:
-        return [seg.split() for seg in re.split(r"(?:&&|\|\||[;\n|&()])", cmd) if seg.strip()]
-
     segments = []
     cur = []
-    seps = {";", ";;", "&", "&&", "|", "||", "(", ")", "\n"}
-    for tok in tokens:
-        if tok in seps:
-            if cur:
-                segments.append(cur)
-                cur = []
-        else:
-            cur.append(tok)
-    if cur:
-        segments.append(cur)
+    buf = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(cmd)
+
+    def flush_word():
+        if buf:
+            cur.append("".join(buf))
+            buf.clear()
+
+    def flush_seg():
+        flush_word()
+        if cur:
+            segments.append(list(cur))
+            cur.clear()
+
+    while i < n:
+        ch = cmd[i]
+        if ch == "\\" and not in_single and i + 1 < n:
+            nxt = cmd[i + 1]
+            if (in_double and nxt == '"') or (
+                not in_double and nxt in (" ", "\t", "'", '"', ";", "|", "&")
+            ):
+                buf.append(nxt)
+                i += 2
+                continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            i += 1
+            continue
+        if ch == '"' and not in_single:
+            in_double = not in_double
+            i += 1
+            continue
+        if not in_single and not in_double:
+            if ch in (";", "\n", "|", "&", "(", ")"):
+                flush_seg()
+                if ch in ("&", "|", ";") and i + 1 < n and cmd[i + 1] == ch:
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if ch.isspace():
+                flush_word()
+                i += 1
+                continue
+        buf.append(ch)
+        i += 1
+    flush_seg()
     return segments
+
 
 def unwrap_command(seg):
     idx = 0
@@ -99,7 +125,7 @@ def unwrap_command(seg):
         if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=.*", tok):
             idx += 1
             continue
-        base = os.path.basename(tok)
+        base = _state.normalize_bin_name(tok)
         if base in wrappers:
             idx += 1
             while idx < len(seg) and seg[idx].startswith("-"):
@@ -118,8 +144,18 @@ def unwrap_command(seg):
         return base, seg[idx:]
     return "", []
 
+
 def extract_git_subcommand(git_args):
-    value_flags = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path", "--config-env"}
+    value_flags = {
+        "-C",
+        "-c",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--super-prefix",
+        "--exec-path",
+        "--config-env",
+    }
     i = 0
     while i < len(git_args):
         tok = git_args[i]
@@ -133,6 +169,7 @@ def extract_git_subcommand(git_args):
             continue
         return tok
     return ""
+
 
 def scan_rust_violations(text, forbid_allow_expect=False):
     if not text:
@@ -182,25 +219,37 @@ def scan_rust_violations(text, forbid_allow_expect=False):
         if ch == "/" and i + 1 < n and text[i + 1] == "*":
             return "block comment '/* ... */'"
         if ch == "#":
-            seg = "".join(text[i:i + 48].split())
-            if seg.startswith("#[doc") or seg.startswith("#![doc"):
-                return "doc attribute"
-            if seg.startswith("#[rustfmt::skip") or seg.startswith("#![rustfmt::skip"):
-                return "rustfmt::skip attribute"
-            if forbid_allow_expect and (
-                seg.startswith("#[allow(")
-                or seg.startswith("#![allow(")
-                or seg.startswith("#[expect(")
-                or seg.startswith("#![expect(")
-            ):
-                return "#[allow]/#[expect] attribute in src/"
+            j = i + 1
+            while j < n and text[j].isspace():
+                j += 1
+            if j < n and text[j] == "!":
+                j += 1
+                while j < n and text[j].isspace():
+                    j += 1
+            if j < n and text[j] == "[":
+                depth = 1
+                k = j + 1
+                while k < n and depth > 0:
+                    if text[k] == "[":
+                        depth += 1
+                    elif text[k] == "]":
+                        depth -= 1
+                    k += 1
+                attr_body = "".join(text[j + 1 : max(j + 1, k - 1)].split())
+                if attr_body.startswith("doc") or re.search(r"\bdoc\s*[=(]", attr_body):
+                    return "doc attribute"
+                if "rustfmt::skip" in attr_body:
+                    return "rustfmt::skip attribute"
+                if forbid_allow_expect and re.search(r"\b(?:allow|expect)\(", attr_body):
+                    return "#[allow]/#[expect] attribute"
         if ch == "i" and not is_ident:
-            seg = text[i:i + 16]
-            if seg.startswith(("include!(", "include_str!(", "include_bytes!(")):
+            seg = "".join(text[i : i + 24].split())
+            if re.match(r"include(?:_str|_bytes)?![(\[{]", seg):
                 return "include*! macro"
         prev = ch
         i += 1
     return None
+
 
 def collect_write_payloads(t_name, t_args):
     if t_name == "write_file":
@@ -215,16 +264,15 @@ def collect_write_payloads(t_name, t_args):
                 payloads.append(str(item.get("Replacement") or ""))
     return payloads
 
-def has_hardcoded_semver(text):
-    cleaned = re.sub(r"https?://\S+", "", text)
-    m = re.search(r"(?:^|[\s`(\[])v?\d+\.\d+\.(?:\d+|x)(?:$|[\s`),.\]:;])", cleaned)
-    return m.group(0).strip() if m else None
 
 if tool_name in ("invoke_subagent", "run_workflow"):
     if tool_name == "invoke_subagent" and args.get("TypeName") == "self":
         ws = args.get("Workspace") or "inherit"
         if ws not in ("branch", "share"):
-            deny("Subagent 'self' requires isolated Workspace ('branch' or 'share'); use TypeName='research' for read-only investigation.")
+            deny(
+                "Subagent 'self' requires isolated Workspace ('branch' or 'share'); "
+                "use TypeName='research' for read-only investigation."
+            )
     if role == "primary":
         rs_reads = 0
         save_state()
@@ -240,7 +288,7 @@ if tool_name == "manage_task":
 
 if tool_name == "read_file":
     path = str(args.get("Path") or "")
-    if role == "primary" and path.endswith(".rs"):
+    if role == "primary" and path.lower().endswith(".rs"):
         if rs_reads >= 8:
             deny(
                 f"Context guard: primary agent already read {rs_reads} .rs files sequentially without editing or delegating. "
@@ -252,22 +300,26 @@ if tool_name == "read_file":
 
 if tool_name in ("edit_file", "write_file"):
     path = str(args.get("Path") or "")
-    rel = rel_repo_path(path)
+    rel = _state.normalize_repo_relpath(root_dir, path)
+    rel_lower = rel.lower()
     if role == "primary":
         rs_reads = 0
         save_state()
-    if rel in GENERATED_FILES:
+    if rel_lower in GENERATED_FILES:
         deny(f"Auto-generated file '{rel}' cannot be edited directly. Run '.agents/scripts/sync_generated.sh' instead.")
     payloads = collect_write_payloads(tool_name, args)
-    if path.endswith(".rs"):
-        forbid_allow = rel.startswith("src/")
+    if rel_lower.endswith(".rs"):
+        forbid_allow = (rel_lower.startswith("src/") or rel_lower.startswith("tests/")) and rel_lower != "tests/suite.rs"
         for text in payloads:
             violation = scan_rust_violations(text, forbid_allow_expect=forbid_allow)
             if violation:
                 deny(f"AGENTS.md invariant violation: {violation} is forbidden in Rust source files ({os.path.basename(path)}).")
-    if rel in VERSION_BANNED_DOCS or (rel.startswith(".wiki/") and rel.endswith(".md")):
+    if rel_lower in VERSION_BANNED_DOCS or (
+        (rel_lower.startswith("docs/wiki/") or rel_lower.startswith(".agents/docs/"))
+        and rel_lower.endswith(".md")
+    ):
         for text in payloads:
-            found = has_hardcoded_semver(text)
+            found = _state.find_hardcoded_semver(text)
             if found:
                 deny(f"Single-source version violation: hardcoded SemVer '{found}' is forbidden in {rel} (Cargo.toml is the sole version source).")
     allow()
@@ -275,36 +327,40 @@ if tool_name in ("edit_file", "write_file"):
 if tool_name == "run_command":
     cmd = str(args.get("CommandLine") or "")
     segments = split_shell_segments(cmd)
+    invokes_quality_gate_directly = False
 
     for seg in segments:
         base, cmd_tokens = unwrap_command(seg)
         if not base:
             continue
         if base == "rg":
-            deny("ripgrep ('rg') is not installed in this environment. Use 'grep -rn' or 'grep -rnE' instead.")
+            deny("ripgrep ('rg') is not installed in this environment. Use 'grep -rn', 'git grep', or PowerShell 'Select-String' instead.")
         if base == "git":
             sub = extract_git_subcommand(cmd_tokens[1:])
             if sub in ("commit", "tag"):
-                deny("Direct 'git commit' or 'git tag' by the agent is blocked. Use card_lifecycle.sh commit/tag or wiki_sync.sh commit.")
+                deny("Direct 'git commit' or 'git tag' by the agent is blocked. Use card_lifecycle.sh commit/tag.")
         if base == "advisor.sh":
             f_count = sum(1 for t in cmd_tokens[1:] if t in ("-f", "--file") or t.startswith("--file="))
             if f_count > 4:
                 deny(f"Too many -f attachments ({f_count}) for advisor.sh; attach at most 4 files to prevent 115s print timeouts.")
+        if base == "quality_gate.sh":
+            gate_args = cmd_tokens[1:]
+            if not any(a in ("-h", "--help", "--fast", "--full", "--domain") or a.startswith("--domain=") for a in gate_args):
+                invokes_quality_gate_directly = True
 
     overwrite = {}
     if not args.get("IsDaemon") and int(args.get("WaitMsBeforeAsync") or 0) < 10000:
         overwrite["WaitMsBeforeAsync"] = 10000
 
-    if "quality_gate.sh" in cmd and not re.search(r"--(?:fast|full|domain)\b", cmd):
-        if "card_lifecycle.sh" not in cmd:
-            st = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=root_dir, capture_output=True, text=True)
-            lines = [l for l in st.stdout.splitlines() if len(l) >= 2]
-            staged = sum(1 for l in lines if l[0] != " ")
-            unstaged = sum(1 for l in lines if l[1] != " ")
-            if staged == 0 and unstaged > 0:
-                new_cmd = re.sub(r"(quality_gate\.sh)\b", r"\1 --fast", cmd, count=1)
-                if new_cmd != cmd:
-                    overwrite["CommandLine"] = new_cmd
+    if invokes_quality_gate_directly and "card_lifecycle.sh" not in cmd:
+        st = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=root_dir, capture_output=True, text=True)
+        lines = [l for l in st.stdout.splitlines() if len(l) >= 2]
+        staged = sum(1 for l in lines if l[0] != " ")
+        unstaged = sum(1 for l in lines if l[1] != " ")
+        if staged == 0 and unstaged > 0:
+            new_cmd = re.sub(r"(quality_gate\.sh)\b", r"\1 --fast", cmd, count=1)
+            if new_cmd != cmd:
+                overwrite["CommandLine"] = new_cmd
 
     allow(overwrite if overwrite else None)
 
