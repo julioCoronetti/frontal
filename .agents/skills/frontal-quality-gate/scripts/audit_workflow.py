@@ -12,6 +12,7 @@ targets = args.get("targets") or [
     ".agents/skills",
     ".agents/docs",
     ".github",
+    ".githooks",
     "ARCHITECTURE.md",
     "AGENTS.md",
     "README.md",
