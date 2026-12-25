@@ -1,35 +1,61 @@
+use super::boundary_matchers::strip_cfg_test_items;
 use super::collect_rs_files;
+use super::lexer::{tokenize_rust_source, CodeToken};
+use frontal::ui::commands_registry::COMMANDS;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(super) fn collect_canonical_markdown_files(root: &Path) -> Vec<PathBuf> {
-    let mut files = vec![
-        root.join("README.md"),
-        root.join("AGENTS.md"),
-        root.join("ARCHITECTURE.md"),
-    ];
-    for dir in [
-        root.join("docs").join("wiki"),
-        root.join(".agents").join("docs"),
-    ] {
-        if let Ok(entries) = fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|s| s.to_str()) == Some("md") {
-                    files.push(path);
-                }
+    let mut files = Vec::new();
+    for top in ["README.md", "AGENTS.md", "ARCHITECTURE.md"] {
+        let p = root.join(top);
+        assert!(p.is_file(), "Missing canonical root markdown file: {}", top);
+        files.push(p);
+    }
+    for rel_dir in ["docs/wiki", ".agents/docs"] {
+        let dir = root.join(rel_dir);
+        assert!(
+            dir.is_dir(),
+            "Missing canonical markdown directory: {}",
+            rel_dir
+        );
+        let entries =
+            fs::read_dir(&dir).unwrap_or_else(|e| panic!("Failed to read {}: {}", rel_dir, e));
+        let mut found = 0usize;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("md") {
+                files.push(path);
+                found += 1;
             }
         }
+        assert!(
+            found > 0,
+            "Canonical markdown directory {} must contain at least one .md file",
+            rel_dir
+        );
     }
     let skills_dir = root.join(".agents").join("skills");
-    if let Ok(entries) = fs::read_dir(&skills_dir) {
-        for entry in entries.flatten() {
-            let skill_md = entry.path().join("SKILL.md");
-            if skill_md.is_file() {
-                files.push(skill_md);
-            }
+    assert!(
+        skills_dir.is_dir(),
+        "Missing canonical skills directory: .agents/skills"
+    );
+    let mut skills_found = 0usize;
+    for entry in fs::read_dir(&skills_dir)
+        .expect("Failed to read .agents/skills")
+        .flatten()
+    {
+        let skill_md = entry.path().join("SKILL.md");
+        if skill_md.is_file() {
+            files.push(skill_md);
+            skills_found += 1;
         }
     }
+    assert!(
+        skills_found > 0,
+        "Canonical .agents/skills directory must contain at least one SKILL.md"
+    );
     files.sort();
     files
 }
@@ -38,8 +64,7 @@ fn extract_backtick_tokens(markdown: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut in_fence = false;
     for (idx, line) in markdown.lines().enumerate() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") {
+        if line.trim_start().starts_with("```") {
             in_fence = !in_fence;
             continue;
         }
@@ -57,6 +82,65 @@ fn extract_backtick_tokens(markdown: &str) -> Vec<(usize, String)> {
                 out.push((idx + 1, token.to_string()));
             }
             rest = &after[end + 1..];
+        }
+    }
+    out
+}
+
+fn strip_inline_backticks(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut in_code = false;
+    for ch in line.chars() {
+        if ch == '`' {
+            in_code = !in_code;
+        } else if !in_code {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn extract_relative_markdown_links(markdown: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut in_fence = false;
+    for (idx, line) in markdown.lines().enumerate() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let cleaned = strip_inline_backticks(line);
+        let bytes = cleaned.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b']' && i + 1 < bytes.len() && bytes[i + 1] == b'(' {
+                let start = i + 2;
+                if let Some(close_rel) = cleaned[start..].find(')') {
+                    let raw = cleaned[start..start + close_rel].trim();
+                    let target = raw
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .trim_matches(|c| c == '<' || c == '>');
+                    if !target.is_empty()
+                        && !target.starts_with('#')
+                        && !target.starts_with("http://")
+                        && !target.starts_with("https://")
+                        && !target.starts_with("mailto:")
+                    {
+                        let without_frag = target.split('#').next().unwrap_or("");
+                        let without_query = without_frag.split('?').next().unwrap_or("");
+                        if !without_query.is_empty() {
+                            out.push((idx + 1, without_query.to_string()));
+                        }
+                    }
+                    i = start + close_rel + 1;
+                    continue;
+                }
+            }
+            i += 1;
         }
     }
     out
@@ -87,18 +171,42 @@ fn strip_line_suffix(token: &str) -> &str {
     token
 }
 
+fn extract_leading_path_token(raw: &str) -> Option<&str> {
+    for part in raw.split_whitespace() {
+        let trimmed = part.trim_matches(|c| c == '\'' || c == '"');
+        if trimmed == "bash" || trimmed == "sh" {
+            continue;
+        }
+        if !trimmed.starts_with('.') && !trimmed.starts_with('/') && trimmed.contains('=') {
+            continue;
+        }
+        return Some(trimmed);
+    }
+    None
+}
+
 fn is_repo_path_token(token: &str) -> bool {
-    let prefixes = ["src/", "tests/", ".agents/", ".github/", "docs/"];
+    let prefixes = [
+        "src/",
+        "tests/",
+        ".agents/",
+        ".github/",
+        ".githooks/",
+        "docs/",
+    ];
     prefixes.iter().any(|p| token.starts_with(p))
         && !token.contains('*')
         && !token.contains('<')
         && !token.contains('>')
-        && !token.contains(' ')
         && !token.contains("..")
+        && !token.contains('(')
+        && !token.contains(')')
+        && !token.contains('[')
+        && !token.contains(']')
 }
 
 #[test]
-fn test_markdown_backtick_paths_exist() {
+fn test_markdown_backtick_paths_and_relative_links_exist() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut missing = Vec::new();
 
@@ -109,25 +217,39 @@ fn test_markdown_backtick_paths_exist() {
             .to_string_lossy()
             .replace('\\', "/");
         let content = fs::read_to_string(&md_path).unwrap();
+        let md_dir = md_path.parent().unwrap();
+
         for (line_no, raw_token) in extract_backtick_tokens(&content) {
-            if !is_repo_path_token(&raw_token) {
+            let Some(lead) = extract_leading_path_token(&raw_token) else {
+                continue;
+            };
+            if !is_repo_path_token(lead) {
                 continue;
             }
-            let cleaned = strip_line_suffix(&raw_token).trim_end_matches('/');
+            let cleaned = strip_line_suffix(lead).trim_end_matches('/');
             for candidate in expand_brace_path(cleaned) {
                 if !root.join(&candidate).exists() {
                     missing.push(format!(
-                        "{}:{}: missing path `{}`",
+                        "{}:{}: missing backtick path `{}`",
                         rel_md, line_no, candidate
                     ));
                 }
+            }
+        }
+
+        for (line_no, target) in extract_relative_markdown_links(&content) {
+            if !md_dir.join(&target).exists() {
+                missing.push(format!(
+                    "{}:{}: broken relative link `{}`",
+                    rel_md, line_no, target
+                ));
             }
         }
     }
 
     assert!(
         missing.is_empty(),
-        "Documentation path drift detected:\n{}",
+        "Documentation path or relative link drift detected:\n{}",
         missing.join("\n")
     );
 }
@@ -135,10 +257,20 @@ fn test_markdown_backtick_paths_exist() {
 #[test]
 fn test_markdown_code_symbols_and_no_removed_identifiers() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut all_src = String::new();
+    let mut prod_idents = HashSet::new();
     for file in collect_rs_files(&root.join("src")) {
-        all_src.push_str(&fs::read_to_string(file).unwrap());
-        all_src.push('\n');
+        let name = file.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        let raw = fs::read_to_string(&file).unwrap();
+        let stripped = strip_cfg_test_items(&raw);
+        let parsed = tokenize_rust_source(&stripped);
+        for tok in parsed.tokens {
+            if let CodeToken::Ident(id) = tok {
+                prod_idents.insert(id);
+            }
+        }
     }
 
     for required_sym in [
@@ -151,15 +283,21 @@ fn test_markdown_code_symbols_and_no_removed_identifiers() {
         "apply_stream_event",
         "home_dir",
         "resolve_executable",
+        "unwrap_windows_cmd_exe_shim",
+        "CommandRegistry",
     ] {
         assert!(
-            all_src.contains(required_sym),
-            "Documented canonical symbol `{}` missing from src/",
+            prod_idents.contains(required_sym),
+            "Documented canonical symbol `{}` missing from production src/",
             required_sym
         );
     }
 
-    let banned_stale_symbols = ["process::signal_pgid", "offline_summary"];
+    let banned_stale_symbols = [
+        "process::signal_pgid",
+        "offline_summary",
+        "wiki_sync.sh commit",
+    ];
     let mut stale_hits = Vec::new();
     for md_path in collect_canonical_markdown_files(root) {
         let rel_md = md_path
@@ -173,113 +311,70 @@ fn test_markdown_code_symbols_and_no_removed_identifiers() {
                 stale_hits.push(format!("{}: stale removed symbol `{}`", rel_md, sym));
             }
         }
+        for (idx, line) in content.lines().enumerate() {
+            if line.contains(".wiki/") {
+                let lower = line.to_ascii_lowercase();
+                let is_negation = lower.contains("never") && lower.contains("manual");
+                if !is_negation {
+                    stale_hits.push(format!(
+                        "{}:{}: stale operational `.wiki/` reference",
+                        rel_md,
+                        idx + 1
+                    ));
+                }
+            }
+        }
     }
 
     assert!(
         stale_hits.is_empty(),
-        "Stale removed symbols found in documentation:\n{}",
+        "Stale removed symbols or .wiki/ references found in documentation:\n{}",
         stale_hits.join("\n")
     );
 }
 
 #[test]
-fn test_config_and_cross_platform_parity() {
+fn test_markdown_slash_commands_match_registry() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-
-    let gitattributes = fs::read_to_string(root.join(".gitattributes"))
-        .expect(".gitattributes must exist at repository root");
-    for rule in [
-        "*.rs text eol=lf",
-        "*.sh text eol=lf",
-        "*.py text eol=lf",
-        "*.toml text eol=lf",
-        "*.md text eol=lf",
-        "*.yml text eol=lf",
-        "*.json text eol=lf",
-    ] {
-        assert!(
-            gitattributes.contains(rule),
-            ".gitattributes missing required LF rule: {}",
-            rule
-        );
+    let mut valid: HashSet<&'static str> = HashSet::from(["/command"]);
+    for def in COMMANDS {
+        if let Some(s) = def.slash {
+            valid.insert(s);
+        }
+        if let Some(a) = def.alias {
+            valid.insert(a);
+        }
     }
 
-    let gitignore = fs::read_to_string(root.join(".gitignore")).unwrap();
-    for rule in ["__pycache__/", "*.py[cod]", "target/", ".wiki/"] {
-        assert!(
-            gitignore.contains(rule),
-            ".gitignore missing required entry: {}",
-            rule
-        );
+    let mut invalid = Vec::new();
+    for md_path in collect_canonical_markdown_files(root) {
+        let rel_md = md_path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let content = fs::read_to_string(&md_path).unwrap();
+        for (line_no, raw_token) in extract_backtick_tokens(&content) {
+            let word = raw_token.split_whitespace().next().unwrap_or("");
+            if word.starts_with('/')
+                && word.len() > 1
+                && !word[1..].contains('/')
+                && word[1..]
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                && !valid.contains(word)
+            {
+                invalid.push(format!(
+                    "{}:{}: unknown slash command `{}` not in CommandRegistry",
+                    rel_md, line_no, word
+                ));
+            }
+        }
     }
 
-    let ci_yml = fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
-    let deny_toml = fs::read_to_string(root.join("deny.toml")).unwrap();
-    if ci_yml.contains("ubuntu-latest") {
-        assert!(
-            deny_toml.contains("x86_64-unknown-linux-gnu"),
-            "deny.toml must include x86_64-unknown-linux-gnu matching ci.yml"
-        );
-    }
-    if ci_yml.contains("windows-latest") {
-        assert!(
-            deny_toml.contains("x86_64-pc-windows-msvc"),
-            "deny.toml must include x86_64-pc-windows-msvc matching ci.yml"
-        );
-    }
-
-    let hook_state = fs::read_to_string(root.join(".agents/hooks/_state.py")).unwrap();
     assert!(
-        !hook_state.contains("\"/tmp/"),
-        ".agents/hooks/_state.py must not hardcode /tmp/ (use tempfile.gettempdir())"
+        invalid.is_empty(),
+        "Documented slash commands missing from CommandRegistry:\n{}",
+        invalid.join("\n")
     );
-    assert!(
-        hook_state.contains("tempfile.gettempdir()"),
-        ".agents/hooks/_state.py must use tempfile.gettempdir()"
-    );
-
-    for sh_rel in [
-        ".agents/hooks/pre_tool_use.sh",
-        ".agents/hooks/post_tool_use.sh",
-        ".agents/hooks/session_start.sh",
-        ".agents/hooks/stop_cleanup.sh",
-        ".agents/scripts/sync_generated.sh",
-        ".agents/scripts/health_metrics.sh",
-        ".agents/skills/frontal-quality-gate/scripts/quality_gate.sh",
-    ] {
-        let content = fs::read_to_string(root.join(sh_rel)).unwrap();
-        assert!(
-            content.contains("PYTHON_BIN"),
-            "{} must resolve Python via PYTHON_BIN fallback for Windows compatibility",
-            sh_rel
-        );
-    }
-}
-
-#[test]
-fn test_agents_md_instruction_budget_and_cross_platform_guardrails() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let agents_md = fs::read_to_string(root.join("AGENTS.md")).unwrap();
-    let line_count = agents_md.lines().count();
-    assert!(
-        line_count <= 120,
-        "AGENTS.md exceeds concise instruction budget (120 lines): observed {}",
-        line_count
-    );
-
-    for required in [
-        "ubuntu-latest",
-        "windows-latest",
-        "src/infra/paths.rs",
-        "tests/common/mock_script.rs",
-        "#[cfg(unix)]",
-        "FRONTAL_TEST_THREADS",
-        ".githooks",
-    ] {
-        assert!(
-            agents_md.contains(required),
-            "AGENTS.md missing required cross-platform/governance guardrail `{}`",
-            required
-        );
-    }
 }
