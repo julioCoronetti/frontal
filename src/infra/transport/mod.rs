@@ -1,4 +1,3 @@
-use std::env;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -109,11 +108,8 @@ impl EngineConfig {
     }
 
     pub fn resolve_agy_binary() -> PathBuf {
-        if let Ok(path_str) = env::var("AGY_BIN") {
-            let candidate = PathBuf::from(path_str);
-            if candidate.is_file() {
-                return candidate;
-            }
+        if let Some(candidate) = crate::infra::paths::resolve_env_binary("AGY_BIN") {
+            return candidate;
         }
         let candidates = crate::infra::paths::default_agy_candidates();
         crate::infra::paths::resolve_executable("agy", &candidates)

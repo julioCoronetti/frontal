@@ -1,4 +1,3 @@
-use std::env;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -8,11 +7,8 @@ use super::EngineConfig;
 use crate::protocol::{media_uri_to_path, PromptPayload};
 
 pub fn resolve_opencode_binary() -> PathBuf {
-    if let Ok(path_str) = env::var("FRONTAL_OPENCODE_BIN") {
-        let candidate = PathBuf::from(path_str);
-        if candidate.is_file() {
-            return candidate;
-        }
+    if let Some(candidate) = crate::infra::paths::resolve_env_binary("FRONTAL_OPENCODE_BIN") {
+        return candidate;
     }
     crate::infra::paths::resolve_executable("opencode", &[])
 }
