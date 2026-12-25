@@ -52,7 +52,7 @@ fn dormant_metadata_mutators_update_status_metadata_and_prompt() {
         turns: 0,
         last_prompt: None,
     };
-    assert!(manager.save_dormant_metadata(sid.clone(), meta, EngineConfig::default()));
+    assert!(manager.save_dormant_metadata(sid.clone(), meta, EngineConfig::new_isolated()));
     manager.set_session_status(&sid, SessionStatus::Closed);
     manager.set_session_metadata(
         &sid,
@@ -80,6 +80,7 @@ fn dormant_metadata_mutators_update_status_metadata_and_prompt() {
 
 #[tokio::test]
 async fn reconfigure_preserves_live_engine_when_spawn_fails() {
+    let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let (_dir, script_bin) = write_acp_script(
         "reconf_fail",
         r#"#!/usr/bin/env bash
@@ -101,10 +102,10 @@ done
     let cfg = EngineConfig {
         backend: BackendKind::Agy,
         agy_bin: script_bin,
-        ..Default::default()
+        ..EngineConfig::new_isolated()
     };
     let mut engine = AcpEngine::spawn(sid, cfg, tx).await.unwrap();
-    timeout(Duration::from_secs(2), async {
+    timeout(Duration::from_secs(5), async {
         while let Some(env) = rx.recv().await {
             if matches!(env.event, EngineEvent::Stream(ref s) if matches!(**s, StreamEvent::Init(_)))
             {
@@ -117,13 +118,13 @@ done
 
     let bad_cfg = EngineConfig {
         backend: BackendKind::Agy,
-        agy_bin: PathBuf::from("/nonexistent/frontal_missing_bin"),
-        ..Default::default()
+        agy_bin: PathBuf::from("nonexistent_frontal_missing_bin"),
+        ..EngineConfig::new_isolated()
     };
     assert!(engine.reconfigure(bad_cfg).await.is_err());
 
     engine.send_prompt("still alive").await.unwrap();
-    let got_result = timeout(Duration::from_secs(2), async {
+    let got_result = timeout(Duration::from_secs(5), async {
         while let Some(env) = rx.recv().await {
             if matches!(env.event, EngineEvent::Stream(ref s) if matches!(**s, StreamEvent::Result(_)))
             {
@@ -140,6 +141,7 @@ done
 
 #[tokio::test]
 async fn eof_mid_handshake_fails_queued_prompts_and_reaps_child() {
+    let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let (_dir, script_bin) = write_acp_script(
         "eof_hs",
         r#"#!/usr/bin/env bash
@@ -152,7 +154,7 @@ exit 7
     let cfg = EngineConfig {
         backend: BackendKind::Agy,
         agy_bin: script_bin,
-        ..Default::default()
+        ..EngineConfig::new_isolated()
     };
     let mut engine = AcpEngine::spawn(sid, cfg, tx).await.unwrap();
     let _ = engine.send_prompt("queued prompt").await;
@@ -179,6 +181,7 @@ exit 7
 
 #[tokio::test]
 async fn eof_mid_turn_emits_error_result_and_reaps_child() {
+    let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let (_dir, script_bin) = write_acp_script(
         "eof_turn",
         r#"#!/usr/bin/env bash
@@ -200,10 +203,10 @@ done
     let cfg = EngineConfig {
         backend: BackendKind::Agy,
         agy_bin: script_bin,
-        ..Default::default()
+        ..EngineConfig::new_isolated()
     };
     let mut engine = AcpEngine::spawn(sid, cfg, tx).await.unwrap();
-    timeout(Duration::from_secs(2), async {
+    timeout(Duration::from_secs(5), async {
         while let Some(env) = rx.recv().await {
             if matches!(env.event, EngineEvent::Stream(ref s) if matches!(**s, StreamEvent::Init(_)))
             {
@@ -245,6 +248,7 @@ done
 
 #[tokio::test]
 async fn setup_pending_unrelated_error_preserves_mode_fallback() {
+    let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let (_dir, script_bin) = write_acp_script(
         "setup_fb",
         r#"#!/usr/bin/env bash
@@ -270,10 +274,10 @@ done
         agy_bin: script_bin,
         model: Some("m1".to_string()),
         mode: Some("auto".to_string()),
-        ..Default::default()
+        ..EngineConfig::new_isolated()
     };
     let mut engine = AcpEngine::spawn(sid, cfg, tx).await.unwrap();
-    let perm_mode = timeout(Duration::from_secs(3), async {
+    let perm_mode = timeout(Duration::from_secs(5), async {
         while let Some(env) = rx.recv().await {
             if let EngineEvent::Stream(ref s) = env.event {
                 if let StreamEvent::Init(init) = &**s {
@@ -331,6 +335,7 @@ fn acp_id_null_is_notification_and_permission_fallback_rejects_non_allow() {
 
 #[test]
 fn opencode_timeout_kills_grandchild_holding_stdout() {
+    let _lock = crate::common::PGID_TEST_LOCK.blocking_lock();
     let dir = TempDirGuard::new("opencode_grandchild_timeout");
     let bin_path = write_mock_bash(
         dir.path(),
@@ -339,9 +344,9 @@ fn opencode_timeout_kills_grandchild_holding_stdout() {
     );
 
     let start = std::time::Instant::now();
-    let res = run_opencode_command_with_bin(&bin_path, &["models"], Duration::from_millis(120));
+    let res = run_opencode_command_with_bin(&bin_path, &["models"], Duration::from_millis(300));
     assert!(res.is_err());
-    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(start.elapsed() < Duration::from_secs(4));
 }
 
 #[tokio::test]

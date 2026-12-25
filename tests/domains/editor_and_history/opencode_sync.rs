@@ -78,10 +78,8 @@ fn test_opencode_discovery_filters_subagents_archived_and_normalizes_timestamps(
 fn test_opencode_message_hydration_and_turn_meta_parity() {
     let _lock = crate::common::PGID_TEST_LOCK.blocking_lock();
     let dir = TempDirGuard::new("opencode_hydrate");
-    let old_home = std::env::var("HOME").ok();
-    let old_xdg = std::env::var("XDG_DATA_HOME").ok();
-    std::env::set_var("HOME", dir.path());
-    std::env::remove_var("XDG_DATA_HOME");
+    let _home = crate::common::EnvRestore::set("HOME", dir.path());
+    let _xdg = crate::common::EnvRestore::remove("XDG_DATA_HOME");
 
     let oc_dir = dir.path().join(".local/share/opencode");
     std::fs::create_dir_all(&oc_dir).unwrap();
@@ -135,15 +133,6 @@ fn test_opencode_message_hydration_and_turn_meta_parity() {
     let meta = cache.blocks()[3].turn_meta.as_ref().unwrap();
     assert_eq!(meta.model, "opencode-go/deepseek-v4.1-flash");
     assert_eq!(meta.output_tokens, Some(85));
-
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
-    if let Some(x) = old_xdg {
-        std::env::set_var("XDG_DATA_HOME", x);
-    }
 }
 
 #[test]
@@ -306,8 +295,7 @@ async fn test_delete_ext_prefix_tombstone_and_nonblocking_drop() {
 
     let slow_script =
         crate::common::mock_script::write_mock_bash(dir.path(), "opencode_slow", "sleep 1\n");
-    let prev_bin = std::env::var("FRONTAL_OPENCODE_BIN").ok();
-    std::env::set_var("FRONTAL_OPENCODE_BIN", &slow_script);
+    let _bin_guard = crate::common::EnvRestore::set("FRONTAL_OPENCODE_BIN", &slow_script);
 
     let mut history =
         PromptHistory::open_with_external_dbs(&history_db, None, Some(opencode_db.clone()))
@@ -323,11 +311,7 @@ async fn test_delete_ext_prefix_tombstone_and_nonblocking_drop() {
         drop_start.elapsed() < Duration::from_millis(500),
         "PromptHistory::drop blocked on pending external delete"
     );
-
-    match prev_bin {
-        Some(v) => std::env::set_var("FRONTAL_OPENCODE_BIN", v),
-        None => std::env::remove_var("FRONTAL_OPENCODE_BIN"),
-    }
+    drop(_bin_guard);
 
     let reopened =
         PromptHistory::open_with_external_dbs(&history_db, None, Some(opencode_db)).unwrap();

@@ -271,22 +271,22 @@ fn test_kill_registered_subprocesses_real_termination() {
 
     let _lock = PGID_TEST_LOCK.blocking_lock();
     #[cfg(unix)]
-    let mut child = {
-        use std::os::unix::process::CommandExt;
-        Command::new("sleep")
-            .arg("30")
-            .process_group(0)
-            .spawn()
-            .expect("Failed to spawn sleep")
+    let mut cmd = {
+        let mut c = Command::new("sleep");
+        c.arg("30");
+        c
     };
     #[cfg(windows)]
-    let mut child = Command::new(crate::common::mock_script::python_executable())
-        .args(["-c", "import time; time.sleep(30)"])
-        .spawn()
-        .expect("Failed to spawn sleeper");
-    let pid = child.id() as i32;
+    let mut cmd = {
+        let mut c = Command::new(crate::common::mock_script::python_executable());
+        c.args(["-c", "import time; time.sleep(30)"]);
+        c
+    };
+    let (mut child, guard) =
+        frontal::infra::process::spawn_std_isolated(&mut cmd).expect("Failed to spawn sleeper");
+    let pid = guard.pgid();
+    let _leaked_guard = std::mem::ManuallyDrop::new(guard);
 
-    register_child_pgid(pid);
     kill_registered_subprocesses();
 
     #[cfg(unix)]
@@ -313,6 +313,7 @@ fn test_kill_registered_subprocesses_real_termination() {
         }
         assert!(exited, "Registered child should be terminated");
     }
+    unregister_child_pgid(pid);
 }
 
 #[tokio::test]
@@ -352,7 +353,7 @@ fn test_dormant_metadata_lifecycle() {
     };
     let cfg = frontal::transport::EngineConfig {
         conversation_id: Some("conv-dormant".to_string()),
-        ..Default::default()
+        ..frontal::transport::EngineConfig::new_isolated()
     };
     assert!(manager.save_dormant_metadata(sid.clone(), meta, cfg));
     assert!(manager.is_dormant(&sid));
@@ -388,7 +389,7 @@ fn test_session_handle_drop_and_collision_outside_tokio_runtime() {
         last_prompt: None,
         status: SessionStatus::Ready,
     };
-    assert!(manager.save_dormant_metadata(sid.clone(), meta, EngineConfig::default()));
+    assert!(manager.save_dormant_metadata(sid.clone(), meta, EngineConfig::new_isolated()));
     assert!(manager.is_dormant(&sid));
     manager.register_mock_session(sid.clone());
     assert!(!manager.is_dormant(&sid));
@@ -435,7 +436,7 @@ async fn test_attach_engine_collision_clears_dormant_and_commits_prompt_on_ok() 
         last_prompt: None,
         status: SessionStatus::Closed,
     };
-    assert!(manager.save_dormant_metadata(sid.clone(), meta, EngineConfig::default()));
+    assert!(manager.save_dormant_metadata(sid.clone(), meta, EngineConfig::new_isolated()));
     assert!(manager.is_dormant(&sid));
 
     manager.register_mock_session(sid.clone());

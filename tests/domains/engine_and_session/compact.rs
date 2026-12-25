@@ -147,7 +147,7 @@ async fn test_run_agy_compact_timeout_kills_process_group() {
 async fn test_backend_registry_opencode_compact_returns_auto_managed_notice() {
     let cfg = EngineConfig {
         backend: BackendKind::OpenCode,
-        ..EngineConfig::default()
+        ..EngineConfig::new_isolated()
     };
     let err = BackendRegistry::compact_session(BackendKind::OpenCode, &cfg, "ses_123")
         .await

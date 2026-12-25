@@ -91,8 +91,7 @@ async fn test_resume_synthesizes_turn_meta_from_telemetry() {
 
     let _lock = PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("turn_meta_resume");
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", guard.0.clone());
+    let _home = crate::common::EnvRestore::set("HOME", &guard.0);
 
     let mut manager = SessionManager::new();
     let session_id = SessionId::new();
@@ -146,10 +145,6 @@ async fn test_resume_synthesizes_turn_meta_from_telemetry() {
     assert!(text.contains("DeepSeek V4.1 Flash"));
     assert!(text.contains("2.5s"));
     assert!(text.contains("48.0 tok/s"));
-
-    if let Some(home) = old_home {
-        std::env::set_var("HOME", home);
-    }
 }
 
 #[test]
@@ -164,7 +159,7 @@ fn test_acp_context_used_preserves_output_tokens_on_result() {
     let mut manager = SessionManager::new();
     let session_id = SessionId::new();
     manager.register_mock_session(session_id.clone());
-    let mut app = App::new(manager, session_id.clone());
+    let mut app = App::new_isolated(manager, session_id.clone());
 
     let step = StreamEvent::StepUpdate(StepUpdateEvent {
         conversation_id: None,
@@ -215,8 +210,7 @@ async fn test_agy_resume_restores_persisted_turn_meta_and_tok_per_sec_across_tur
 
     let _lock = PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("agy_resume_turn_meta");
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", guard.0.clone());
+    let _home = crate::common::EnvRestore::set("HOME", &guard.0);
 
     let conv_id = "11111111-2222-3333-4444-555555555555";
     let transcript_dir = guard
@@ -321,10 +315,6 @@ async fn test_agy_resume_restores_persisted_turn_meta_and_tok_per_sec_across_tur
     let (_, text) = crate::common::render_app(&mut app, 120, 40);
     assert!(text.contains("2.0s · 50.0 tok/s"), "rendered:\n{text}");
     assert!(text.contains("4.0s · 100.0 tok/s"), "rendered:\n{text}");
-
-    if let Some(home) = old_home {
-        std::env::set_var("HOME", home);
-    }
 }
 
 #[tokio::test]
@@ -334,8 +324,7 @@ async fn test_agy_external_resume_without_duration_renders_output_tokens() {
 
     let _lock = PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("agy_external_resume_tokens");
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", guard.0.clone());
+    let _home = crate::common::EnvRestore::set("HOME", &guard.0);
 
     let conv_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     let transcript_dir = guard
@@ -373,8 +362,4 @@ async fn test_agy_external_resume_without_duration_renders_output_tokens() {
         text.contains("Gemini 4 Hydrogen · 497 tok"),
         "rendered:\n{text}"
     );
-
-    if let Some(home) = old_home {
-        std::env::set_var("HOME", home);
-    }
 }

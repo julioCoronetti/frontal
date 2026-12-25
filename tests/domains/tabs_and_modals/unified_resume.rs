@@ -93,10 +93,8 @@ async fn test_tab_provisional_title_upgrades_to_semantic_on_tick_while_preservin
 async fn test_resume_modal_lists_unified_agy_and_opencode_with_badges_and_metadata() {
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("unified_resume_modal");
-    let old_home = std::env::var("HOME").ok();
-    let old_xdg = std::env::var("XDG_DATA_HOME").ok();
-    std::env::set_var("HOME", guard.path());
-    std::env::remove_var("XDG_DATA_HOME");
+    let _home = crate::common::EnvRestore::set("HOME", guard.path());
+    let _xdg = crate::common::EnvRestore::remove("XDG_DATA_HOME");
 
     let agy_dir = guard.path().join(".gemini/antigravity-cli");
     std::fs::create_dir_all(&agy_dir).unwrap();
@@ -172,25 +170,14 @@ async fn test_resume_modal_lists_unified_agy_and_opencode_with_badges_and_metada
     let filtered = select.filtered_indices();
     assert_eq!(filtered.len(), 1);
     assert_eq!(select.items[filtered[0]].id, "ses_oc_u1");
-
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
-    if let Some(x) = old_xdg {
-        std::env::set_var("XDG_DATA_HOME", x);
-    }
 }
 
 #[tokio::test]
 async fn test_respawn_external_opencode_hydrates_viewport_model_effort_and_usage() {
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("respawn_ext_opencode");
-    let old_home = std::env::var("HOME").ok();
-    let old_xdg = std::env::var("XDG_DATA_HOME").ok();
-    std::env::set_var("HOME", guard.path());
-    std::env::remove_var("XDG_DATA_HOME");
+    let _home = crate::common::EnvRestore::set("HOME", guard.path());
+    let _xdg = crate::common::EnvRestore::remove("XDG_DATA_HOME");
 
     let oc_dir = guard.path().join(".local/share/opencode");
     std::fs::create_dir_all(&oc_dir).unwrap();
@@ -256,15 +243,6 @@ async fn test_respawn_external_opencode_hydrates_viewport_model_effort_and_usage
     assert_eq!(meta.effort.as_deref(), Some("max"));
     assert_eq!(app.user_config.model, "gemini-3.8-flash-high");
     assert_eq!(app.user_config.effort, "high");
-
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
-    if let Some(x) = old_xdg {
-        std::env::set_var("XDG_DATA_HOME", x);
-    }
 }
 
 #[test]

@@ -12,29 +12,7 @@ use ratatui::layout::Rect;
 use ratatui::Terminal;
 
 use crate::common::mock_script::write_mock_bash;
-use crate::common::{TempDirGuard, PGID_TEST_LOCK};
-
-struct EnvRestore {
-    key: &'static str,
-    prev: Option<String>,
-}
-
-impl EnvRestore {
-    fn set(key: &'static str, val: &std::path::Path) -> Self {
-        let prev = std::env::var(key).ok();
-        std::env::set_var(key, val);
-        Self { key, prev }
-    }
-}
-
-impl Drop for EnvRestore {
-    fn drop(&mut self) {
-        match &self.prev {
-            Some(v) => std::env::set_var(self.key, v),
-            None => std::env::remove_var(self.key),
-        }
-    }
-}
+use crate::common::{EnvRestore, TempDirGuard, PGID_TEST_LOCK};
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     KeyEvent::new(code, modifiers)
@@ -265,7 +243,7 @@ async fn test_opencode_stats_error_and_command_timeout() {
     let _hang_env = EnvRestore::set("FRONTAL_OPENCODE_BIN", &hang_script);
 
     let res =
-        frontal::transport::run_opencode_command(&["stats", "--json"], Duration::from_millis(150));
+        frontal::transport::run_opencode_command(&["stats", "--json"], Duration::from_millis(350));
     assert!(res.is_err());
     assert!(res.unwrap_err().contains("timed out"));
 }

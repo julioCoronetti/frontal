@@ -14,29 +14,7 @@ use ratatui::layout::Rect;
 use ratatui::Terminal;
 use rusqlite::Connection;
 
-use crate::common::{press_key, TempDirGuard, PGID_TEST_LOCK};
-
-struct EnvRestore {
-    key: &'static str,
-    prev: Option<String>,
-}
-
-impl EnvRestore {
-    fn set(key: &'static str, val: &std::path::Path) -> Self {
-        let prev = std::env::var(key).ok();
-        std::env::set_var(key, val);
-        Self { key, prev }
-    }
-}
-
-impl Drop for EnvRestore {
-    fn drop(&mut self) {
-        match &self.prev {
-            Some(v) => std::env::set_var(self.key, v),
-            None => std::env::remove_var(self.key),
-        }
-    }
-}
+use crate::common::{press_key, EnvRestore, TempDirGuard, PGID_TEST_LOCK};
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     KeyEvent::new(code, modifiers)
@@ -130,7 +108,7 @@ fn test_dialog_select_two_step_delete_arm_disarm_and_confirm() {
         mime_type: "image/png".to_string(),
     }];
     let args = frontal::transport::build_opencode_payload_args(
-        &frontal::transport::EngineConfig::default(),
+        &frontal::transport::EngineConfig::new_isolated(),
         Some("ses_invalid id"),
         &payload,
     );
