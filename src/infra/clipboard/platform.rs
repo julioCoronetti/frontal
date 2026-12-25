@@ -262,10 +262,49 @@ fn read_wsl_powershell_media(cache_dir: &Path) -> Result<Option<SavedMediaImage>
     Ok(None)
 }
 
+#[cfg(windows)]
+fn read_native_windows_file_drop(_cache_dir: &Path) -> Result<Option<SavedMediaImage>, String> {
+    let script = concat!(
+        "Add-Type -AssemblyName System.Windows.Forms; ",
+        "if ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) { ",
+        "foreach ($f in [System.Windows.Forms.Clipboard]::GetFileDropList()) { Write-Output $f } ",
+        "}"
+    );
+    let Some(stdout) = run_command_bounded(
+        "powershell.exe",
+        &["-NoProfile", "-NonInteractive", "-Sta", "-Command", script],
+        64 * 1024,
+    ) else {
+        return Ok(None);
+    };
+    for line in String::from_utf8_lossy(&stdout).lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(trimmed);
+        if let Some(mime) = image_mime_for_path(&path) {
+            if path.is_file() {
+                return Ok(Some(SavedMediaImage {
+                    path,
+                    mime_type: mime,
+                }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(not(windows))]
+fn read_native_windows_file_drop(_cache_dir: &Path) -> Result<Option<SavedMediaImage>, String> {
+    Ok(None)
+}
+
 pub fn read_system_clipboard_image(cache_dir: &Path) -> Result<Option<SavedMediaImage>, String> {
     let mut last_err = None;
     for reader in [
         read_arboard_media,
+        read_native_windows_file_drop,
         read_wl_paste_media,
         read_xclip_media,
         read_wsl_powershell_media,

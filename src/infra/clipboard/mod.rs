@@ -279,6 +279,12 @@ where
     }
     if let Err(err) = fs::rename(&tmp_path, &file_path) {
         let _ = fs::remove_file(&tmp_path);
+        if file_path.is_file() {
+            return Ok(SavedMediaImage {
+                path: file_path,
+                mime_type,
+            });
+        }
         return Err(format!("failed to finalize cached image: {}", err));
     }
     enforce_media_cache_quota(
