@@ -118,7 +118,7 @@ fn test_paths_cmd_shim_unwrap_strict_grammar() {
     }
     #[cfg(not(windows))]
     {
-        let _ = resolve_executable("opencode", &[real_exe.clone()]);
+        let _ = resolve_executable("opencode", std::slice::from_ref(&real_exe));
     }
 }
 

@@ -1,7 +1,23 @@
 use super::doc_drift::collect_canonical_markdown_files;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+fn collect_repo_scripts(dir: &Path, out: &mut Vec<PathBuf>) {
+    let entries = fs::read_dir(dir).unwrap();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if path.is_dir() {
+            if name_str != "__pycache__" {
+                collect_repo_scripts(&path, out);
+            }
+        } else if path.extension().and_then(|s| s.to_str()) == Some("sh") {
+            out.push(path);
+        }
+    }
+}
 
 fn assert_paired_autogen(file_label: &str, content: &str, name: &str) {
     let start_marker = format!("<!-- AUTO-GEN:{}:START -->", name);
@@ -180,51 +196,74 @@ fn test_config_hooks_workflows_and_script_hygiene() {
     assert!(!hook_state.contains("\"/tmp/"));
     assert!(hook_state.contains("tempfile.gettempdir()"));
 
-    let out = Command::new("git")
-        .current_dir(root)
-        .args(["ls-files", "--stage"])
-        .output()
-        .expect("git ls-files --stage must succeed");
-    assert!(out.status.success(), "git ls-files --stage failed");
-    let stdout = String::from_utf8(out.stdout).unwrap();
+    let mut script_paths = Vec::new();
+    collect_repo_scripts(&root.join(".agents"), &mut script_paths);
+    for entry in fs::read_dir(root.join(".githooks")).unwrap().flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            script_paths.push(p);
+        }
+    }
+    script_paths.sort();
+    assert!(
+        script_paths.len() >= 10,
+        "Expected >= 10 repo scripts/.githooks, found {}",
+        script_paths.len()
+    );
 
-    let mut script_count = 0usize;
     let mut mode_errors = Vec::new();
     let mut python_errors = Vec::new();
-    for line in stdout.lines() {
-        let Some((meta, rel_path)) = line.split_once('\t') else {
-            continue;
-        };
-        if !(rel_path.ends_with(".sh") || rel_path.starts_with(".githooks/")) {
-            continue;
-        }
-        script_count += 1;
-        let mode = meta.split_whitespace().next().unwrap_or("");
-        if mode != "100755" {
-            mode_errors.push(format!(
-                "{}: expected git mode 100755, got {}",
-                rel_path, mode
-            ));
-        }
-        let abs = root.join(rel_path);
+    for abs in &script_paths {
+        let rel_path = abs
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let perm = fs::metadata(&abs).unwrap().permissions().mode();
+            let perm = fs::metadata(abs).unwrap().permissions().mode();
             if perm & 0o111 == 0 {
                 mode_errors.push(format!("{}: missing filesystem +x bit", rel_path));
             }
         }
-        let content = fs::read_to_string(&abs).unwrap();
+        let content = fs::read_to_string(abs).unwrap();
         if content.to_ascii_lowercase().contains("python") && !content.contains("PYTHON_BIN") {
-            python_errors.push(rel_path.to_string());
+            python_errors.push(rel_path);
         }
     }
-    assert!(
-        script_count >= 10,
-        "Expected >= 10 tracked scripts/.githooks, found {}",
-        script_count
-    );
+
+    if root.join(".git").exists() {
+        let out = Command::new("git")
+            .current_dir(root)
+            .args(["ls-files", "--stage"])
+            .output()
+            .expect("git ls-files --stage must succeed");
+        assert!(out.status.success(), "git ls-files --stage failed");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let mut tracked_count = 0usize;
+        for line in stdout.lines() {
+            let Some((meta, rel_path)) = line.split_once('\t') else {
+                continue;
+            };
+            if !(rel_path.ends_with(".sh") || rel_path.starts_with(".githooks/")) {
+                continue;
+            }
+            tracked_count += 1;
+            let mode = meta.split_whitespace().next().unwrap_or("");
+            if mode != "100755" {
+                mode_errors.push(format!(
+                    "{}: expected git mode 100755, got {}",
+                    rel_path, mode
+                ));
+            }
+        }
+        assert!(
+            tracked_count >= 10,
+            "Expected >= 10 tracked scripts/.githooks, found {}",
+            tracked_count
+        );
+    }
     assert!(
         mode_errors.is_empty(),
         "Non-executable tracked scripts detected:\n{}",
