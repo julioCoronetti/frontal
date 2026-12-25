@@ -2,7 +2,7 @@ use super::collect_rs_files;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn collect_canonical_markdown_files(root: &Path) -> Vec<PathBuf> {
+pub(super) fn collect_canonical_markdown_files(root: &Path) -> Vec<PathBuf> {
     let mut files = vec![
         root.join("README.md"),
         root.join("AGENTS.md"),
