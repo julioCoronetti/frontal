@@ -12,7 +12,7 @@
 - `src/core/model_catalog.rs`
 - `src/core/model_spec.rs`
 - `src/core/protocol/`: `acp.rs`, `agy.rs`, `events.rs`, `mod.rs`, `opencode.rs`
-- `src/core/security/`: `mod.rs`, `shell.rs`, `sql.rs`
+- `src/core/security/`: `mod.rs`, `shell.rs`, `sql.rs`, `windows_shell.rs`
 - `src/core/usage/`: `mod.rs`, `opencode_parse.rs`, `parse.rs`
 
 ## Infrastructure & IPC (`src/infra/`)
