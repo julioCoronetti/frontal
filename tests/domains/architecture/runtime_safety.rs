@@ -8,7 +8,6 @@ use std::path::Path;
 const INFRA_THREAD_SLEEP_ALLOWLIST: &[&str] = &[
     "src/infra/clipboard/platform.rs",
     "src/infra/transport/opencode.rs",
-    "src/infra/usage/cli.rs",
 ];
 
 fn has_thread_sleep(tokens: &[CodeToken]) -> bool {

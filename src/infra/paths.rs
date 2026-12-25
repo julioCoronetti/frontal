@@ -141,9 +141,7 @@ fn parse_cmd_exe_shim_target(cmd_dir: &Path, content: &str) -> Option<PathBuf> {
         return None;
     }
     let lower_target = raw_target.to_ascii_lowercase();
-    let rel_raw = if lower_target.starts_with("%dp0%") {
-        &raw_target[5..]
-    } else if lower_target.starts_with("%~dp0") {
+    let rel_raw = if lower_target.starts_with("%dp0%") || lower_target.starts_with("%~dp0") {
         &raw_target[5..]
     } else {
         return None;

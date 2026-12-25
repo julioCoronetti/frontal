@@ -1,4 +1,5 @@
-use std::process::{Command, Stdio};
+use std::io::{Read, Write};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 use crate::core::usage::{parse_quota_summary_groups, UsagePlanInfo, UsageSummary};
@@ -8,7 +9,7 @@ pub fn run_bounded_command(
     mut cmd: Command,
     stdin_data: Option<Vec<u8>>,
     timeout: Duration,
-) -> Result<std::process::Output, String> {
+) -> Result<Output, String> {
     cmd.stdin(if stdin_data.is_some() {
         Stdio::piped()
     } else {
@@ -21,16 +22,29 @@ pub fn run_bounded_command(
         crate::infra::process::spawn_std_isolated(&mut cmd).map_err(|e| e.to_string())?;
     let guard = std::sync::Arc::new(std::sync::Mutex::new(Some(guard)));
     let thread_guard = std::sync::Arc::clone(&guard);
-    #[cfg(not(unix))]
-    let timed_out = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    #[cfg(not(unix))]
-    let thread_timed_out = std::sync::Arc::clone(&timed_out);
 
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+        let stdout_handle = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stdout_pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let stderr_handle = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stderr_pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        });
+
         if let (Some(bytes), Some(mut stdin)) = (stdin_data, child.stdin.take()) {
-            use std::io::Write;
             if let Err(err) = stdin.write_all(&bytes) {
+                drop(stdin);
                 if let Some(mut guard) = thread_guard
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -38,31 +52,18 @@ pub fn run_bounded_command(
                 {
                     guard.kill_sigkill_and_disarm();
                 }
-                #[cfg(not(unix))]
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = stdout_handle.join();
+                let _ = stderr_handle.join();
                 let _ = tx.send(Err(err));
                 return;
             }
         }
-        #[cfg(not(unix))]
-        let out = {
-            loop {
-                match child.try_wait() {
-                    Ok(Some(_)) => break child.wait_with_output(),
-                    Ok(None) => {
-                        if thread_timed_out.load(std::sync::atomic::Ordering::Acquire) {
-                            let _ = child.kill();
-                            break child.wait_with_output();
-                        }
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    Err(e) => break Err(e),
-                }
-            }
-        };
-        #[cfg(unix)]
-        let out = child.wait_with_output();
+
+        let wait_res = child.wait();
+        let stdout = stdout_handle.join().unwrap_or_default();
+        let stderr = stderr_handle.join().unwrap_or_default();
         if let Some(mut guard) = thread_guard
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -70,6 +71,11 @@ pub fn run_bounded_command(
         {
             guard.disarm();
         }
+        let out = wait_res.map(|status| Output {
+            status,
+            stdout,
+            stderr,
+        });
         let _ = tx.send(out);
     });
 
@@ -79,8 +85,6 @@ pub fn run_bounded_command(
             if let Ok(res) = rx.try_recv() {
                 return res.map_err(|e| e.to_string());
             }
-            #[cfg(not(unix))]
-            timed_out.store(true, std::sync::atomic::Ordering::Release);
             if let Some(ref g) = *guard.lock().unwrap_or_else(|e| e.into_inner()) {
                 g.terminate();
             }
