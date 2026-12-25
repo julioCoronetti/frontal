@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    echo "Error: Local Linux 7-pillar tool installation (Kani, cargo-fuzz, cargo-mutants, Quint) is unsupported on native Windows. Those pillars execute automatically in CI (ubuntu-latest)." >&2
+    exit 1
+    ;;
+esac
+
 QUINT_VERSION="0.35.0"
 CARGO_DENY_VERSION="0.22.3"
 

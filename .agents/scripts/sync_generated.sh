@@ -257,6 +257,12 @@ def build_structure_md():
         for fn in os.listdir(os.path.join(root, "src"))
         if fn.endswith(".rs") and os.path.isfile(os.path.join(root, "src", fn))
     )
+    common_dir = os.path.join(root, "tests", "common")
+    common_files = sorted(
+        fn
+        for fn in os.listdir(common_dir)
+        if fn.endswith(".rs") and os.path.isfile(os.path.join(common_dir, fn))
+    )
     sections = [
         "# Frontal Repository Structure",
         "",
@@ -275,7 +281,7 @@ def build_structure_md():
         "",
         "## Test Harness (`tests/`)",
         "- `tests/suite.rs`",
-        "- `tests/common/mod.rs`",
+        *[f"- `tests/common/{fn}`" for fn in common_files],
         "",
     ]
     return "\n".join(sections)
@@ -351,10 +357,11 @@ autogen_targets = {
 
 for rel_path, blocks in autogen_targets.items():
     full_path = os.path.join(root, rel_path)
-    if os.path.isfile(full_path):
-        with open(full_path, "r", encoding="utf-8") as f:
-            raw = f.read().replace("\r\n", "\n")
-        outputs[rel_path] = apply_autogen_blocks(raw, blocks)
+    if not os.path.isfile(full_path):
+        raise RuntimeError(f"Missing AUTO-GEN target file: {rel_path}")
+    with open(full_path, "r", encoding="utf-8") as f:
+        raw = f.read().replace("\r\n", "\n")
+    outputs[rel_path] = apply_autogen_blocks(raw, blocks)
 
 drifted = []
 for rel_path, expected in outputs.items():

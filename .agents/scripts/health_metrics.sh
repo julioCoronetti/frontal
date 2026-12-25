@@ -23,37 +23,60 @@ def strip_rust_strings(src):
     out = []
     i = 0
     n = len(src)
+    prev = " "
     while i < n:
         ch = src[i]
-        if ch == 'r' and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == '_')):
-            h = i + 1
-            while h < n and src[h] == '#':
+        if ch == "'" and i + 2 < n and src[i + 1] != "\\" and src[i + 2] == "'":
+            i += 3
+            prev = "'"
+            continue
+        if ch == "'" and i + 3 < n and src[i + 1] == "\\" and src[i + 3] == "'":
+            i += 4
+            prev = "'"
+            continue
+        if ch == "'" and i + 1 < n and src[i + 1] == "\\":
+            end = i + 2
+            while end < n and end - i <= 10 and src[end] != "\n" and src[end] != "'":
+                end += 1
+            if end < n and src[end] == "'":
+                i = end + 1
+                prev = "'"
+                continue
+        is_ident = prev.isalnum() or prev == "_"
+        if not is_ident and (ch == "r" or (ch in ("b", "c") and i + 1 < n and src[i + 1] == "r")):
+            r_idx = i if ch == "r" else i + 1
+            h = r_idx + 1
+            while h < n and src[h] == "#":
                 h += 1
             if h < n and src[h] == '"':
-                closing = '"' + ('#' * (h - i - 1))
+                closing = '"' + ("#" * (h - r_idx - 1))
                 end = src.find(closing, h + 1)
                 if end == -1:
                     break
                 i = end + len(closing)
+                prev = "#" if h > r_idx + 1 else '"'
                 continue
         if ch == '"':
             i += 1
             while i < n:
-                if src[i] == '\\':
+                if src[i] == "\\":
                     i += 2
                     continue
                 if src[i] == '"':
                     i += 1
                     break
                 i += 1
+            prev = '"'
             continue
         out.append(ch)
+        prev = ch
         i += 1
     return "".join(out)
 
 rs_files = []
 for base in ("src", "tests"):
-    for dirpath, _, filenames in os.walk(os.path.join(root, base)):
+    for dirpath, dirnames, filenames in os.walk(os.path.join(root, base)):
+        dirnames[:] = [d for d in dirnames if d not in ("target", ".git", ".wiki")]
         for fn in sorted(filenames):
             if fn.endswith(".rs"):
                 full = os.path.join(dirpath, fn)
@@ -94,7 +117,7 @@ def strip_cfg_test_items(src):
             saw_brace = False
             while i < len(lines):
                 line = lines[i]
-                for ch in line:
+                for ch in strip_rust_strings(line):
                     if ch == "{":
                         depth += 1
                         saw_brace = True

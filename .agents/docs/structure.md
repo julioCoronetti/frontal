@@ -70,4 +70,5 @@
 
 ## Test Harness (`tests/`)
 - `tests/suite.rs`
+- `tests/common/mock_script.rs`
 - `tests/common/mod.rs`
