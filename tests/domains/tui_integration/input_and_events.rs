@@ -433,7 +433,9 @@ fn test_modal_ignores_inert_mouse_events_without_marking_dirty() {
     for inert in [
         MouseEventKind::Moved,
         MouseEventKind::Drag(MouseButton::Left),
+        MouseEventKind::Drag(MouseButton::Right),
         MouseEventKind::Up(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Middle),
     ] {
         app.dirty = false;
         app.handle_terminal_event(mk_mouse(inert));
@@ -443,6 +445,14 @@ fn test_modal_ignores_inert_mouse_events_without_marking_dirty() {
             inert
         );
     }
+
+    app.handle_terminal_event(press_key(KeyCode::Esc, KeyModifiers::NONE));
+    app.active_tab_mut().editor.insert_str("/model");
+    app.handle_terminal_event(press_key(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!app.modals.is_empty());
+    app.dirty = false;
+    app.handle_terminal_event(mk_mouse(MouseEventKind::Moved));
+    assert!(!app.dirty);
 
     for active in [
         MouseEventKind::ScrollDown,

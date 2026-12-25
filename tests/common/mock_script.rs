@@ -47,7 +47,13 @@ pub fn python_executable() -> PathBuf {
         let base = PathBuf::from(local_app_data)
             .join("Programs")
             .join("Python");
-        for ver in ["Python313", "Python312", "Python311", "Python310"] {
+        for ver in [
+            "Python314",
+            "Python313",
+            "Python312",
+            "Python311",
+            "Python310",
+        ] {
             let candidate = base.join(ver).join("python.exe");
             if candidate.is_file() {
                 return candidate;

@@ -1,6 +1,7 @@
 pub mod acp;
 pub mod acp_lifecycle;
 pub mod compact;
+pub mod cross_platform;
 pub mod init_race;
 pub mod lifecycle;
 pub mod loom_concurrency;
