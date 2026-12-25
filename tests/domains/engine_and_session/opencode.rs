@@ -423,8 +423,7 @@ async fn test_model_switch_ignores_persisted_window_hint() {
 
     let _lock = PGID_TEST_LOCK.lock().await;
     let guard = crate::common::TempDirGuard::new("model_switch_telemetry");
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", guard.0.clone());
+    let _home = crate::common::EnvRestore::set("HOME", &guard.0);
 
     let mut manager = SessionManager::new();
     let session_id = SessionId::new();
@@ -461,8 +460,4 @@ async fn test_model_switch_ignores_persisted_window_hint() {
     assert_eq!(app.active_tab().context_window_hint, None);
     assert_eq!(app.active_tab().served_model, None);
     assert_eq!(app.active_model_name(), "anthropic/claude-sonnet-5-5");
-
-    if let Some(home) = old_home {
-        std::env::set_var("HOME", home);
-    }
 }

@@ -17,10 +17,10 @@ use crate::engine::kill_registered_subprocesses;
 
 const STDOUT_BUF_CAPACITY: usize = 64 * 1024;
 static PANIC_HOOK_SET: Once = Once::new();
+static TERMINAL_RESTORED: AtomicBool = AtomicBool::new(true);
 
 pub struct TerminalGuard {
     terminal: Terminal<CrosstermBackend<BufWriter<Stdout>>>,
-    restored: AtomicBool,
 }
 
 fn draw_synchronized<W, F>(
@@ -41,23 +41,40 @@ where
     draw_res.and(end_res)
 }
 
+fn restore_into<W: Write>(out: &mut W) -> io::Result<()> {
+    let _ = out.flush();
+    let _ = execute!(out, EndSynchronizedUpdate, Show, DisableBracketedPaste);
+    let _ = execute!(out, DisableMouseCapture);
+    execute!(out, LeaveAlternateScreen)?;
+    out.flush()
+}
+
 impl TerminalGuard {
     pub fn enter() -> Result<Self, io::Error> {
         install_panic_hook();
-        enable_raw_mode()?;
+        TERMINAL_RESTORED.store(false, Ordering::SeqCst);
+        if let Err(err) = enable_raw_mode() {
+            TERMINAL_RESTORED.store(true, Ordering::SeqCst);
+            return Err(err);
+        }
         let mut out = BufWriter::with_capacity(STDOUT_BUF_CAPACITY, stdout());
-        execute!(
+        if let Err(err) = execute!(
             out,
             EnterAlternateScreen,
             EnableBracketedPaste,
             EnableMouseCapture
-        )?;
+        ) {
+            restore_terminal_raw();
+            return Err(err);
+        }
         let backend = CrosstermBackend::new(out);
-        let terminal = Terminal::new(backend)?;
-        Ok(Self {
-            terminal,
-            restored: AtomicBool::new(false),
-        })
+        match Terminal::new(backend) {
+            Ok(terminal) => Ok(Self { terminal }),
+            Err(err) => {
+                restore_terminal_raw();
+                Err(err)
+            }
+        }
     }
 
     pub fn draw_frame<F>(&mut self, render_fn: F) -> io::Result<()>
@@ -78,17 +95,9 @@ impl TerminalGuard {
         Write::flush(backend)
     }
 
-    pub fn restore(&self) {
-        if !self.restored.swap(true, Ordering::SeqCst) {
-            let mut out = stdout();
-            let _ = execute!(
-                out,
-                EndSynchronizedUpdate,
-                Show,
-                DisableBracketedPaste,
-                DisableMouseCapture,
-                LeaveAlternateScreen
-            );
+    pub fn restore(&mut self) {
+        if !TERMINAL_RESTORED.swap(true, Ordering::SeqCst) {
+            let _ = restore_into(self.terminal.backend_mut());
             let _ = disable_raw_mode();
         }
     }
@@ -101,16 +110,11 @@ impl Drop for TerminalGuard {
 }
 
 pub fn restore_terminal_raw() {
-    let mut out = stdout();
-    let _ = execute!(
-        out,
-        EndSynchronizedUpdate,
-        Show,
-        DisableBracketedPaste,
-        DisableMouseCapture,
-        LeaveAlternateScreen
-    );
-    let _ = disable_raw_mode();
+    if !TERMINAL_RESTORED.swap(true, Ordering::SeqCst) {
+        let mut out = stdout();
+        let _ = restore_into(&mut out);
+        let _ = disable_raw_mode();
+    }
 }
 
 pub fn install_panic_hook() {
@@ -204,6 +208,24 @@ mod tests {
         assert!(end.is_some());
         assert!(begin < hide);
         assert!(hide < end);
+        Ok(())
+    }
+
+    #[test]
+    fn restore_into_emits_teardown_sequences_in_order() -> io::Result<()> {
+        let mut bytes = Vec::new();
+        restore_into(&mut bytes)?;
+        let end_sync = find_seq(&bytes, b"\x1b[?2026l");
+        let show = find_seq(&bytes, b"\x1b[?25h");
+        let no_paste = find_seq(&bytes, b"\x1b[?2004l");
+        let leave_alt = find_seq(&bytes, b"\x1b[?1049l");
+        assert!(end_sync.is_some());
+        assert!(show.is_some());
+        assert!(no_paste.is_some());
+        assert!(leave_alt.is_some());
+        assert!(end_sync < show);
+        assert!(show < no_paste);
+        assert!(no_paste < leave_alt);
         Ok(())
     }
 }

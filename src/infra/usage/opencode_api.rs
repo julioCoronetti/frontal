@@ -59,7 +59,8 @@ fn http_get(url: &str, token: &str) -> Result<String, String> {
         return Err("invalid credential token".to_string());
     }
     let config = format!("header = \"Authorization: Bearer {}\"\n", clean);
-    let mut cmd = Command::new("curl");
+    let curl_bin = crate::infra::paths::resolve_executable("curl", &[]);
+    let mut cmd = Command::new(curl_bin);
     cmd.args([
         "-sS",
         "--connect-timeout",

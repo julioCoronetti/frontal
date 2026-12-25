@@ -35,7 +35,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$MODE" == "files" ]]; then
-  find src tests -name '*.rs' | sort | xargs awk '
+  find src tests -path '*/target' -prune -o -name '*.rs' -print | sort | xargs awk '
     FNR == 1 {
       if (prev > 0) printf "%4d %s\n", prev, pfile
       pfile = FILENAME
@@ -74,11 +74,15 @@ else
     fi
   done
 fi
-COMMON_ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
-WIKI_DIR="$COMMON_ROOT/.wiki"
+
+GIT_HOOKS_STATE="inactive"
+if [[ "$(git config --get core.hooksPath 2>/dev/null || true)" == ".githooks" ]]; then
+  GIT_HOOKS_STATE="active"
+fi
+
 WIKI_STATE="missing"
-if [[ -d "$WIKI_DIR/.git" ]]; then
-  WIKI_DIRTY=$(git -C "$WIKI_DIR" status --porcelain)
+if [[ -d "$ROOT_DIR/docs/wiki" ]]; then
+  WIKI_DIRTY=$(git status --porcelain -- docs/wiki)
   if [[ -z "$WIKI_DIRTY" ]]; then
     WIKI_STATE="clean"
   else
@@ -87,7 +91,7 @@ if [[ -d "$WIKI_DIR/.git" ]]; then
 fi
 
 echo "=== FRONTAL SNAPSHOT ==="
-echo "Version: $VERSION | Branch: $BRANCH | AgentHooks: $HOOK_STATE | .wiki: $WIKI_STATE"
+echo "Version: $VERSION | Branch: $BRANCH | AgentHooks: $HOOK_STATE | GitHooks: $GIT_HOOKS_STATE | docs/wiki: $WIKI_STATE"
 
 echo ""
 echo "=== GIT STATUS (TRACKED) ==="
@@ -104,7 +108,7 @@ git log -n 5 --oneline
 
 echo ""
 echo "=== NEAR-CEILING .RS FILES (>= ${NEAR_CEILING} LINES) ==="
-NEAR_CEILING_FILES=$(find src tests -name '*.rs' | sort | xargs awk -v thresh="$NEAR_CEILING" '
+NEAR_CEILING_FILES=$(find src tests -path '*/target' -prune -o -name '*.rs' -print | sort | xargs awk -v thresh="$NEAR_CEILING" '
   FNR == 1 {
     if (prev >= thresh) printf "%4d %s\n", prev, pfile
     pfile = FILENAME
@@ -129,10 +133,10 @@ for entry in tests/domains/*; do
     continue
   fi
   if [[ -d "$entry" ]]; then
-    cnt=$(find "$entry" -name '*.rs' ! -name 'mod.rs' -exec grep -hE '^\s*#\[(tokio::)?test\]' {} + | wc -l)
+    cnt=$(( $(find "$entry" -name '*.rs' ! -name 'mod.rs' -exec grep -hE '^[[:space:]]*#\[(tokio::)?test(\([^]]*\))?\]' {} + 2>/dev/null | wc -l) ))
     key="tests/domains/$name/"
   else
-    cnt=$(grep -cE '^\s*#\[(tokio::)?test\]' "$entry" || true)
+    cnt=$(grep -cE '^[[:space:]]*#\[(tokio::)?test(\([^]]*\))?\]' "$entry" || true)
     key="tests/domains/$name"
   fi
   printf "%-36s %4d\n" "$key" "$cnt"

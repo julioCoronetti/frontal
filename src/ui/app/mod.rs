@@ -128,15 +128,7 @@ impl App {
         let mut initial_tab = TabState::new(active_session.clone(), String::from("New session"));
         initial_tab.backend = backend;
         let cwd_path = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let cwd_display = if let Some(home_path) = crate::infra::paths::home_dir() {
-            if let Ok(rel) = cwd_path.strip_prefix(&home_path) {
-                format!("~/{}", rel.to_string_lossy().replace('\\', "/"))
-            } else {
-                cwd_path.display().to_string()
-            }
-        } else {
-            cwd_path.display().to_string()
-        };
+        let cwd_display = format_cwd_display(&cwd_path, crate::infra::paths::home_dir().as_deref());
         let backend_models = crate::config::BackendKind::ALL
             .iter()
             .copied()
@@ -437,4 +429,41 @@ impl App {
             .and_then(|m| m.effort.clone())
             .unwrap_or_else(|| self.user_config.effort.clone())
     }
+}
+
+fn format_cwd_display(cwd_path: &std::path::Path, home_path: Option<&std::path::Path>) -> String {
+    let Some(home) = home_path else {
+        return cwd_path.display().to_string();
+    };
+    if let Ok(rel) = cwd_path.strip_prefix(home) {
+        let rendered = rel.to_string_lossy().replace('\\', "/");
+        return if rendered.is_empty() {
+            String::from("~")
+        } else {
+            format!("~/{}", rendered)
+        };
+    }
+    #[cfg(windows)]
+    {
+        let cwd_norm = cwd_path.to_string_lossy().replace('\\', "/");
+        let home_norm = home.to_string_lossy().replace('\\', "/");
+        let home_trimmed = home_norm.trim_end_matches('/');
+        if cwd_norm.len() >= home_trimmed.len()
+            && cwd_norm.as_bytes()[..home_trimmed.len()]
+                .eq_ignore_ascii_case(home_trimmed.as_bytes())
+        {
+            let rest = &cwd_norm[home_trimmed.len()..];
+            if rest.is_empty() {
+                return String::from("~");
+            }
+            if let Some(after_sep) = rest.strip_prefix('/') {
+                return if after_sep.is_empty() {
+                    String::from("~")
+                } else {
+                    format!("~/{}", after_sep)
+                };
+            }
+        }
+    }
+    cwd_path.display().to_string()
 }

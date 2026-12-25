@@ -1,6 +1,6 @@
 use frontal::protocol::SessionId;
 
-use crate::common::{TempDirGuard, PGID_TEST_LOCK};
+use crate::common::{EnvRestore, TempDirGuard, PGID_TEST_LOCK};
 
 #[tokio::test]
 async fn test_respawn_applies_persisted_telemetry() {
@@ -12,8 +12,7 @@ async fn test_respawn_applies_persisted_telemetry() {
 
     let _lock = PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("respawn_telemetry");
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", guard.0.clone());
+    let _home = EnvRestore::set("HOME", &guard.0);
 
     let mut manager = SessionManager::new();
     let session_id = SessionId::new();
@@ -75,10 +74,6 @@ async fn test_respawn_applies_persisted_telemetry() {
     let (_, text) = crate::common::render_app(&mut app, 120, 30);
     assert!(text.contains("250,000 tokens"));
     assert!(text.contains("25% used"));
-
-    if let Some(home) = old_home {
-        std::env::set_var("HOME", home);
-    }
 }
 
 #[tokio::test]
@@ -90,8 +85,7 @@ async fn test_resume_with_different_model_preserves_context_window_and_served_mo
 
     let _lock = PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("respawn_telemetry_model");
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", guard.0.clone());
+    let _home = EnvRestore::set("HOME", &guard.0);
 
     let mut manager = SessionManager::new();
     let session_id = SessionId::new();
@@ -167,8 +161,4 @@ async fn test_resume_with_different_model_preserves_context_window_and_served_mo
     assert!(switch.is_ok());
     assert_eq!(app.active_tab().context_window_hint, None);
     assert_eq!(app.active_tab().served_model, None);
-
-    if let Some(home) = old_home {
-        std::env::set_var("HOME", home);
-    }
 }

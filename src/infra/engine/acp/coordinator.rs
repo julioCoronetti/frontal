@@ -6,9 +6,10 @@ use std::time::Duration;
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::{mpsc, Mutex, RwLock};
 
-use super::super::process::{shutdown_isolated_child, ProcessGroupGuard};
+use super::super::lifecycle::shutdown_isolated_child;
 use super::setup::spawn_stdin_writer;
 use super::{AcpCommand, WireEvent};
+use crate::infra::process::ProcessGroupGuard;
 use crate::protocol::acp::{
     encode_base64, format_method_not_found, format_permission_response, parse_session_update,
     select_permission_option_id, AcpContentBlock, AcpIncoming, AcpNotification, AcpRequest,

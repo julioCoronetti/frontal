@@ -46,9 +46,9 @@ Technical reference for Frontal's multi-backend architecture (`Agy` via ACP JSON
 1. **Lazy Instantiation (`OpenCodeEngine::new`):** Spawns no OS process on tab creation; immediately emits `StreamEvent::Init` with any existing `conversation_id` (buffered safely in `SessionManager` if emitted before attach).
 2. **Per-Turn Execution (`send_prompt`):**
    - Builds CLI arguments: `["run", "--format", "json", "--thinking", "--auto", "--model", "<provider>/<model>#<variant>", ...("--file", "<path>"), "--", "<prompt>"]` (or `--agent plan` in `plan` mode).
-   - Maps effort into `#<variant>` (`Low -> low`, `Medium -> high`, `High -> max`; verbatim if `#` is already present).
+   - Maps reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`) into `#<variant>` (`Low -> low`, `Medium -> high`, `High`/`XHigh`/`Max` -> `max`; verbatim if `#` is already present).
    - Appends `["--session", id]` when `conversation_id` starts with `ses_`.
-   - Spawns via `spawn_tokio_isolated` (`stdin = Stdio::null()`) with OS isolation (`setpgid(0, 0)` + `PR_SET_PDEATHSIG` on Unix; Win32 Job Objects on Windows) and `ProcessGroupGuard` ownership (`src/infra/engine/process/{mod.rs,reaper.rs,unix.rs,windows.rs}`).
+   - Spawns via `spawn_tokio_isolated` (`stdin = Stdio::null()`) with OS isolation (`setpgid(0, 0)` + `PR_SET_PDEATHSIG` on Unix; Win32 Job Objects on Windows) and `ProcessGroupGuard` ownership (`src/infra/process/{mod.rs,reaper.rs,unix.rs,windows.rs}`).
    - `interrupt()` reads `active_pgid: AtomicI32` with `SeqCst` `pending_interrupt` pairing and calls `process::signal_process_group(pgid, ProcessSignal::Interrupt)` without locking any mutex on the UI thread.
 3. **Turn Termination & Non-Blocking Guarantee:**
    - Clean exit (`0`) emits synthesized `StreamEvent::Result` with accumulated `TokenUsage` and never emits `EngineEvent::ProcessExited`.

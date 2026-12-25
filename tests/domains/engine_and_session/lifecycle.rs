@@ -8,6 +8,7 @@ use frontal::protocol::{EngineEvent, SessionId, StreamEvent};
 use frontal::session::{SessionManager, SessionStatus};
 use frontal::transport::{EngineConfig, EngineError, FixtureReplayEngine, ReplayMode};
 
+#[cfg(unix)]
 use crate::common::mock_script::write_mock_bash;
 use crate::common::{TempDirGuard, TempFileGuard, PGID_TEST_LOCK};
 
@@ -169,14 +170,35 @@ async fn test_session_manager_multiple_sessions_multiplexing() {
 #[tokio::test]
 async fn test_acp_grandchild_process_group_cleanup() {
     let _lock = PGID_TEST_LOCK.lock().await;
-    let pid_guard = TempFileGuard::new("grandchild_pid", "txt", "");
-    let pid_path = pid_guard.path().display().to_string().replace('\\', "/");
-    let script = format!(
-        "#!/usr/bin/env bash\nsleep 30 >/dev/null 2>&1 &\necho $! > \"{}\"\nwhile IFS= read -r _; do :; done\n",
-        pid_path
-    );
     let script_dir = TempDirGuard::new("grandchild_test");
-    let script_bin = write_mock_bash(script_dir.path(), "grandchild_test", &script);
+    #[cfg(unix)]
+    let (pid_guard, script_bin) = {
+        let pid_guard = TempFileGuard::new("grandchild_pid", "txt", "");
+        let pid_path = pid_guard.path().display().to_string().replace('\\', "/");
+        let script = format!(
+            "#!/usr/bin/env bash\nsleep 30 >/dev/null 2>&1 &\necho $! > \"{}\"\nwhile IFS= read -r _; do :; done\n",
+            pid_path
+        );
+        let script_bin = write_mock_bash(script_dir.path(), "grandchild_test", &script);
+        (pid_guard, script_bin)
+    };
+    #[cfg(windows)]
+    let (lock_file, ready_file, script_bin) = {
+        let lock_file = script_dir.path().join("acp_gc.lock");
+        let ready_file = script_dir.path().join("acp_gc.ready");
+        let lock_fwd = lock_file.to_string_lossy().replace('\\', "/");
+        let ready_fwd = ready_file.to_string_lossy().replace('\\', "/");
+        let py_src = format!(
+            "import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', \"import time; f=open('{}','wb'); open('{}','wb').close(); time.sleep(30)\"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nfor _ in sys.stdin:\n    pass\n",
+            lock_fwd, ready_fwd
+        );
+        let script_bin = crate::common::mock_script::write_mock_python(
+            script_dir.path(),
+            "grandchild_test",
+            &py_src,
+        );
+        (lock_file, ready_file, script_bin)
+    };
 
     let session_id = SessionId::new();
     let (tx, _rx) = mpsc::channel(100);
@@ -185,38 +207,57 @@ async fn test_acp_grandchild_process_group_cleanup() {
 
     let mut engine = AcpEngine::spawn(session_id, config, tx).await.unwrap();
 
-    let mut grandchild_pid = None;
-    for _ in 0..100 {
-        if let Ok(pid_str) = std::fs::read_to_string(pid_guard.path()) {
-            if let Ok(pid) = pid_str.trim().parse::<i32>() {
-                grandchild_pid = Some(pid);
+    #[cfg(unix)]
+    let grandchild_pid = {
+        let mut grandchild_pid = None;
+        for _ in 0..100 {
+            if let Ok(pid_str) = std::fs::read_to_string(pid_guard.path()) {
+                if let Ok(pid) = pid_str.trim().parse::<i32>() {
+                    grandchild_pid = Some(pid);
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let pid = grandchild_pid.expect("grandchild pid should be recorded");
+        unsafe {
+            assert_eq!(libc::kill(pid, 0), 0);
+        }
+        pid
+    };
+
+    #[cfg(windows)]
+    {
+        let mut locked = false;
+        for _ in 0..160 {
+            if ready_file.is_file() {
+                locked = true;
                 break;
             }
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(locked, "grandchild should acquire lock file");
+        assert!(std::fs::remove_file(&lock_file).is_err());
     }
-    let grandchild_pid = grandchild_pid.expect("grandchild pid should be recorded");
-
-    #[cfg(unix)]
-    unsafe {
-        assert_eq!(libc::kill(grandchild_pid, 0), 0);
-    }
-
     let start = std::time::Instant::now();
     let _ = engine.shutdown(Duration::from_millis(200)).await;
     assert!(start.elapsed() < Duration::from_secs(3));
-
     #[cfg(unix)]
     {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        unsafe {
-            let res = libc::kill(grandchild_pid, 0);
-            assert_eq!(res, -1);
-        }
+        assert_eq!(unsafe { libc::kill(grandchild_pid, 0) }, -1);
     }
     #[cfg(windows)]
     {
-        assert!(grandchild_pid > 0);
+        let mut released = false;
+        for _ in 0..100 {
+            if std::fs::remove_file(&lock_file).is_ok() {
+                released = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(released, "ACP grandchild survived shutdown");
     }
 }
 
@@ -271,22 +312,22 @@ fn test_kill_registered_subprocesses_real_termination() {
 
     let _lock = PGID_TEST_LOCK.blocking_lock();
     #[cfg(unix)]
-    let mut child = {
-        use std::os::unix::process::CommandExt;
-        Command::new("sleep")
-            .arg("30")
-            .process_group(0)
-            .spawn()
-            .expect("Failed to spawn sleep")
+    let mut cmd = {
+        let mut c = Command::new("sleep");
+        c.arg("30");
+        c
     };
     #[cfg(windows)]
-    let mut child = Command::new(crate::common::mock_script::python_executable())
-        .args(["-c", "import time; time.sleep(30)"])
-        .spawn()
-        .expect("Failed to spawn sleeper");
-    let pid = child.id() as i32;
+    let mut cmd = {
+        let mut c = Command::new(crate::common::mock_script::python_executable());
+        c.args(["-c", "import time; time.sleep(30)"]);
+        c
+    };
+    let (mut child, guard) =
+        frontal::infra::process::spawn_std_isolated(&mut cmd).expect("Failed to spawn sleeper");
+    let pid = guard.pgid();
+    let _leaked_guard = std::mem::ManuallyDrop::new(guard);
 
-    register_child_pgid(pid);
     kill_registered_subprocesses();
 
     #[cfg(unix)]
@@ -313,6 +354,7 @@ fn test_kill_registered_subprocesses_real_termination() {
         }
         assert!(exited, "Registered child should be terminated");
     }
+    unregister_child_pgid(pid);
 }
 
 #[tokio::test]
@@ -352,7 +394,7 @@ fn test_dormant_metadata_lifecycle() {
     };
     let cfg = frontal::transport::EngineConfig {
         conversation_id: Some("conv-dormant".to_string()),
-        ..Default::default()
+        ..frontal::transport::EngineConfig::new_isolated()
     };
     assert!(manager.save_dormant_metadata(sid.clone(), meta, cfg));
     assert!(manager.is_dormant(&sid));
@@ -388,7 +430,7 @@ fn test_session_handle_drop_and_collision_outside_tokio_runtime() {
         last_prompt: None,
         status: SessionStatus::Ready,
     };
-    assert!(manager.save_dormant_metadata(sid.clone(), meta, EngineConfig::default()));
+    assert!(manager.save_dormant_metadata(sid.clone(), meta, EngineConfig::new_isolated()));
     assert!(manager.is_dormant(&sid));
     manager.register_mock_session(sid.clone());
     assert!(!manager.is_dormant(&sid));
@@ -435,7 +477,7 @@ async fn test_attach_engine_collision_clears_dormant_and_commits_prompt_on_ok() 
         last_prompt: None,
         status: SessionStatus::Closed,
     };
-    assert!(manager.save_dormant_metadata(sid.clone(), meta, EngineConfig::default()));
+    assert!(manager.save_dormant_metadata(sid.clone(), meta, EngineConfig::new_isolated()));
     assert!(manager.is_dormant(&sid));
 
     manager.register_mock_session(sid.clone());

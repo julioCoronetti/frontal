@@ -2,8 +2,6 @@
 set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
-COMMON_ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
-WIKI_DIR="$COMMON_ROOT/.wiki"
 cd "$ROOT_DIR"
 source "$ROOT_DIR/.agents/scripts/constants.sh"
 
@@ -53,6 +51,13 @@ done
 
 errors=0
 
+if [[ "${CI:-}" != "true" ]]; then
+  hooks_path="$(git config --get core.hooksPath 2>/dev/null || true)"
+  if [[ "$hooks_path" != ".githooks" ]]; then
+    echo "Quality gate warning: core.hooksPath is not set to .githooks (run: git config core.hooksPath .githooks)." >&2
+  fi
+fi
+
 if [[ ! -f "$ROOT_DIR/.agents/hooks.json" ]]; then
   echo "Error: .agents/hooks.json is missing." >&2
   errors=$((errors + 1))
@@ -92,7 +97,19 @@ for h in "${HOOK_SCRIPTS[@]}"; do
 done
 
 for spath in "$ROOT_DIR"/.agents/scripts/*.sh "$ROOT_DIR"/.agents/skills/*/scripts/*.sh "$ROOT_DIR"/.githooks/*; do
-  if [[ -f "$spath" ]] && ! bash -n "$spath"; then
+  if [[ ! -f "$spath" ]]; then
+    continue
+  fi
+  if [[ ! -x "$spath" ]]; then
+    echo "Error: $spath must be executable." >&2
+    errors=$((errors + 1))
+  elif ! bash -n "$spath"; then
+    errors=$((errors + 1))
+  fi
+  rel_spath="${spath#"$ROOT_DIR"/}"
+  index_mode="$(git ls-files --stage -- "$rel_spath" | awk '{print $1}')"
+  if [[ -n "$index_mode" && "$index_mode" != "100755" ]]; then
+    echo "Error: $rel_spath must have Git mode 100755 (observed $index_mode)." >&2
     errors=$((errors + 1))
   fi
 done
@@ -137,7 +154,7 @@ if [[ "$MODE" == "full" ]]; then
   fi
 fi
 
-if ! find src tests -name '*.rs' | sort | xargs awk -v ceiling="$LINE_CEILING" '
+if ! find src tests -path '*/target' -prune -o -name '*.rs' -print | sort | xargs awk -v ceiling="$LINE_CEILING" '
   FNR == 1 {
     if (prev > ceiling) {
       printf "Error: %s exceeds %d-line ceiling (%d lines).\n", pfile, ceiling, prev > "/dev/stderr"
@@ -161,8 +178,11 @@ if ! cargo fmt --check; then
   errors=$((errors + 1))
 fi
 
-if [[ "$MODE" == "full" ]] && [[ -d "$ROOT_DIR/docs/wiki" ]]; then
-  if ! "$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" check-invariants; then
+if [[ "$MODE" == "full" ]]; then
+  if [[ ! -d "$ROOT_DIR/docs/wiki" ]]; then
+    echo "Error: Canonical wiki directory docs/wiki is missing." >&2
+    errors=$((errors + 1))
+  elif ! "$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" check-invariants; then
     errors=$((errors + 1))
   fi
 fi
@@ -201,11 +221,17 @@ case "$MODE" in
       echo "Quality gate warning: cargo-deny not installed; skipping local supply-chain check." >&2
     fi
     if [[ -d "$ROOT_DIR/tests/specs" ]]; then
+      QUINT_BIN=""
       if command -v quint >/dev/null 2>&1; then
+        QUINT_BIN="$(command -v quint)"
+      elif [[ -x "$HOME/.local/bin/quint" ]]; then
+        QUINT_BIN="$HOME/.local/bin/quint"
+      fi
+      if [[ -n "$QUINT_BIN" ]]; then
         for spec in "$ROOT_DIR"/tests/specs/*.qnt; do
           if [[ -f "$spec" ]]; then
-            quint typecheck "$spec"
-            quint run --max-samples=1000 --max-steps=20 --invariant=inv "$spec"
+            "$QUINT_BIN" typecheck "$spec"
+            "$QUINT_BIN" run --max-samples=1000 --max-steps=20 --invariant=inv "$spec"
           fi
         done
       elif [[ "${CI:-}" == "true" ]]; then

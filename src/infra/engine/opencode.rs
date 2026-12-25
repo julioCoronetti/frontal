@@ -9,7 +9,9 @@ use tokio::process::{ChildStderr, Command};
 use tokio::sync::{mpsc, Notify, RwLock};
 use tokio_util::codec::{FramedRead, LinesCodec};
 
-use super::process::{spawn_tokio_isolated, ProcessGroupGuard};
+use crate::infra::process::{
+    signal_process_group, spawn_tokio_isolated, ProcessGroupGuard, ProcessSignal,
+};
 use crate::protocol::{
     parse_engine_line, EngineEvent, ErrorEvent, InitEvent, PromptPayload, ProtocolError,
     ResultData, ResultEvent, ResultStatus, SessionEnvelope, SessionId, StreamEvent, TokenUsage,
@@ -153,19 +155,13 @@ impl OpenCodeEngine {
     pub fn interrupt(&mut self) -> Result<(), EngineError> {
         let pgid = self.active_pgid.load(Ordering::SeqCst);
         if pgid > 0 {
-            crate::infra::engine::process::signal_process_group(
-                pgid,
-                crate::infra::engine::process::ProcessSignal::Interrupt,
-            );
+            signal_process_group(pgid, ProcessSignal::Interrupt);
             Ok(())
         } else {
             self.pending_interrupt.store(true, Ordering::SeqCst);
             let pgid = self.active_pgid.load(Ordering::SeqCst);
             if pgid > 0 && self.pending_interrupt.swap(false, Ordering::SeqCst) {
-                crate::infra::engine::process::signal_process_group(
-                    pgid,
-                    crate::infra::engine::process::ProcessSignal::Interrupt,
-                );
+                signal_process_group(pgid, ProcessSignal::Interrupt);
                 Ok(())
             } else {
                 Err(EngineError::ProcessNotRunning)
@@ -335,10 +331,7 @@ async fn run_opencode_worker(worker: OpenCodeWorker, mut cmd_rx: mpsc::Receiver<
                     *g = Some(guard);
                 }
                 if worker.pending_interrupt.swap(false, Ordering::SeqCst) {
-                    crate::infra::engine::process::signal_process_group(
-                        pgid,
-                        crate::infra::engine::process::ProcessSignal::Interrupt,
-                    );
+                    signal_process_group(pgid, ProcessSignal::Interrupt);
                 }
                 let stdout = child.stdout.take();
                 let stderr = child.stderr.take();

@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 
 SUBAGENT_TTL = 45
@@ -64,3 +66,81 @@ def spawn_token_path(state_dir, tool_name, tool_id):
 
 def token_ttl(entry_name):
     return SUBAGENT_TTL if entry_name.startswith("spawning.subagent.") else WORKFLOW_TTL
+
+
+def convert_msys_path(raw_path):
+    if os.name == "nt" and raw_path:
+        m = re.match(r"^/([A-Za-z])/(.*)$", raw_path)
+        if m:
+            return f"{m.group(1).upper()}:/{m.group(2)}"
+    return raw_path
+
+
+def normalize_repo_relpath(root_dir, raw_path):
+    if not raw_path:
+        return ""
+    converted_root = convert_msys_path(root_dir)
+    converted_raw = convert_msys_path(raw_path)
+    norm_root = os.path.abspath(converted_root)
+    if os.path.isabs(converted_raw):
+        abs_path = os.path.abspath(converted_raw)
+    else:
+        abs_path = os.path.abspath(os.path.join(norm_root, converted_raw))
+    try:
+        rel = os.path.relpath(abs_path, norm_root)
+    except ValueError:
+        return converted_raw.replace("\\", "/")
+    return rel.replace("\\", "/")
+
+
+def normalize_bin_name(token):
+    cleaned = token.strip().strip("'\"")
+    if not cleaned:
+        return ""
+    base = re.split(r"[/\\]", cleaned)[-1].lower()
+    for ext in (".exe", ".cmd", ".bat", ".com"):
+        if base.endswith(ext) and len(base) > len(ext):
+            return base[: -len(ext)]
+    return base
+
+
+def run_bash_script(script_path, cwd):
+    if not os.path.isfile(script_path):
+        return ""
+    bash_bin = shutil.which("bash") or "bash"
+    try:
+        proc = subprocess.run(
+            [bash_bin, script_path],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError:
+        return ""
+    if proc.returncode == 0:
+        return proc.stdout.strip()
+    return ""
+
+
+def find_hardcoded_semver(text):
+    cleaned = re.sub(r"https?://\S+", "", text or "")
+    trim_chars = "`()[]{}.,;:\"'*_~"
+    for raw_tok in cleaned.split():
+        tok = raw_tok.strip(trim_chars)
+        if not tok:
+            continue
+        if "=" in tok:
+            tok = tok.rsplit("=", 1)[-1].strip(trim_chars)
+        body = tok[1:] if tok.startswith("v") else tok
+        core = re.split(r"[-+]", body, maxsplit=1)[0]
+        parts = core.split(".")
+        if (
+            len(parts) == 3
+            and parts[0].isdigit()
+            and parts[1].isdigit()
+            and (parts[2].isdigit() or parts[2] == "x")
+        ):
+            return tok
+    return None

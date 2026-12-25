@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
-use crate::infra::engine::spawn_tokio_isolated;
+use crate::infra::process::spawn_tokio_isolated;
 
 pub const DEFAULT_COMPACT_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SUMMARY_CHARS: usize = 200;
@@ -54,12 +54,13 @@ pub async fn run_agy_compact(
         cmd.current_dir(dir);
     }
 
-    let (child, guard) = spawn_tokio_isolated(&mut cmd)
+    let (child, mut guard) = spawn_tokio_isolated(&mut cmd)
         .map_err(|err| format!("Failed to spawn compact process: {}", err))?;
 
     let wait_result = tokio::time::timeout(timeout, async move {
-        let _pgid_guard = guard;
-        child.wait_with_output().await
+        let res = child.wait_with_output().await;
+        guard.disarm();
+        res
     })
     .await;
 

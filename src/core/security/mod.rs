@@ -1,5 +1,6 @@
 pub mod shell;
 pub mod sql;
+mod windows_shell;
 
 use serde_json::Value;
 

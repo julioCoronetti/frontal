@@ -8,7 +8,6 @@ use std::path::Path;
 const INFRA_THREAD_SLEEP_ALLOWLIST: &[&str] = &[
     "src/infra/clipboard/platform.rs",
     "src/infra/transport/opencode.rs",
-    "src/infra/usage/cli.rs",
 ];
 
 fn has_thread_sleep(tokens: &[CodeToken]) -> bool {
@@ -24,14 +23,30 @@ fn has_deref_impl_for_tab_state(tokens: &[CodeToken]) -> bool {
     let mut i = 0usize;
     while i < tokens.len() {
         if matches!(&tokens[i], CodeToken::Ident(id) if id == "impl") {
-            let window_end = (i + 16).min(tokens.len());
-            let slice = &tokens[i..window_end];
-            let has_deref = slice
-                .iter()
-                .any(|t| matches!(t, CodeToken::Ident(id) if id == "Deref" || id == "DerefMut"));
-            let has_tab = slice
-                .iter()
-                .any(|t| matches!(t, CodeToken::Ident(id) if id == "TabState"));
+            let mut j = i + 1;
+            let mut has_deref = false;
+            let mut has_tab = false;
+            let mut depth = 0usize;
+            let mut saw_brace = false;
+            while j < tokens.len() {
+                match &tokens[j] {
+                    CodeToken::Ident(id) if id == "Deref" || id == "DerefMut" => has_deref = true,
+                    CodeToken::Ident(id) if id == "TabState" => has_tab = true,
+                    CodeToken::Punct('{') => {
+                        depth += 1;
+                        saw_brace = true;
+                    }
+                    CodeToken::Punct('}') => {
+                        depth = depth.saturating_sub(1);
+                        if saw_brace && depth == 0 {
+                            break;
+                        }
+                    }
+                    CodeToken::Punct(';') if !saw_brace => break,
+                    _ => {}
+                }
+                j += 1;
+            }
             if has_deref && has_tab {
                 return true;
             }
@@ -42,16 +57,47 @@ fn has_deref_impl_for_tab_state(tokens: &[CodeToken]) -> bool {
 }
 
 fn has_process_group_primitive(tokens: &[CodeToken]) -> bool {
-    has_ident(tokens, "killpg")
-        || has_ident(tokens, "setpgid")
-        || has_ident(tokens, "PR_SET_PDEATHSIG")
-        || has_ident(tokens, "CreateJobObjectW")
-        || has_ident(tokens, "AssignProcessToJobObject")
-        || has_ident(tokens, "TerminateJobObject")
+    const PRIMITIVES: &[&str] = &[
+        "killpg",
+        "setpgid",
+        "prctl",
+        "PR_SET_PDEATHSIG",
+        "process_group",
+        "pre_exec",
+        "CreateJobObjectW",
+        "SetInformationJobObject",
+        "AssignProcessToJobObject",
+        "TerminateJobObject",
+        "DuplicateHandle",
+        "OpenProcess",
+        "TerminateProcess",
+        "CloseHandle",
+        "CREATE_NEW_PROCESS_GROUP",
+        "creation_flags",
+    ];
+    PRIMITIVES.iter().any(|p| has_ident(tokens, p))
+}
+
+fn collect_command_aliases(tokens: &[CodeToken]) -> BTreeSet<String> {
+    let mut aliases = BTreeSet::from(["Command".to_string()]);
+    for w in tokens.windows(3) {
+        if let (CodeToken::Ident(src), CodeToken::Ident(as_kw), CodeToken::Ident(alias)) =
+            (&w[0], &w[1], &w[2])
+        {
+            if src == "Command" && as_kw == "as" && alias != "_" {
+                aliases.insert(alias.clone());
+            }
+        }
+    }
+    aliases
 }
 
 fn has_raw_subprocess_spawn(tokens: &[CodeToken]) -> bool {
-    if !has_ident(tokens, "Command") {
+    let aliases = collect_command_aliases(tokens);
+    let uses_command = tokens
+        .iter()
+        .any(|t| matches!(t, CodeToken::Ident(id) if aliases.contains(id)));
+    if !uses_command {
         return false;
     }
     tokens.windows(3).any(|w| {
@@ -66,26 +112,33 @@ fn has_raw_subprocess_spawn(tokens: &[CodeToken]) -> bool {
     })
 }
 
-fn extract_select_block(source: &str) -> Option<&str> {
-    let start = source.find("tokio::select!")?;
-    let brace_rel = source[start..].find('{')?;
-    let mut i = start + brace_rel;
-    let bytes = source.as_bytes();
-    let mut depth = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'{' => depth += 1,
-            b'}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(&source[start..=i]);
+fn extract_select_blocks(tokens: &[CodeToken]) -> Vec<Vec<CodeToken>> {
+    let mut blocks = Vec::new();
+    let mut i = 0usize;
+    while i + 4 < tokens.len() {
+        let is_select = matches!(&tokens[i], CodeToken::Ident(a) if a == "tokio")
+            && matches!(tokens.get(i + 1), Some(CodeToken::DoubleColon))
+            && matches!(&tokens[i + 2], CodeToken::Ident(b) if b == "select")
+            && matches!(tokens.get(i + 3), Some(CodeToken::Punct('!')))
+            && matches!(tokens.get(i + 4), Some(CodeToken::Punct('{')));
+        if is_select {
+            let mut depth = 1usize;
+            let mut j = i + 5;
+            while j < tokens.len() && depth > 0 {
+                match tokens[j] {
+                    CodeToken::Punct('{') => depth += 1,
+                    CodeToken::Punct('}') => depth -= 1,
+                    _ => {}
                 }
+                j += 1;
             }
-            _ => {}
+            blocks.push(tokens[i + 5..j.saturating_sub(1)].to_vec());
+            i = j;
+            continue;
         }
         i += 1;
     }
-    None
+    blocks
 }
 
 #[test]
@@ -118,16 +171,16 @@ fn test_runtime_safety_anti_pattern_ratchets() {
             }
         }
 
-        if has_process_group_primitive(&tokens) && !rel.starts_with("src/infra/engine/process/") {
+        if has_process_group_primitive(&tokens) && !rel.starts_with("src/infra/process/") {
             violations.push(format!(
-                "{}: killpg/setpgid/PR_SET_PDEATHSIG must be centralized in src/infra/engine/process/",
+                "{}: OS process-group/Job primitives must be centralized in src/infra/process/",
                 rel
             ));
         }
 
-        if has_raw_subprocess_spawn(&tokens) && !rel.starts_with("src/infra/engine/process/") {
+        if has_raw_subprocess_spawn(&tokens) && !rel.starts_with("src/infra/process/") {
             violations.push(format!(
-                "{}: raw Command .spawn()/.output()/.status() forbidden outside src/infra/engine/process/ (use spawn_*_isolated)",
+                "{}: raw Command .spawn()/.output()/.status() forbidden outside src/infra/process/ (use spawn_*_isolated)",
                 rel
             ));
         }
@@ -171,10 +224,21 @@ fn test_runtime_safety_anti_pattern_ratchets() {
         );
     }
 
-    match extract_select_block(&ui_mod) {
-        Some(select_block) => {
-            let select_tokens = tokenize_rust_source(select_block).tokens;
-            for banned in ["spawn_engine", "hydrate_session_blocking", "shutdown_all"] {
+    let select_blocks = extract_select_blocks(&ui_mod_tokens);
+    if select_blocks.is_empty() {
+        violations.push("src/ui/mod.rs: missing tokio::select! event loop block".to_string());
+    } else {
+        for select_tokens in select_blocks {
+            for banned in [
+                "spawn_engine",
+                "hydrate_session_blocking",
+                "shutdown_all",
+                "flush_with_timeout",
+                "read_system_clipboard_media_or_text",
+                "drain_pgid_reaper",
+                "kill_registered_subprocesses",
+                "config_store",
+            ] {
                 if has_ident(&select_tokens, banned) {
                     violations.push(format!(
                         "src/ui/mod.rs: blocking lifecycle call '{}' forbidden inside tokio::select!",
@@ -182,9 +246,6 @@ fn test_runtime_safety_anti_pattern_ratchets() {
                     ));
                 }
             }
-        }
-        None => {
-            violations.push("src/ui/mod.rs: missing tokio::select! event loop block".to_string());
         }
     }
 
@@ -203,20 +264,46 @@ fn test_runtime_safety_matchers_adversarial() {
     let swap_toks = tokenize_rust_source("fn f() { std::mem::swap(&mut a, &mut b); }").tokens;
     assert!(has_mem_swap_or_replace(&swap_toks));
 
-    let deref_toks = tokenize_rust_source("impl Deref for App { type Target = TabState; }").tokens;
+    let deref_toks = tokenize_rust_source(
+        "impl<A, B, C, D> std::ops::Deref for Wrapper<A, B, C, D> { type Target = TabState; }",
+    )
+    .tokens;
     assert!(has_deref_impl_for_tab_state(&deref_toks));
 
-    let pgid_toks = tokenize_rust_source("fn f() { libc::killpg(p, 9); }").tokens;
-    assert!(has_process_group_primitive(&pgid_toks));
+    for prim in [
+        "fn f() { libc::killpg(p, 9); }",
+        "fn f() { TerminateJobObject(j, 1); }",
+        "fn f() { OpenProcess(1, 0, pid); }",
+        "fn f() { cmd.creation_flags(0); }",
+        "fn f() { libc::prctl(1, 15); }",
+    ] {
+        assert!(has_process_group_primitive(
+            &tokenize_rust_source(prim).tokens
+        ));
+    }
 
     let raw_spawn_toks =
         tokenize_rust_source("fn f() { let _ = std::process::Command::new(\"ls\").spawn(); }")
             .tokens;
     assert!(has_raw_subprocess_spawn(&raw_spawn_toks));
 
+    let aliased_spawn_toks = tokenize_rust_source(
+        "use std::process::Command as Cmd; fn f() { let _ = Cmd::new(\"ls\").spawn(); }",
+    )
+    .tokens;
+    assert!(has_raw_subprocess_spawn(&aliased_spawn_toks));
+
     let isolated_spawn_toks = tokenize_rust_source(
         "fn f() { let mut cmd = Command::new(\"ls\"); spawn_std_isolated(&mut cmd); }",
     )
     .tokens;
     assert!(!has_raw_subprocess_spawn(&isolated_spawn_toks));
+
+    let select_with_brace_lit = tokenize_rust_source(
+        "fn f() { tokio::select! { _ = a => { let _ = \"}\"; spawn_engine(); } } }",
+    )
+    .tokens;
+    let blocks = extract_select_blocks(&select_with_brace_lit);
+    assert_eq!(blocks.len(), 1);
+    assert!(has_ident(&blocks[0], "spawn_engine"));
 }

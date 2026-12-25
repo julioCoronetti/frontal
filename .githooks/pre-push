@@ -4,4 +4,24 @@ set -euo pipefail
 ROOT_DIR="$(git rev-parse --show-toplevel)"
 cd "$ROOT_DIR"
 
+ZERO_OID="0000000000000000000000000000000000000000"
+has_non_delete=0
+saw_stdin=0
+
+if [[ ! -t 0 ]]; then
+  while read -r _local_ref local_oid _remote_ref _remote_oid; do
+    [[ -z "${local_oid:-}" ]] && continue
+    saw_stdin=1
+    if [[ "$local_oid" != "$ZERO_OID" ]]; then
+      has_non_delete=1
+    fi
+  done
+fi
+
+if [[ "$saw_stdin" -eq 1 && "$has_non_delete" -eq 0 ]]; then
+  exit 0
+fi
+
+"$ROOT_DIR/.agents/scripts/sync_generated.sh" --check
+"$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" check-invariants
 "$ROOT_DIR/.agents/skills/frontal-quality-gate/scripts/quality_gate.sh" --domain architecture

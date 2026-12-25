@@ -1,4 +1,5 @@
 use super::collect_rs_files;
+use super::doc_drift::collect_canonical_markdown_files;
 use std::fs;
 use std::path::Path;
 
@@ -124,28 +125,38 @@ pub fn scan_rust_source_violations(content: &str) -> Vec<(usize, String)> {
         }
 
         if ch == '#' {
-            let sample_len = (n - i).min(60);
+            let sample_len = (n - i).min(96);
             let sample: String = chars[i..i + sample_len]
                 .iter()
                 .filter(|c| !c.is_whitespace())
                 .collect();
-            if sample.starts_with("#[doc") || sample.starts_with("#![doc") {
+            if sample.starts_with("#[doc")
+                || sample.starts_with("#![doc")
+                || (sample.starts_with("#[cfg_attr(")
+                    && (sample.contains(",doc=") || sample.contains(",doc(")))
+            {
                 violations.push((line, format!("Doc attribute violation: {}", sample)));
             } else if sample.starts_with("#[rustfmt::skip")
                 || sample.starts_with("#![rustfmt::skip")
+                || (sample.starts_with("#[cfg_attr(") && sample.contains("rustfmt::skip"))
             {
                 violations.push((line, format!("Formatting suppression: {}", sample)));
             }
         }
 
         if ch == 'i' && !is_ident {
-            let sample_len = (n - i).min(20);
-            let sample: String = chars[i..i + sample_len].iter().collect();
-            if sample.starts_with("include!(")
-                || sample.starts_with("include_str!(")
-                || sample.starts_with("include_bytes!(")
-            {
-                violations.push((line, format!("External include macro: {}", sample)));
+            let sample_len = (n - i).min(24);
+            let sample: String = chars[i..i + sample_len]
+                .iter()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            for mac in ["include!", "include_str!", "include_bytes!"] {
+                if let Some(after) = sample.strip_prefix(mac) {
+                    if after.starts_with(['(', '[', '{']) {
+                        violations.push((line, format!("External include macro: {}", sample)));
+                        break;
+                    }
+                }
             }
         }
 
@@ -166,20 +177,39 @@ fn read_line_ceiling_from_constants(root: &Path) -> usize {
     panic!("LINE_CEILING missing in .agents/scripts/constants.sh");
 }
 
-fn find_hardcoded_semver(content: &str) -> Option<String> {
+pub(super) fn find_hardcoded_semver(content: &str) -> Option<String> {
+    let is_trim = |c: char| {
+        matches!(
+            c,
+            '`' | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | ','
+                | '.'
+                | ':'
+                | ';'
+                | '"'
+                | '\''
+                | '*'
+                | '_'
+                | '~'
+        )
+    };
     for line in content.lines() {
         for raw_tok in line.split_whitespace() {
             if raw_tok.contains("http://") || raw_tok.contains("https://") {
                 continue;
             }
-            let tok = raw_tok.trim_matches(|c: char| {
-                matches!(
-                    c,
-                    '`' | '(' | ')' | '[' | ']' | ',' | '.' | ':' | ';' | '"' | '\''
-                )
-            });
+            let mut tok = raw_tok.trim_matches(is_trim);
+            if let Some((_, rhs)) = tok.rsplit_once('=') {
+                tok = rhs.trim_matches(is_trim);
+            }
             let body = tok.strip_prefix('v').unwrap_or(tok);
-            let parts: Vec<&str> = body.split('.').collect();
+            let core = body.split(['-', '+']).next().unwrap_or(body);
+            let parts: Vec<&str> = core.split('.').collect();
             if parts.len() == 3
                 && !parts[0].is_empty()
                 && !parts[1].is_empty()
@@ -202,8 +232,8 @@ fn test_ceiling_500_lines_per_file() {
     assert_eq!(ceiling, 500, "LINE_CEILING in constants.sh must remain 500");
     let targets = collect_rs_files(root);
     assert!(
-        targets.len() >= 45,
-        "Expected at least 45 Rust source files, found {}",
+        targets.len() >= 180,
+        "Expected at least 180 Rust source files, found {}",
         targets.len()
     );
 
@@ -229,8 +259,8 @@ fn test_zero_comments_in_codebase() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let targets = collect_rs_files(root);
     assert!(
-        targets.len() >= 45,
-        "Expected at least 45 Rust source files, found {}",
+        targets.len() >= 180,
+        "Expected at least 180 Rust source files, found {}",
         targets.len()
     );
 
@@ -276,6 +306,11 @@ fn test_stateful_scanner_adversarial_matrix() {
     let pos8 = "include!(\"external.rs\");";
     assert!(!scan_rust_source_violations(pos8).is_empty());
 
+    assert!(!scan_rust_source_violations("#[cfg_attr(all(), doc = \"x\")]").is_empty());
+    assert!(!scan_rust_source_violations("#[cfg_attr(all(), rustfmt::skip)]").is_empty());
+    assert!(!scan_rust_source_violations("include! { \"x.rs\" }").is_empty());
+    assert!(!scan_rust_source_violations("include_str ! [\"x.txt\"]").is_empty());
+
     let neg1 = "let s = \"// not a comment\";";
     assert!(scan_rust_source_violations(neg1).is_empty());
 
@@ -287,6 +322,12 @@ fn test_stateful_scanner_adversarial_matrix() {
 
     let neg4 = "let raw = r#\"{\"event\":\"init\"}\"#;";
     assert!(scan_rust_source_violations(neg4).is_empty());
+
+    assert!(find_hardcoded_semver("**v0.22.0**").is_some());
+    assert!(find_hardcoded_semver("_0.22.0_").is_some());
+    assert!(find_hardcoded_semver("v0.22.0-rc.1").is_some());
+    assert!(find_hardcoded_semver("version=0.22.0").is_some());
+    assert!(find_hardcoded_semver("https://example.com/v0.22.0/notes").is_none());
 }
 
 #[test]
@@ -306,30 +347,14 @@ fn test_documentation_and_metadata_sync() {
         version
     );
 
-    for doc_rel in ["AGENTS.md", "ARCHITECTURE.md", "README.md"] {
-        let content = fs::read_to_string(root.join(doc_rel)).unwrap();
+    for md_path in collect_canonical_markdown_files(root) {
+        let content = fs::read_to_string(&md_path).unwrap();
         if let Some(found) = find_hardcoded_semver(&content) {
             panic!(
                 "{} must not hardcode SemVer '{}' (Cargo.toml is the single source of truth)",
-                doc_rel, found
+                md_path.display(),
+                found
             );
-        }
-    }
-    for wiki_dir in [root.join("docs").join("wiki"), root.join(".wiki")] {
-        if wiki_dir.is_dir() {
-            for entry in fs::read_dir(&wiki_dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().and_then(|s| s.to_str()) == Some("md") {
-                    let content = fs::read_to_string(&path).unwrap();
-                    if let Some(found) = find_hardcoded_semver(&content) {
-                        panic!(
-                            "{} must not hardcode SemVer '{}' (Cargo.toml is the single source of truth)",
-                            path.display(),
-                            found
-                        );
-                    }
-                }
-            }
         }
     }
 
@@ -348,7 +373,7 @@ fn test_documentation_and_metadata_sync() {
             .lines()
             .filter(|l| {
                 let t = l.trim();
-                t.starts_with("#[test]") || t.starts_with("#[tokio::test]")
+                t.starts_with("#[test]") || t.starts_with("#[tokio::test")
             })
             .count();
 
@@ -372,8 +397,8 @@ fn test_documentation_and_metadata_sync() {
         domain_counts.len()
     );
     assert!(
-        total_tests >= 250,
-        "Expected at least 250 integration tests under tests/domains, found {}",
+        total_tests >= 360,
+        "Expected at least 360 integration tests under tests/domains, found {}",
         total_tests
     );
     for (domain_key, count) in &domain_counts {

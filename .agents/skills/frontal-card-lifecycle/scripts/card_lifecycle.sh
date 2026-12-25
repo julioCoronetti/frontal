@@ -2,10 +2,13 @@
 set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
-COMMON_ROOT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
-WIKI_DIR="$COMMON_ROOT/.wiki"
 cd "$ROOT_DIR"
 source "$ROOT_DIR/.agents/scripts/constants.sh"
+
+PYTHON_BIN="${PYTHON_BIN:-python3}"
+if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+fi
 
 DEFAULT_COMMIT_MSG_FILE="$(git rev-parse --git-path FRONTAL_COMMIT_EDITMSG)"
 
@@ -35,17 +38,32 @@ apply_version_bump() {
     echo "Error: Root repository has uncommitted tracked changes; commit or stash before bumping version." >&2
     exit 1
   fi
-  if [[ -d "$WIKI_DIR/.git" ]] && [[ -n "$(git -C "$WIKI_DIR" status --porcelain)" ]]; then
-    echo "Error: .wiki mirror has uncommitted changes; commit .wiki before bumping version." >&2
-    exit 1
-  fi
+  "$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" check
 
   rollback_version_bump() {
     git checkout -- Cargo.toml Cargo.lock 2>/dev/null || true
   }
   trap rollback_version_bump EXIT
 
-  sed -i "s/^version = \"$current_version\"/version = \"$new_version\"/" Cargo.toml
+  "$PYTHON_BIN" - "$current_version" "$new_version" <<'PY'
+import re
+import sys
+
+cur, new = sys.argv[1], sys.argv[2]
+with open("Cargo.toml", "r", encoding="utf-8") as f:
+    text = f.read().replace("\r\n", "\n")
+updated, count = re.subn(
+    rf'^version = "{re.escape(cur)}"$',
+    f'version = "{new}"',
+    text,
+    count=1,
+    flags=re.M,
+)
+if count != 1:
+    raise RuntimeError(f"Expected version = \"{cur}\" in Cargo.toml")
+with open("Cargo.toml", "w", encoding="utf-8", newline="\n") as f:
+    f.write(updated)
+PY
   cargo check --quiet
 
   trap - EXIT
@@ -58,14 +76,14 @@ validate_commit_msg() {
   local commit_msg
 
   if [[ "$target" == "--head" ]]; then
-    commit_msg=$(git log -1 --pretty=format:"%B")
+    commit_msg=$(git log -1 --pretty=format:"%B" | tr -d '\r')
     stage_mode="none"
   else
     if [[ ! -f "$target" ]]; then
       echo "Error: Commit message file '$target' not found." >&2
       exit 1
     fi
-    commit_msg=$(cat "$target")
+    commit_msg=$(tr -d '\r' < "$target")
   fi
 
   if [[ "$stage_mode" == "strict" ]]; then
@@ -121,10 +139,7 @@ validate_commit_msg() {
   fi
 
   if printf '%s\n' "$commit_msg" | grep -qE "^Card-Status: (In Review|Done)"; then
-    if [[ -d "$WIKI_DIR/.git" ]] && [[ -n "$(git -C "$WIKI_DIR" status --porcelain 2>/dev/null)" ]]; then
-      echo "Error: Uncommitted changes detected in .wiki/ mirror." >&2
-      exit 1
-    fi
+    "$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" check-invariants >/dev/null
   fi
 }
 

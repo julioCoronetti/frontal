@@ -21,8 +21,10 @@ build/
 .sessions.json*
 .test_sessions.json
 
-# Local wiki clone
+# Local wiki clone & CI scratch
 .wiki/
+.wiki-publish/
+pr.diff
 
 # Verification tool outputs
 mutants.out*/

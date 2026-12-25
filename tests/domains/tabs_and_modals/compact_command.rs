@@ -185,13 +185,14 @@ fn test_compact_command_agy_pre_flight_guards() {
 
 #[tokio::test]
 async fn test_compact_active_session_agy_success_and_failure_reconnect_preserve_uuid() {
+    let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let (_ok_dir, ok_bin) = write_mock_agy_binary("ok", 0, "Context compacted to 1.2k tokens.");
     let mut manager = SessionManager::new();
     let cfg = EngineConfig {
         backend: BackendKind::Agy,
         agy_bin: ok_bin,
         conversation_id: Some("conv-compact-99".to_string()),
-        ..EngineConfig::default()
+        ..EngineConfig::new_isolated()
     };
     let (raw_sid, handle) = SessionManager::spawn_engine_detached(cfg, manager.event_sender())
         .await
@@ -239,7 +240,7 @@ async fn test_compact_active_session_agy_success_and_failure_reconnect_preserve_
         backend: BackendKind::Agy,
         agy_bin: fail_bin,
         conversation_id: Some("conv-compact-99".to_string()),
-        ..EngineConfig::default()
+        ..EngineConfig::new_isolated()
     };
     let (raw_sid_fail, handle_fail) =
         SessionManager::spawn_engine_detached(cfg_fail, manager_fail.event_sender())

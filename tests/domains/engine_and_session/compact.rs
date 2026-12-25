@@ -1,4 +1,3 @@
-#[cfg(unix)]
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -10,7 +9,9 @@ use frontal::infra::backends::BackendRegistry;
 use frontal::transport::EngineConfig;
 
 use crate::common::mock_script::write_mock_bash;
-use crate::common::{TempDirGuard, TempFileGuard, PGID_TEST_LOCK};
+#[cfg(unix)]
+use crate::common::TempFileGuard;
+use crate::common::{TempDirGuard, PGID_TEST_LOCK};
 
 fn write_compact_script(name: &str, body: &str) -> (TempDirGuard, PathBuf) {
     let dir = TempDirGuard::new(&format!("frontal_compact_test_{}", name));
@@ -89,7 +90,7 @@ async fn test_run_agy_compact_nonzero_exit_reports_stderr() {
 #[tokio::test]
 async fn test_run_agy_compact_rejects_empty_conversation_id() {
     let err = run_agy_compact(
-        std::path::Path::new("/bin/true"),
+        std::path::Path::new("unused_compact_bin"),
         None,
         "   ",
         Duration::from_secs(1),
@@ -102,25 +103,44 @@ async fn test_run_agy_compact_rejects_empty_conversation_id() {
 #[tokio::test]
 async fn test_run_agy_compact_timeout_kills_process_group() {
     let _lock = PGID_TEST_LOCK.lock().await;
-    let pid_file = TempFileGuard::new("frontal_compact_child_pid", "txt", "");
-    let pid_path = pid_file.path().display().to_string().replace('\\', "/");
-    let (_dir, script_bin) = write_compact_script(
-        "timeout",
-        &format!(
-            "#!/usr/bin/env bash\n\
-             sleep 30 &\n\
-             echo $! > \"{}\"\n\
-             wait\n",
-            pid_path
-        ),
-    );
+    #[cfg(unix)]
+    let (pid_file, _dir, script_bin) = {
+        let pid_file = TempFileGuard::new("frontal_compact_child_pid", "txt", "");
+        let pid_path = pid_file.path().display().to_string().replace('\\', "/");
+        let (dir, script_bin) = write_compact_script(
+            "timeout",
+            &format!(
+                "#!/usr/bin/env bash\n\
+                 sleep 30 &\n\
+                 echo $! > \"{}\"\n\
+                 wait\n",
+                pid_path
+            ),
+        );
+        (pid_file, dir, script_bin)
+    };
+    #[cfg(windows)]
+    let (lock_file, ready_file, _dir, script_bin) = {
+        let dir = crate::common::TempDirGuard::new("frontal_compact_timeout_win");
+        let lock_file = dir.path().join("compact_gc.lock");
+        let ready_file = dir.path().join("compact_gc.ready");
+        let lock_fwd = lock_file.to_string_lossy().replace('\\', "/");
+        let ready_fwd = ready_file.to_string_lossy().replace('\\', "/");
+        let py_src = format!(
+            "import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', \"import time; f=open('{}','wb'); open('{}','wb').close(); time.sleep(30)\"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\ntime.sleep(30)\n",
+            lock_fwd, ready_fwd
+        );
+        let script_bin =
+            crate::common::mock_script::write_mock_python(dir.path(), "mock_agy_timeout", &py_src);
+        (lock_file, ready_file, dir, script_bin)
+    };
 
     let start = std::time::Instant::now();
     let err = run_agy_compact(
         &script_bin,
         None,
         "conv-uuid-timeout",
-        Duration::from_millis(250),
+        Duration::from_millis(700),
     )
     .await
     .unwrap_err();
@@ -141,13 +161,32 @@ async fn test_run_agy_compact_timeout_kills_process_group() {
             }
         }
     }
+    #[cfg(windows)]
+    {
+        assert!(
+            ready_file.is_file(),
+            "compact grandchild should have started"
+        );
+        let mut released = false;
+        for _ in 0..100 {
+            if fs::remove_file(&lock_file).is_ok() {
+                released = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(
+            released,
+            "compact grandchild survived timeout and still holds lock file"
+        );
+    }
 }
 
 #[tokio::test]
 async fn test_backend_registry_opencode_compact_returns_auto_managed_notice() {
     let cfg = EngineConfig {
         backend: BackendKind::OpenCode,
-        ..EngineConfig::default()
+        ..EngineConfig::new_isolated()
     };
     let err = BackendRegistry::compact_session(BackendKind::OpenCode, &cfg, "ses_123")
         .await
