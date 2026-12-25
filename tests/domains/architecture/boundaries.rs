@@ -3,6 +3,7 @@ use super::boundary_matchers::{
     has_static_mutex_or_rwlock, has_wildcard_infra_pub_use, strip_cfg_test_items,
 };
 use super::collect_rs_files;
+use super::dag::parse_lib_root_reexports;
 use super::lexer::{has_ident, has_path_or_grouped_use, has_super_escape, tokenize_rust_source};
 use std::collections::BTreeSet;
 use std::fs;
@@ -22,6 +23,10 @@ pub enum BoundaryRule {
     CoreSesPrefixHeuristic,
     InfraUiRef,
     InfraSesPrefixOutsideBackends,
+    InfraLibcOutsideUnixProcess,
+    InfraOsUnixOutsideUnixProcess,
+    InfraOsWindowsOutsideWindowsProcess,
+    DirectOsPathEnvOutsidePaths,
     UiRusqlite,
     UiTokioProcess,
     UiStdProcess,
@@ -37,7 +42,40 @@ pub enum BoundaryRule {
     UiBackendKindVariantBranch,
 }
 
+const OS_PATH_ENV_VARS: &[&str] = &[
+    "HOME",
+    "USERPROFILE",
+    "XDG_DATA_HOME",
+    "LOCALAPPDATA",
+    "APPDATA",
+];
+
+fn has_direct_os_path_env_read(tokens: &[super::lexer::CodeToken], literals: &[String]) -> bool {
+    let uses_env = has_path_or_grouped_use(tokens, "env", "var")
+        || has_path_or_grouped_use(tokens, "env", "var_os");
+    uses_env
+        && literals
+            .iter()
+            .any(|lit| OS_PATH_ENV_VARS.contains(&lit.as_str()))
+}
+
+fn has_std_os_target(tokens: &[super::lexer::CodeToken], target: &str) -> bool {
+    has_path_or_grouped_use(tokens, "os", target)
+}
+
 pub fn scan_core_violations(content: &str) -> BTreeSet<BoundaryRule> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let infra_reexports: Vec<String> = parse_lib_root_reexports(root)
+        .into_iter()
+        .filter_map(|(alias, (layer, _))| if layer == "infra" { Some(alias) } else { None })
+        .collect();
+    scan_core_violations_with_infra_aliases(content, &infra_reexports)
+}
+
+fn scan_core_violations_with_infra_aliases(
+    content: &str,
+    infra_aliases: &[String],
+) -> BTreeSet<BoundaryRule> {
     let parsed = tokenize_rust_source(content);
     let mut found = BTreeSet::new();
     if has_ident(&parsed.tokens, "rusqlite") {
@@ -60,6 +98,9 @@ pub fn scan_core_violations(content: &str) -> BTreeSet<BoundaryRule> {
     }
     if has_path_or_grouped_use(&parsed.tokens, "crate", "infra")
         || has_super_escape(&parsed.tokens, "infra")
+        || infra_aliases
+            .iter()
+            .any(|alias| has_path_or_grouped_use(&parsed.tokens, "crate", alias))
     {
         found.insert(BoundaryRule::CoreInfraRef);
     }
@@ -67,6 +108,9 @@ pub fn scan_core_violations(content: &str) -> BTreeSet<BoundaryRule> {
         || has_super_escape(&parsed.tokens, "ui")
     {
         found.insert(BoundaryRule::CoreUiRef);
+    }
+    if has_direct_os_path_env_read(&parsed.tokens, &parsed.string_literals) {
+        found.insert(BoundaryRule::DirectOsPathEnvOutsidePaths);
     }
     for lit in &parsed.string_literals {
         if contains_storage_marker(lit) || lit.contains("transcript.jsonl") {
@@ -86,6 +130,29 @@ pub fn scan_infra_violations(content: &str) -> BTreeSet<BoundaryRule> {
         || has_super_escape(&parsed.tokens, "ui")
     {
         found.insert(BoundaryRule::InfraUiRef);
+    }
+    found
+}
+
+pub fn scan_infra_confinement(rel_path: &str, content: &str) -> BTreeSet<BoundaryRule> {
+    let stripped = strip_cfg_test_items(content);
+    let parsed = tokenize_rust_source(&stripped);
+    let mut found = BTreeSet::new();
+    if rel_path != "src/infra/process/unix.rs" {
+        if has_ident(&parsed.tokens, "libc") {
+            found.insert(BoundaryRule::InfraLibcOutsideUnixProcess);
+        }
+        if has_std_os_target(&parsed.tokens, "unix") {
+            found.insert(BoundaryRule::InfraOsUnixOutsideUnixProcess);
+        }
+    }
+    if rel_path != "src/infra/process/windows.rs" && has_std_os_target(&parsed.tokens, "windows") {
+        found.insert(BoundaryRule::InfraOsWindowsOutsideWindowsProcess);
+    }
+    if rel_path != "src/infra/paths.rs"
+        && has_direct_os_path_env_read(&parsed.tokens, &parsed.string_literals)
+    {
+        found.insert(BoundaryRule::DirectOsPathEnvOutsidePaths);
     }
     found
 }
@@ -141,6 +208,9 @@ pub fn scan_ui_violations(content: &str) -> BTreeSet<BoundaryRule> {
     if has_backend_kind_variant(&prod_parsed.tokens, &prod_parsed.string_literals) {
         found.insert(BoundaryRule::UiBackendKindVariantBranch);
     }
+    if has_direct_os_path_env_read(&prod_parsed.tokens, &prod_parsed.string_literals) {
+        found.insert(BoundaryRule::DirectOsPathEnvOutsidePaths);
+    }
     for lit in &parsed.string_literals {
         if contains_storage_marker(lit) {
             found.insert(BoundaryRule::UiHardcodedDbPath);
@@ -176,8 +246,13 @@ fn scan_layer_dir(
         for rule in scanner(&content) {
             observed.insert((rel.clone(), rule));
         }
-        if rel_dir == "src/infra" && scan_infra_ses_outside_backends(&rel, &content) {
-            observed.insert((rel, BoundaryRule::InfraSesPrefixOutsideBackends));
+        if rel_dir == "src/infra" {
+            for rule in scan_infra_confinement(&rel, &content) {
+                observed.insert((rel.clone(), rule));
+            }
+            if scan_infra_ses_outside_backends(&rel, &content) {
+                observed.insert((rel, BoundaryRule::InfraSesPrefixOutsideBackends));
+            }
         }
     }
 }

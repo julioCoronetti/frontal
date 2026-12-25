@@ -1,7 +1,8 @@
 use super::boundaries::{
-    scan_core_violations, scan_infra_ses_outside_backends, scan_infra_violations,
-    scan_ui_violations, BoundaryRule,
+    scan_core_violations, scan_infra_confinement, scan_infra_ses_outside_backends,
+    scan_infra_violations, scan_ui_violations, BoundaryRule,
 };
+use super::boundary_matchers::strip_cfg_test_items;
 
 #[test]
 fn test_boundary_scanner_adversarial_matrix() {
@@ -140,4 +141,61 @@ fn test_boundary_scanner_adversarial_matrix() {
         assert!(scan_ui_violations(&format!("let s = \"{}\";", marker))
             .contains(&BoundaryRule::UiHardcodedDbPath));
     }
+
+    assert!(
+        scan_core_violations("use crate::engine::AcpEngine;").contains(&BoundaryRule::CoreInfraRef)
+    );
+    assert!(scan_core_violations("use crate::transport::EngineConfig;")
+        .contains(&BoundaryRule::CoreInfraRef));
+    assert!(scan_core_violations("use crate::session::SessionManager;")
+        .contains(&BoundaryRule::CoreInfraRef));
+
+    assert!(scan_infra_confinement(
+        "src/infra/transport/mod.rs",
+        "fn f() { let _ = libc::SIGTERM; }"
+    )
+    .contains(&BoundaryRule::InfraLibcOutsideUnixProcess));
+    assert!(scan_infra_confinement(
+        "src/infra/process/unix.rs",
+        "use std::os::unix::process::CommandExt; fn f() { let _ = libc::SIGTERM; }"
+    )
+    .is_empty());
+    assert!(scan_infra_confinement(
+        "src/infra/transport/mod.rs",
+        "use std::os::unix::fs::PermissionsExt;"
+    )
+    .contains(&BoundaryRule::InfraOsUnixOutsideUnixProcess));
+    assert!(scan_infra_confinement(
+        "src/infra/transport/mod.rs",
+        "use std::os::windows::process::CommandExt;"
+    )
+    .contains(&BoundaryRule::InfraOsWindowsOutsideWindowsProcess));
+    assert!(scan_infra_confinement(
+        "src/infra/process/windows.rs",
+        "use std::os::windows::process::CommandExt;"
+    )
+    .is_empty());
+    assert!(scan_infra_confinement(
+        "src/infra/config_store.rs",
+        "fn f() { let _ = std::env::var(\"HOME\"); }"
+    )
+    .contains(&BoundaryRule::DirectOsPathEnvOutsidePaths));
+    assert!(scan_infra_confinement(
+        "src/infra/paths.rs",
+        "fn f() { let _ = std::env::var(\"HOME\"); }"
+    )
+    .is_empty());
+
+    let unbalanced_cfg_test =
+        "#[cfg(test)]\nmod t {\n    fn s() { let _ = \"{\"; let _ = '{'; }\n}\nfn prod() { let _ = libc::SIGTERM; }\n";
+    let stripped = strip_cfg_test_items(unbalanced_cfg_test);
+    assert!(stripped.contains("fn prod()"));
+    assert!(
+        scan_infra_confinement("src/infra/transport/mod.rs", unbalanced_cfg_test)
+            .contains(&BoundaryRule::InfraLibcOutsideUnixProcess)
+    );
+
+    let cfg_all_test =
+        "#[cfg(all(test, unix))]\nmod t { fn x() { let _ = libc::SIGTERM; } }\nfn ok() {}\n";
+    assert!(scan_infra_confinement("src/infra/transport/mod.rs", cfg_all_test).is_empty());
 }

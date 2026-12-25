@@ -1,3 +1,4 @@
+use super::collect_rs_files;
 use super::lexer::{tokenize_rust_source, CodeToken};
 use frontal::ui::commands_registry::COMMANDS;
 use serde::Deserialize;
@@ -46,17 +47,29 @@ struct BackendEntry {
     adapter: String,
 }
 
-fn extract_enum_variants(source: &str, enum_name: &str) -> BTreeSet<String> {
+pub(super) fn extract_enum_variants(source: &str, enum_name: &str) -> BTreeSet<String> {
     let tokens = tokenize_rust_source(source).tokens;
     let mut variants = BTreeSet::new();
     let mut i = 0usize;
     while i + 2 < tokens.len() {
         let is_enum = matches!(&tokens[i], CodeToken::Ident(k) if k == "enum")
-            && matches!(&tokens[i + 1], CodeToken::Ident(n) if n == enum_name)
-            && matches!(&tokens[i + 2], CodeToken::Punct('{'));
+            && matches!(&tokens[i + 1], CodeToken::Ident(n) if n == enum_name);
         if is_enum {
+            let mut brace_idx = i + 2;
+            while brace_idx < tokens.len()
+                && !matches!(
+                    tokens[brace_idx],
+                    CodeToken::Punct('{') | CodeToken::Punct(';')
+                )
+            {
+                brace_idx += 1;
+            }
+            if !matches!(tokens.get(brace_idx), Some(CodeToken::Punct('{'))) {
+                i += 1;
+                continue;
+            }
             let mut depth = 1usize;
-            let mut j = i + 3;
+            let mut j = brace_idx + 1;
             let mut expecting_variant = true;
             while j < tokens.len() && depth > 0 {
                 match &tokens[j] {
@@ -101,6 +114,24 @@ fn extract_enum_variants(source: &str, enum_name: &str) -> BTreeSet<String> {
     variants
 }
 
+fn parse_cargo_prod_dependencies(manifest: &str) -> BTreeSet<String> {
+    let mut deps = BTreeSet::new();
+    let mut in_prod = false;
+    for raw in manifest.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            in_prod = matches!(line, "[dependencies]" | "[target.'cfg(unix)'.dependencies]");
+            continue;
+        }
+        if in_prod && !line.is_empty() && !line.starts_with('#') {
+            if let Some((key, _)) = line.split_once('=') {
+                deps.insert(key.trim().to_string());
+            }
+        }
+    }
+    deps
+}
+
 #[test]
 fn test_canonical_feature_map_completeness() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -109,7 +140,14 @@ fn test_canonical_feature_map_completeness() {
     let map: FeatureMap = serde_json::from_str(&raw).expect("invalid .agents/feature_map.json");
     assert_eq!(map.schema_version, 2);
     assert_eq!(map.generated_by, ".agents/scripts/sync_generated.sh");
-    assert!(!map.dependencies.is_empty());
+
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let cargo_deps = parse_cargo_prod_dependencies(&manifest);
+    let mapped_deps: BTreeSet<String> = map.dependencies.iter().cloned().collect();
+    assert_eq!(
+        mapped_deps, cargo_deps,
+        "Feature Map dependencies diverge from Cargo.toml production dependencies"
+    );
 
     let mapped_cmds: BTreeSet<String> = map.commands.iter().map(|c| c.id.clone()).collect();
     let code_cmds: BTreeSet<String> = COMMANDS.iter().map(|c| c.id.to_string()).collect();
@@ -132,19 +170,26 @@ fn test_canonical_feature_map_completeness() {
     }
 
     let mapped_keys: BTreeSet<String> = map.keybindings.iter().map(|k| k.key.clone()).collect();
-    assert!(
-        !mapped_keys.is_empty(),
-        "Feature Map keybindings must not be empty"
-    );
     for required in [
         "Alt+1..9",
+        "Alt+Enter",
+        "Alt+V",
+        "Ctrl+A",
         "Ctrl+B",
         "Ctrl+C",
+        "Ctrl+J",
+        "Ctrl+O",
         "Ctrl+P",
         "Ctrl+Q",
         "Ctrl+T",
+        "Ctrl+U",
+        "Ctrl+V",
         "Ctrl+W",
+        "Ctrl+Z",
         "Esc",
+        "PageDown",
+        "PageUp",
+        "Shift+Enter",
         "Shift+Tab",
         "Tab",
     ] {
@@ -200,4 +245,35 @@ fn test_canonical_feature_map_completeness() {
         mapped_domains, disk_domains,
         "Feature Map test_domains diverge from tests/domains/"
     );
+
+    let structure_md = fs::read_to_string(root.join(".agents/docs/structure.md")).unwrap();
+    for dir in ["src", "tests/common", "tests/domains"] {
+        for file in collect_rs_files(&root.join(dir)) {
+            let rel = file
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let expected_entry = if let Some(rest) = rel
+                .strip_prefix("src/core/")
+                .or_else(|| rel.strip_prefix("src/infra/"))
+                .or_else(|| rel.strip_prefix("src/ui/"))
+                .or_else(|| rel.strip_prefix("tests/domains/"))
+            {
+                if let Some((_, sub_rel)) = rest.split_once('/') {
+                    format!("`{}`", sub_rel)
+                } else {
+                    format!("`{}`", rel)
+                }
+            } else {
+                format!("`{}`", rel)
+            };
+            assert!(
+                structure_md.contains(&expected_entry),
+                ".agents/docs/structure.md missing Rust file '{}' (expected {})",
+                rel,
+                expected_entry
+            );
+        }
+    }
 }
