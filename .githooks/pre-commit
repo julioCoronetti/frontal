@@ -8,24 +8,48 @@ PYTHON_BIN="${PYTHON_BIN:-python3}"
 if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
   PYTHON_BIN="python"
 fi
+if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
+  echo "Error: Python 3 is required by .githooks/pre-commit (set PYTHON_BIN or install python3)." >&2
+  exit 1
+fi
 
 "$ROOT_DIR/.agents/scripts/sync_generated.sh" --check
 
+unstaged_generated=$(git diff --name-only -- .agents/feature_map.json .agents/docs/structure.md README.md docs/wiki/Home.md)
+if [[ -n "$unstaged_generated" ]]; then
+  echo "Error: Generated/AUTO-GEN target(s) have unstaged changes (stage them before committing):" >&2
+  printf '%s\n' "$unstaged_generated" >&2
+  exit 1
+fi
+
 while IFS= read -r file; do
-  [[ -z "$file" || ! -f "$file" ]] && continue
+  [[ -z "$file" ]] && continue
   case "$file" in
     *.sh|.githooks/*)
-      bash -n "$file"
+      git show ":$file" | bash -n
       ;;
     *.py)
-      "$PYTHON_BIN" -B -c '
+      git show ":$file" | "$PYTHON_BIN" -B -c '
 import sys
-with open(sys.argv[1], encoding="utf-8") as f:
-    src = f.read()
+src = sys.stdin.read()
 if sys.argv[1].endswith("audit_workflow.py"):
     src = "async def _wf():\n" + "".join("    " + line for line in src.splitlines(True))
 compile(src, sys.argv[1], "exec")
 ' "$file"
+      ;;
+    *.json)
+      git show ":$file" | "$PYTHON_BIN" -B -c 'import json, sys; json.load(sys.stdin)'
+      ;;
+    README.md|AGENTS.md|ARCHITECTURE.md|docs/wiki/*.md|.agents/docs/*.md)
+      git show ":$file" | "$PYTHON_BIN" -B -c '
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], ".agents", "hooks"))
+import _state
+found = _state.find_hardcoded_semver(sys.stdin.read())
+if found:
+    print(f"Error: Hardcoded SemVer {found!r} in staged {sys.argv[2]} (Cargo.toml is the single source of truth).", file=sys.stderr)
+    sys.exit(1)
+' "$ROOT_DIR" "$file"
       ;;
   esac
 done < <(git diff --cached --name-only --diff-filter=ACM)
