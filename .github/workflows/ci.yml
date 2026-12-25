@@ -143,11 +143,6 @@ jobs:
         with:
           key: windows
 
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
-        with:
-          tool: cargo-nextest@0.9.154
-
       - name: Format Check
         run: cargo fmt --check
 
@@ -159,7 +154,7 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Test Suite
-        run: cargo nextest run --locked --test-threads=2
+        run: cargo test --locked --quiet -- --test-threads=2
 
   kani:
     name: Kani Formal Proofs
