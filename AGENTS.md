@@ -10,15 +10,15 @@
 - Sync generated manifests (`--check` to verify drift): `.agents/scripts/sync_generated.sh`
 - Atomic commit (`.git/FRONTAL_COMMIT_EDITMSG` or flags): `.agents/skills/frontal-card-lifecycle/scripts/card_lifecycle.sh commit`
 - Quality gate (`--fast`, `--domain <name>`, `--full`): `.agents/skills/frontal-quality-gate/scripts/quality_gate.sh`
-- Install local 7-pillar verification tools on Linux (`nightly`, `cargo-deny`, `quint`, `cargo-kani`, `cargo-fuzz`, `cargo-mutants`; on Windows, run `.agents/` scripts via Git Bash while Kani/Fuzz/Mutants/Quint run in CI `ubuntu-latest`): `.agents/scripts/install_verification_tools.sh`
+- Install local 7-pillar verification tools on Linux (`nightly`, `cargo-deny`, `quint`, `cargo-kani`, `cargo-fuzz`, `cargo-mutants`, `cargo-nextest`; on Windows, run `.agents/` scripts via Git Bash while Kani/Fuzz/Mutants/Quint run in CI `ubuntu-latest`): `.agents/scripts/install_verification_tools.sh`
 - Full suite (`tests/suite.rs`): `cargo test --quiet`
 - Targeted domain (discover active domains via `bootstrap.sh` or `.agents/feature_map.json`): `cargo test --test suite domains::<domain>`
 
 ## Invariants & Traps
 - RenderCache L1 stores immutable `MessageBlock` AST; L2 caches width-wrapped lines by `(width, revision)` — invalidate only L2 on resize/toggle for 60 FPS streaming.
 - Never run synchronous disk I/O, SQLite queries, or subprocess scans inside `tokio::select!` (`src/ui/mod.rs`); route stream events through `TabState::apply_stream_event`.
-- Keep generated `.agents/feature_map.json` and `.agents/docs/structure.md` synchronized via `.agents/scripts/sync_generated.sh` (mechanically verified by `quality_gate.sh --full` and `domains::architecture::feature_map`).
-- Isolate test fixtures with `PromptHistory::open_in_memory()` and `SystemClipboard::new_isolated()`.
+- Keep generated `.agents/feature_map.json`, `.agents/docs/structure.md`, and `AUTO-GEN` blocks in `README.md` and `docs/wiki/Home.md` synchronized via `.agents/scripts/sync_generated.sh` (mechanically verified by `quality_gate.sh --full` and `domains::architecture::feature_map`).
+- Isolate test fixtures with `PromptHistory::open_in_memory()`, `SystemClipboard::new_isolated()`, `EngineConfig::new_isolated()`, and `EnvRestore`.
 - Resolve OS directories and executables (`HOME`/`USERPROFILE`, `XDG_DATA_HOME`/`LOCALAPPDATA`, `.exe`/`.cmd`) exclusively through `src/infra/paths.rs`.
 - Never use `libc` or `std::os::unix` outside `#[cfg(unix)]` (in production `src/`, `libc` is restricted to `src/infra/process/unix.rs`).
 - Write mock subprocess tests via `tests/common/mock_script.rs` (`write_mock_bash` / `write_mock_python`) normalizing `\` to `/` in interpolated Bash paths; on Windows run `quality_gate.sh --full` via Git Bash with `FRONTAL_TEST_THREADS=2`.

@@ -1,6 +1,6 @@
 # Frontal
 
-Asynchronous, decoupled, cross-platform (**Linux, native Windows, and macOS**) Terminal User Interface (TUI) harness in **Rust** for driving agentic CLI backends — **Antigravity CLI (`agy`)** over ACP (JSON-RPC 2.0) and **OpenCode (`opencode`)** over NDJSON — at a stable **60 FPS** with zero external runtime dependencies.
+Asynchronous, decoupled, cross-platform (**Linux and native Windows**) Terminal User Interface (TUI) harness in **Rust** for driving agentic CLI backends — **Antigravity CLI (`agy`)** over ACP (JSON-RPC 2.0) and **OpenCode (`opencode`)** over NDJSON — at a stable **60 FPS** with zero external runtime dependencies.
 
 ---
 
@@ -62,13 +62,17 @@ Layer rules, runtime invariants, ADRs, and the 10-release structural audit proto
 
 ### Build & Verification
 ```bash
+# Activate versioned Git hooks once per clone (pre-commit + pre-push)
+git config core.hooksPath .githooks
+
 # Optimized release build
 cargo build --release
 
 # Full integration & unit test suite across all hermetic test domains
 cargo test --quiet
 
-# Full repository quality gate (formatting, clippy -D warnings, boundaries, wiki parity, tests)
+# Full repository quality gate (formatting, clippy -D warnings, boundaries, wiki invariants, generated metadata, doc drift, tests)
+# On Windows (Git Bash), prefix with FRONTAL_TEST_THREADS=2
 .agents/skills/frontal-quality-gate/scripts/quality_gate.sh --full
 ```
 
