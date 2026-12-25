@@ -143,6 +143,11 @@ jobs:
         with:
           key: windows
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
+        with:
+          tool: cargo-nextest@0.9.154
+
       - name: Format Check
         run: cargo fmt --check
 
@@ -150,14 +155,11 @@ jobs:
         shell: bash
         run: .agents/scripts/sync_generated.sh --check
 
-      - name: Check Locked Targets
-        run: cargo check --locked --all-targets --quiet
-
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Test Suite
-        run: cargo test --quiet -- --test-threads=2
+        run: cargo nextest run --locked --test-threads=2
 
   kani:
     name: Kani Formal Proofs
@@ -192,32 +194,45 @@ jobs:
         run: cargo kani
 
   fuzz:
-    name: Fuzz Smoke (${{ matrix.target }})
+    name: Fuzz Smoke
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-          - fuzz_acp_parser
-          - fuzz_opencode_parser
-          - fuzz_agy_parser
-          - fuzz_markdown_cache
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check Fuzz Diff Scope
+        id: fuzz-diff
+        run: |
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "has_fuzz=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- src/core/ src/infra/transport/ src/ui/markdown/ tests/fuzz/ Cargo.toml Cargo.lock)" ]]; then
+            echo "has_fuzz=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_fuzz=false" >> "$GITHUB_OUTPUT"
+            echo "No fuzzed surfaces changed in PR diff; skipping fuzz smoke."
+          fi
 
       - name: Install Rust Nightly Toolchain
+        if: steps.fuzz-diff.outputs.has_fuzz == 'true'
         uses: dtolnay/rust-toolchain@nightly
 
       - name: Install cargo-fuzz
+        if: steps.fuzz-diff.outputs.has_fuzz == 'true'
         uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
         with:
           tool: cargo-fuzz@0.13.2
 
       - name: Cache Fuzz Build
+        if: steps.fuzz-diff.outputs.has_fuzz == 'true'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: tests/fuzz
-          key: fuzz-${{ matrix.target }}
+          key: fuzz-smoke-dev
 
-      - name: Run Fuzz Target (20s smoke)
-        run: cargo +nightly fuzz run --target x86_64-unknown-linux-gnu --fuzz-dir tests/fuzz ${{ matrix.target }} -- -max_total_time=20
+      - name: Run Fuzz Smoke Targets (20s each)
+        if: steps.fuzz-diff.outputs.has_fuzz == 'true'
+        run: |
+          for target in fuzz_acp_parser fuzz_opencode_parser fuzz_agy_parser fuzz_markdown_cache; do
+            cargo +nightly fuzz run --dev --target x86_64-unknown-linux-gnu --fuzz-dir tests/fuzz "$target" -- -max_total_time=20
+          done
