@@ -239,7 +239,10 @@ fn test_pre_tool_use_and_session_start_hooks_behavioral_blocks() {
     let injected = session_resp["injectSteps"][0]["content"]
         .as_str()
         .expect("session_start.sh must return injectSteps content");
-    assert!(injected.contains("FRONTAL SNAPSHOT"));
+    assert!(injected.contains("docs/wiki/"));
+    if root.join(".git").exists() {
+        assert!(injected.contains("FRONTAL SNAPSHOT"));
+    }
 
     let edits_comment = serde_json::json!({
         "conversationId": conv_id,
