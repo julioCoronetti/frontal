@@ -260,3 +260,11 @@ fn test_run_bounded_command_drains_large_output_without_deadlock() {
     assert!(output.stdout.len() >= 32768);
     assert!(output.stderr.len() >= 16384);
 }
+
+#[test]
+fn test_windows_and_wsl_clipboard_powershell_scripts_force_utf8_output() {
+    use frontal::infra::clipboard::{WINDOWS_FILE_DROP_PS_SCRIPT, WSL_POWERSHELL_MEDIA_SCRIPT};
+    let utf8_decl = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;";
+    assert!(WINDOWS_FILE_DROP_PS_SCRIPT.starts_with(utf8_decl));
+    assert!(WSL_POWERSHELL_MEDIA_SCRIPT.starts_with(utf8_decl));
+}
