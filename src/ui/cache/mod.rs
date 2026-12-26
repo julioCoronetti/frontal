@@ -416,6 +416,7 @@ impl RenderCache {
                     last_assistant_idx = Some(i);
                 }
                 block.consolidated = true;
+                block.revision += 1;
                 if !block.code_highlighters.is_empty() {
                     block.code_highlighters.clear();
                     block.code_highlighters.shrink_to_fit();
@@ -456,16 +457,16 @@ impl RenderCache {
         if let Some(idx) = last_assistant_idx.filter(|&i| i + 1 == self.blocks.len()) {
             if let Some(block) = self.blocks.get_mut(idx) {
                 block.turn_meta = meta;
-                block.revision += 1;
-            }
-        } else if meta.is_none() {
-            if let Some(idx) = last_assistant_idx {
-                if let Some(block) = self.blocks.get_mut(idx) {
-                    block.revision += 1;
-                }
             }
         } else if last_unconsolidated_idx.is_some() {
-            self.push_historical_assistant_message_with_meta("", meta);
+            let has_renderable_meta = meta.as_ref().is_some_and(|m| {
+                !m.model.trim().is_empty()
+                    || m.duration_seconds.is_some_and(|d| d.is_finite() && d > 0.0)
+                    || m.output_tokens.is_some_and(|t| t > 0)
+            });
+            if has_renderable_meta {
+                self.push_historical_assistant_message_with_meta("", meta);
+            }
         }
     }
 
