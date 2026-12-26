@@ -293,6 +293,19 @@ impl App {
                             all_warnings.join("; ")
                         )
                     };
+                    if let Some(compact_res) = outcome.compact_result {
+                        match compact_res {
+                            Ok(summary) => {
+                                self.tabs[tab_idx].cache.push_notice(&summary);
+                            }
+                            Err(compact_err) => {
+                                self.tabs[tab_idx].cache.push_error(&compact_err);
+                            }
+                        }
+                        self.tabs[tab_idx]
+                            .cache
+                            .push_error(&format!("Failed to respawn session: {}", err));
+                    }
                     self.dirty = true;
                     return Err(err);
                 }

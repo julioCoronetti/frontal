@@ -279,3 +279,57 @@ async fn test_compact_active_session_agy_success_and_failure_reconnect_preserve_
         .shutdown_all(std::time::Duration::from_millis(200))
         .await;
 }
+
+#[tokio::test]
+async fn test_compact_renders_progress_blocks_concurrent_mode_and_preserves_user_backend() {
+    let _lock = crate::common::PGID_TEST_LOCK.lock().await;
+    let (_ok_dir, ok_bin) = write_mock_agy_binary("preserve", 0, "Compacted cleanly.");
+    let mut manager = SessionManager::new();
+    let cfg = EngineConfig {
+        backend: BackendKind::Agy,
+        agy_bin: ok_bin,
+        conversation_id: Some("conv-compact-preserve".to_string()),
+        ..EngineConfig::new_isolated()
+    };
+    let (raw_sid, handle) = SessionManager::spawn_engine_detached(cfg, manager.event_sender())
+        .await
+        .unwrap();
+    let sid = manager.attach_engine(raw_sid, handle, true);
+    manager.set_session_metadata(
+        &sid,
+        Some("conv-compact-preserve".to_string()),
+        None,
+        None,
+        Some("auto".to_string()),
+    );
+    let mut app = App::new_isolated(manager, sid);
+    app.user_config.backend = BackendKind::OpenCode;
+    app.active_tab_mut().cache.push_user_message("/compact");
+    let token = app.active_tab().op_token();
+    app.active_tab_mut().pending_spawn_op = Some(token);
+    app.active_tab_mut().status_text = String::from("Compacting conversation context...");
+
+    let (_, frame_text) = crate::common::render_app(&mut app, 100, 30);
+    assert!(frame_text.contains("Compacting conversation context..."));
+
+    app.active_tab_mut().editor.insert_str("/mode plan");
+    assert_eq!(
+        app.handle_terminal_event(press_key(KeyCode::Enter, KeyModifiers::NONE)),
+        None
+    );
+    assert!(app
+        .active_tab()
+        .cache
+        .blocks()
+        .iter()
+        .any(|b| b.content.contains("Session operation already in progress.")));
+
+    app.active_tab_mut().pending_spawn_op = None;
+    let _ = app.compact_active_session().await.unwrap().unwrap();
+    assert_eq!(app.user_config.backend, BackendKind::OpenCode);
+
+    let _ = app
+        .session_manager
+        .shutdown_all(std::time::Duration::from_millis(200))
+        .await;
+}
