@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{params, Connection};
@@ -14,7 +15,13 @@ struct UserPayload {
     #[serde(default)]
     text: Option<String>,
     #[serde(default)]
-    content: Vec<Value>,
+    content: Option<Vec<Value>>,
+}
+
+struct RawSessionPart {
+    part_type: String,
+    call_id: Option<String>,
+    data: String,
 }
 
 pub fn load_opencode_messages(session_id: &str) -> Vec<StoredMessage> {
@@ -40,8 +47,9 @@ pub(super) fn load_opencode_messages_from_conn(
     if !session_id.starts_with("ses_") {
         return Vec::new();
     }
+    let parts_by_message = load_session_parts(conn, session_id);
     let mut stmt = match conn.prepare(
-        "SELECT type, data FROM session_message
+        "SELECT id, type, data FROM session_message
          WHERE session_id = ?1
          ORDER BY seq ASC",
     ) {
@@ -51,20 +59,26 @@ pub(super) fn load_opencode_messages_from_conn(
     let mut messages = Vec::new();
     if let Ok(mut rows) = stmt.query(params![session_id]) {
         while let Ok(Some(row)) = rows.next() {
-            let Ok(kind) = row.get::<_, String>(0) else {
+            let Ok(message_id) = row.get::<_, String>(0) else {
                 continue;
             };
-            let Ok(raw_data) = row.get::<_, String>(1) else {
+            let Ok(kind) = row.get::<_, String>(1) else {
                 continue;
             };
+            let Ok(raw_data) = row.get::<_, String>(2) else {
+                continue;
+            };
+            let external_parts = parts_by_message.get(&message_id).map(Vec::as_slice);
             match kind.as_str() {
                 "user" => {
-                    if let Some(text) = extract_user_text(&raw_data) {
+                    if let Some(text) = extract_user_text(&raw_data)
+                        .or_else(|| extract_user_parts_text(external_parts))
+                    {
                         messages.push(text_message("user", text));
                     }
                 }
                 "assistant" => {
-                    append_assistant_messages(&raw_data, &mut messages);
+                    append_assistant_messages(&raw_data, external_parts, &mut messages);
                 }
                 _ => {}
             }
@@ -73,30 +87,79 @@ pub(super) fn load_opencode_messages_from_conn(
     messages
 }
 
+fn load_session_parts(conn: &Connection, session_id: &str) -> HashMap<String, Vec<RawSessionPart>> {
+    let mut stmt = match conn.prepare(
+        "SELECT message_id, type, call_id, data
+         FROM session_part
+         WHERE session_id = ?1
+         ORDER BY message_id ASC, ordinal ASC, time_created ASC",
+    ) {
+        Ok(stmt) => stmt,
+        Err(_) => return HashMap::new(),
+    };
+    let mut parts_by_message: HashMap<String, Vec<RawSessionPart>> = HashMap::new();
+    if let Ok(mut rows) = stmt.query(params![session_id]) {
+        while let Ok(Some(row)) = rows.next() {
+            let Ok(message_id) = row.get::<_, String>(0) else {
+                continue;
+            };
+            let Ok(part_type) = row.get::<_, String>(1) else {
+                continue;
+            };
+            let call_id: Option<String> = row.get(2).ok().flatten();
+            let Ok(data) = row.get::<_, String>(3) else {
+                continue;
+            };
+            parts_by_message
+                .entry(message_id)
+                .or_default()
+                .push(RawSessionPart {
+                    part_type,
+                    call_id,
+                    data,
+                });
+        }
+    }
+    parts_by_message
+}
+
 fn extract_user_text(raw: &str) -> Option<String> {
     let payload: UserPayload = serde_json::from_str(raw).ok()?;
-    if let Some(text) = payload
-        .text
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
+    if let Some(text) = non_empty_str(payload.text.as_deref()) {
         return Some(text.to_string());
     }
     let parts: Vec<&str> = payload
         .content
+        .as_deref()
+        .unwrap_or(&[])
         .iter()
-        .filter_map(|item| item.get("text").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
+        .filter_map(|item| non_empty_str(item.get("text").and_then(Value::as_str)))
         .collect();
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
-fn append_assistant_messages(raw: &str, out: &mut Vec<StoredMessage>) {
-    let Ok(payload) = serde_json::from_str::<AssistantPayload>(raw) else {
-        return;
-    };
+fn extract_user_parts_text(parts: Option<&[RawSessionPart]>) -> Option<String> {
+    let parts = parts?;
+    let mut texts = Vec::new();
+    for raw_part in parts {
+        let Ok(value) = serde_json::from_str::<Value>(&raw_part.data) else {
+            continue;
+        };
+        if resolved_part_type(Some(raw_part.part_type.as_str()), &value) == "text" {
+            if let Some(text) = non_empty_str(value.get("text").and_then(Value::as_str)) {
+                texts.push(text.to_string());
+            }
+        }
+    }
+    (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
+fn append_assistant_messages(
+    raw: &str,
+    external_parts: Option<&[RawSessionPart]>,
+    out: &mut Vec<StoredMessage>,
+) {
+    let payload = serde_json::from_str::<AssistantPayload>(raw).unwrap_or_default();
     let model = payload
         .model
         .as_ref()
@@ -106,7 +169,7 @@ fn append_assistant_messages(raw: &str, out: &mut Vec<StoredMessage>) {
     let output_tokens = payload
         .tokens
         .as_ref()
-        .map(|t| t.output)
+        .and_then(|t| t.output)
         .filter(|count| *count > 0);
     let turn_meta_json = (!model.is_empty() || output_tokens.is_some()).then(|| {
         json!({
@@ -119,66 +182,118 @@ fn append_assistant_messages(raw: &str, out: &mut Vec<StoredMessage>) {
     });
 
     let mut last_assistant_idx: Option<usize> = None;
-    for part in &payload.content {
-        let part_type = part.get("type").and_then(Value::as_str).unwrap_or("");
-        match part_type {
-            "reasoning" | "thought" => {
-                if let Some(text) = part
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .filter(|t| !t.trim().is_empty())
-                {
-                    out.push(text_message("thought", text.to_string()));
-                }
+    let mut produced_from_parts = 0usize;
+    if let Some(parts) = external_parts {
+        for raw_part in parts {
+            let Ok(value) = serde_json::from_str::<Value>(&raw_part.data) else {
+                continue;
+            };
+            let part_type = resolved_part_type(Some(raw_part.part_type.as_str()), &value);
+            if append_part(
+                part_type,
+                raw_part.call_id.as_deref(),
+                &value,
+                out,
+                &mut last_assistant_idx,
+            ) {
+                produced_from_parts += 1;
             }
-            "tool" | "tool_use" => {
-                let tool_name = part
-                    .get("name")
-                    .or_else(|| part.get("tool"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("tool")
-                    .to_string();
-                let step_index = part
-                    .get("id")
-                    .or_else(|| part.get("callID"))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(fnv1a_64);
-                let state = part.get("state");
-                let tool_args = state
-                    .and_then(|s| s.get("input"))
-                    .filter(|v| !v.is_null())
-                    .map(|v| match v {
-                        Value::String(s) => s.clone(),
-                        other => other.to_string(),
-                    });
-                let output = state.map(extract_tool_output).unwrap_or_default();
-                out.push(StoredMessage {
-                    role: "tool".to_string(),
-                    content: output,
-                    tool_name: Some(tool_name),
-                    tool_args,
-                    step_index,
-                    turn_meta: None,
-                });
-            }
-            "text" => {
-                if let Some(text) = part
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .filter(|t| !t.trim().is_empty())
-                {
-                    out.push(text_message("assistant", text.to_string()));
-                    last_assistant_idx = Some(out.len() - 1);
-                }
-            }
-            _ => {}
         }
     }
+
+    if produced_from_parts == 0 {
+        for part in payload.content.as_deref().unwrap_or(&[]) {
+            let part_type = resolved_part_type(None, part);
+            append_part(part_type, None, part, out, &mut last_assistant_idx);
+        }
+    }
+
     if let (Some(idx), Some(meta)) = (last_assistant_idx, turn_meta_json) {
         out[idx].turn_meta = Some(meta);
     }
+}
+
+fn append_part(
+    part_type: &str,
+    call_id_override: Option<&str>,
+    part: &Value,
+    out: &mut Vec<StoredMessage>,
+    last_assistant_idx: &mut Option<usize>,
+) -> bool {
+    match part_type {
+        "reasoning" | "thought" => {
+            let text = part
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| {
+                    part.get("reasoning")
+                        .and_then(Value::as_str)
+                        .filter(|t| !t.trim().is_empty())
+                });
+            if let Some(text) = text {
+                out.push(text_message("thought", text.to_string()));
+                return true;
+            }
+            false
+        }
+        "tool" | "tool_use" => {
+            let tool_name = non_empty_str(part.get("name").and_then(Value::as_str))
+                .or_else(|| non_empty_str(part.get("tool").and_then(Value::as_str)))
+                .unwrap_or("tool")
+                .to_string();
+            let step_index = non_empty_str(call_id_override)
+                .or_else(|| non_empty_str(part.get("callID").and_then(Value::as_str)))
+                .or_else(|| non_empty_str(part.get("call_id").and_then(Value::as_str)))
+                .or_else(|| non_empty_str(part.get("id").and_then(Value::as_str)))
+                .map(fnv1a_64);
+            let state = part.get("state");
+            let tool_args = state
+                .and_then(|s| s.get("input"))
+                .filter(|v| !v.is_null())
+                .or_else(|| part.get("input").filter(|v| !v.is_null()))
+                .map(|v| match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                });
+            let output = state
+                .map(extract_tool_output)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| extract_tool_output(part));
+            out.push(StoredMessage {
+                role: "tool".to_string(),
+                content: output,
+                tool_name: Some(tool_name),
+                tool_args,
+                step_index,
+                turn_meta: None,
+            });
+            true
+        }
+        "text" => {
+            if let Some(text) = part
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|t| !t.trim().is_empty())
+            {
+                out.push(text_message("assistant", text.to_string()));
+                *last_assistant_idx = Some(out.len() - 1);
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn resolved_part_type<'a>(row_type: Option<&'a str>, part: &'a Value) -> &'a str {
+    non_empty_str(row_type)
+        .or_else(|| non_empty_str(part.get("type").and_then(Value::as_str)))
+        .unwrap_or("")
+}
+
+fn non_empty_str(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|s| !s.is_empty())
 }
 
 fn extract_tool_output(state: &Value) -> String {

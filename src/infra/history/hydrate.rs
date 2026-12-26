@@ -74,8 +74,8 @@ pub(super) fn load_hydration_data_with_conn(
     let local_messages = conn
         .and_then(|c| messages::conversation_messages_from_conn(c, conv_id).ok())
         .unwrap_or_default();
-    let stored_messages = if ext.blocks.is_empty() && ext.messages.len() > local_messages.len() {
-        ext.messages
+    let stored_messages = if ext.blocks.is_empty() {
+        select_stored_messages(ext.messages, local_messages)
     } else {
         local_messages
     };
@@ -131,5 +131,37 @@ pub(super) fn load_hydration_data_with_conn(
         title_source,
         effort: ext.effort,
         telemetry,
+    }
+}
+
+fn completeness_tier(messages: &[StoredMessage]) -> u8 {
+    if messages.is_empty() {
+        return 0;
+    }
+    let mut tier = 1;
+    for msg in messages {
+        match msg.role.as_str() {
+            "assistant" => return 3,
+            "thought" | "tool" => tier = 2,
+            _ => {}
+        }
+    }
+    tier
+}
+
+fn select_stored_messages(
+    ext_messages: Vec<StoredMessage>,
+    local_messages: Vec<StoredMessage>,
+) -> Vec<StoredMessage> {
+    let ext_tier = completeness_tier(&ext_messages);
+    let local_tier = completeness_tier(&local_messages);
+    if ext_tier > local_tier {
+        ext_messages
+    } else if local_tier > ext_tier {
+        local_messages
+    } else if ext_messages.len() > local_messages.len() {
+        ext_messages
+    } else {
+        local_messages
     }
 }

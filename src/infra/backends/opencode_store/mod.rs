@@ -20,17 +20,17 @@ struct AssistantPayload {
     #[serde(default)]
     model: Option<MessageModel>,
     #[serde(default)]
-    time: MessageTime,
+    time: Option<MessageTime>,
     #[serde(default)]
-    content: Vec<Value>,
+    content: Option<Vec<Value>>,
 }
 
 impl AssistantPayload {
     fn turn_duration_millis(&self) -> Option<u64> {
-        self.time
-            .completed
-            .or(self.time.streamed)
-            .zip(self.time.created)
+        let time = self.time.as_ref()?;
+        time.completed
+            .or(time.streamed)
+            .zip(time.created)
             .map(|(end, start)| end.saturating_sub(start))
             .filter(|millis| *millis > 0)
     }
@@ -39,19 +39,19 @@ impl AssistantPayload {
 #[derive(Deserialize, Default)]
 struct MessageTokens {
     #[serde(default)]
-    input: u64,
+    input: Option<u64>,
     #[serde(default)]
-    output: u64,
+    output: Option<u64>,
     #[serde(default)]
-    reasoning: u64,
+    reasoning: Option<u64>,
     #[serde(default)]
-    cache: CacheTokens,
+    cache: Option<CacheTokens>,
 }
 
 #[derive(Deserialize, Default)]
 struct CacheTokens {
     #[serde(default)]
-    read: u64,
+    read: Option<u64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -142,10 +142,10 @@ pub(super) fn load_usage_from_conn(
         .ok()?;
     let payload: AssistantPayload = serde_json::from_str(&payload).ok()?;
     let tokens = payload.tokens.as_ref()?;
-    let input = tokens.input;
-    let output = tokens.output;
-    let reasoning = tokens.reasoning;
-    let cache_read = tokens.cache.read;
+    let input = tokens.input.unwrap_or(0);
+    let output = tokens.output.unwrap_or(0);
+    let reasoning = tokens.reasoning.unwrap_or(0);
+    let cache_read = tokens.cache.as_ref().and_then(|c| c.read).unwrap_or(0);
     if input == 0 && output == 0 && reasoning == 0 && cache_read == 0 {
         return None;
     }
