@@ -21,7 +21,14 @@ pub(crate) fn spawn_piped_isolated(
     args: &[String],
     cwd: Option<&Path>,
 ) -> Result<(Child, ProcessGroupGuard), EngineError> {
-    spawn_piped_raw(bin, args, cwd).map_err(|e| {
+    let resolved = crate::infra::paths::resolve_windows_command(bin);
+    let mut full_args: Vec<String> = resolved
+        .prefix_args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    full_args.extend(args.iter().cloned());
+    spawn_piped_raw(&resolved.program, &full_args, cwd).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             EngineError::ProcessNotFound(bin.display().to_string())
         } else {

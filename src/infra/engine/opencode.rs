@@ -295,8 +295,11 @@ async fn run_opencode_worker(worker: OpenCodeWorker, mut cmd_rx: mpsc::Receiver<
                     current_conversation.as_deref(),
                     &payload,
                 );
-                let mut cmd = Command::new(&worker.config.opencode_bin);
-                cmd.args(&args)
+                let resolved =
+                    crate::infra::paths::resolve_windows_command(&worker.config.opencode_bin);
+                let mut cmd = Command::new(&resolved.program);
+                cmd.args(&resolved.prefix_args)
+                    .args(&args)
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
