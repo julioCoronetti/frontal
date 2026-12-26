@@ -239,3 +239,83 @@ fn test_hydration_heuristic_preserves_complete_local_and_upgrades_incomplete() {
     assert_eq!(case5.stored_messages[1].content, "local equal answer");
     assert!(case5.stored_messages[1].turn_meta.is_some());
 }
+
+#[test]
+fn test_opencode_null_type_synthetic_trailing_tool_meta_and_usage_fallback() {
+    let _lock = crate::common::PGID_TEST_LOCK.blocking_lock();
+    let dir = TempDirGuard::new("opencode_null_type_and_meta");
+    let _home = crate::common::EnvRestore::set("HOME", dir.path());
+    let _xdg = crate::common::EnvRestore::remove("XDG_DATA_HOME");
+
+    let oc_dir = dir.path().join(".local/share/opencode");
+    std::fs::create_dir_all(&oc_dir).unwrap();
+    let oc_db = oc_dir.join("opencode.db");
+    let history_db = dir.path().join("history.db");
+
+    let conn = Connection::open(&oc_db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE session_v2 (
+            id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, model TEXT,
+            time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, time_archived INTEGER
+        );
+        CREATE TABLE session_message (
+            id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL,
+            seq INTEGER NOT NULL, data TEXT NOT NULL
+        );
+        CREATE TABLE session_part (
+            message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+            type TEXT, call_id TEXT, time_created INTEGER NOT NULL,
+            time_updated INTEGER NOT NULL, data TEXT NOT NULL,
+            PRIMARY KEY(message_id, ordinal)
+        );
+        INSERT INTO session_v2 VALUES ('ses_null_1', NULL, 'Null Type', NULL, 1000, 3000, NULL);
+        INSERT INTO session_message VALUES
+            ('u1', 'ses_null_1', 'user', 1, '{}'),
+            ('a1', 'ses_null_1', 'assistant', 2, '{\"model\":{\"providerID\":\"opencode-go\",\"id\":\"glm-5.4\"},\"tokens\":{\"input\":800,\"output\":90}}'),
+            ('a2', 'ses_null_1', 'assistant', 3, '{\"tokens\":{\"input\":0,\"output\":0}}');
+        INSERT INTO session_part VALUES
+            ('u1', 'ses_null_1', 0, NULL, NULL, 1000, 1000, '{\"type\":\"text\",\"text\":\"synthetic hint\",\"synthetic\":true}'),
+            ('u1', 'ses_null_1', 1, NULL, NULL, 1001, 1001, '{\"type\":\"text\",\"text\":\"real prompt\"}'),
+            ('a1', 'ses_null_1', 0, NULL, NULL, 1100, 1100, '{\"type\":\"text\",\"text\":\"preamble\"}'),
+            ('a1', 'ses_null_1', 1, NULL, 'c9', 1101, 1101, '{\"type\":\"tool\",\"tool\":\"bash\",\"state\":{\"output\":\"done\"}}');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let messages = load_opencode_messages_at(&oc_db, "ses_null_1");
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[0].content, "real prompt");
+    assert_eq!(messages[1].role, "assistant");
+    assert_eq!(messages[1].content, "preamble");
+    assert!(messages[1].turn_meta.is_none());
+    assert_eq!(messages[2].role, "tool");
+    assert_eq!(messages[3].role, "assistant");
+    assert!(messages[3].content.is_empty());
+    assert!(messages[3].turn_meta.is_some());
+
+    let (usage, model, _) = load_usage_at(&oc_db, "ses_null_1").unwrap();
+    assert_eq!(usage.input_tokens, 800);
+    assert_eq!(usage.output_tokens, 90);
+    assert_eq!(model.as_deref(), Some("opencode-go/glm-5.4"));
+
+    let mut history = PromptHistory::open_with_external_dbs(&history_db, None, None).unwrap();
+    history.record_session(SessionRecord {
+        id: "ses_null_1".to_string(),
+        conversation_id: Some("ses_null_1".to_string()),
+        backend: Some(BackendKind::OpenCode),
+        title_source: TitleSource::Default,
+        created_at: 100,
+        ..Default::default()
+    });
+    history.append_messages(
+        "ses_null_1".to_string(),
+        vec![
+            msg("user", "real prompt", None),
+            msg("tool", "partial", None),
+            msg("assistant", "", Some(r#"{"mode":"auto","model":"m"}"#)),
+        ],
+    );
+    history.flush();
+    let hydrated = load_hydration_data("ses_null_1", Some(&history_db));
+    assert_eq!(hydrated.stored_messages[1].content, "preamble");
+}

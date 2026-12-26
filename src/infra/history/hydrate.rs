@@ -141,12 +141,19 @@ fn completeness_tier(messages: &[StoredMessage]) -> u8 {
     let mut tier = 1;
     for msg in messages {
         match msg.role.as_str() {
-            "assistant" => return 3,
+            "assistant" if !msg.content.trim().is_empty() => return 3,
             "thought" | "tool" => tier = 2,
             _ => {}
         }
     }
     tier
+}
+
+fn substantive_count(messages: &[StoredMessage]) -> usize {
+    messages
+        .iter()
+        .filter(|msg| !(msg.role == "assistant" && msg.content.trim().is_empty()))
+        .count()
 }
 
 fn select_stored_messages(
@@ -159,7 +166,7 @@ fn select_stored_messages(
         ext_messages
     } else if local_tier > ext_tier {
         local_messages
-    } else if ext_messages.len() > local_messages.len() {
+    } else if substantive_count(&ext_messages) > substantive_count(&local_messages) {
         ext_messages
     } else {
         local_messages
