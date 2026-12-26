@@ -265,7 +265,17 @@ impl App {
                     sb_lines.push(sidebar_line(hint, semaphore_color(sem), true, bar_style));
                 }
             }
-            _ => sb_lines.push(sidebar_line("window unknown", TEXT_MUTED, false, bar_style)),
+            _ => {
+                sb_lines.push(sidebar_line("window unknown", TEXT_MUTED, false, bar_style));
+                if self.model_catalog_error.is_some() {
+                    sb_lines.push(sidebar_line(
+                        "catalog unavailable",
+                        TEXT_MUTED,
+                        false,
+                        bar_style,
+                    ));
+                }
+            }
         }
         while sb_lines.len() < sb_area.height as usize {
             sb_lines.push(Line::from(vec![Span::styled("▌", bar_style)]));
