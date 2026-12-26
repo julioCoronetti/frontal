@@ -94,7 +94,8 @@ impl App {
             let total_lines = tab.cache.ensure_visual_lines(chat_area.width);
             let queued_count = tab.queued_prompts.len();
             let armed_interrupt = tab.is_interrupt_armed();
-            let show_turn_indicator = tab.is_turn_active() || armed_interrupt;
+            let show_turn_indicator =
+                tab.is_turn_active() || armed_interrupt || tab.is_compacting();
             let turn_label = if show_turn_indicator {
                 active_turn_label(tab)
             } else {

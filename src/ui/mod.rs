@@ -292,8 +292,11 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                     app.dirty = true;
                 }
                 let spinner_active = app.active_tab().is_turn_active()
+                    || app.active_tab().is_compacting()
                     || app.tabs.iter().any(|t| {
-                        t.is_turn_active() || t.cache.has_unconsolidated_blocks()
+                        t.is_turn_active()
+                            || t.is_compacting()
+                            || t.cache.has_unconsolidated_blocks()
                     });
                 if (spinner_active && app.spinner_tick.is_multiple_of(4))
                     || app.modals.is_top_loading()

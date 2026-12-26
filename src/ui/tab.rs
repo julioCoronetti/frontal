@@ -158,6 +158,11 @@ impl TabState {
         !matches!(self.turn_state, TurnState::Idle)
     }
 
+    pub fn is_compacting(&self) -> bool {
+        self.pending_spawn_op.is_some()
+            && self.status_text.trim() == "Compacting conversation context..."
+    }
+
     pub fn transition_turn(&mut self, event: TurnEvent) {
         match event {
             TurnEvent::Submit => {
