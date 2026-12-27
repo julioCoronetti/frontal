@@ -402,9 +402,7 @@ impl TabState {
                         self.last_turn_usage = Some(usage);
                     }
                 }
-                let tokens = consolidated
-                    .or(self.last_turn_usage)
-                    .map(|u| u.output_tokens);
+                let tokens = consolidated.map(|u| u.output_tokens);
                 self.transition_turn(TurnEvent::TurnCompleted);
                 self.turns_completed = self.turns_completed.saturating_add(1);
                 if let Some(elapsed) = duration {

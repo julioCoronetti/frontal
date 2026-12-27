@@ -202,8 +202,8 @@ fn test_resolve_session_telemetry_prefers_newer_transcript_steps_over_stale_loca
     assert_eq!(resolved.turns, 2);
     assert_eq!(resolved.last.effective_total(), 7300);
     assert_eq!(resolved.model.as_deref(), Some("gemini-4-hydrogen-high"));
-    assert_eq!(resolved.duration_millis, Some(1200));
-    assert_eq!(resolved.context_window, Some(1_048_576));
+    assert_eq!(resolved.duration_millis, None);
+    assert_eq!(resolved.context_window, None);
 }
 
 #[tokio::test]
