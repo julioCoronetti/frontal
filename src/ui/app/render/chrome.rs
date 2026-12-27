@@ -104,7 +104,9 @@ impl App {
             let is_hovered = self.hovered_tab_index == Some(i);
 
             let body_target_w = tab_width.saturating_sub(CLOSE_SLOT_WIDTH);
-            let is_running = tab.is_waiting_for_response() || tab.cache.has_unconsolidated_blocks();
+            let is_running = tab.is_turn_active()
+                || tab.is_compacting()
+                || tab.cache.has_unconsolidated_blocks();
             let spinner = if is_running {
                 format!("{} ", spinner_char)
             } else {
@@ -319,10 +321,21 @@ impl App {
                 Span::styled(label, Style::default().fg(TEXT_MUTED)),
             ];
             if sem == ContextSemaphore::Red {
-                let hint = if footer_width >= 72 {
-                    " · run /compact"
-                } else {
-                    " · /compact"
+                let hint = match self.active_tab().backend.descriptor().compact_policy {
+                    crate::core::backend::CompactPolicy::ManualRespawn => {
+                        if footer_width >= 72 {
+                            " · run /compact"
+                        } else {
+                            " · /compact"
+                        }
+                    }
+                    crate::core::backend::CompactPolicy::AutoManaged(_) => {
+                        if footer_width >= 72 {
+                            " · auto-compact near"
+                        } else {
+                            " · auto-compact"
+                        }
+                    }
                 };
                 spans.push(Span::styled(
                     hint,

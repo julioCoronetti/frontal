@@ -15,7 +15,7 @@ fn run_command_bounded(program: &str, args: &[&str], max_bytes: usize) -> Option
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let (mut child, mut guard) = crate::engine::spawn_std_isolated(&mut cmd).ok()?;
+    let (mut child, mut guard) = crate::infra::process::spawn_std_isolated(&mut cmd).ok()?;
     let stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -26,7 +26,7 @@ fn run_command_bounded(program: &str, args: &[&str], max_bytes: usize) -> Option
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                guard.signal(libc::SIGTERM);
+                guard.terminate();
                 guard.disarm();
                 break status;
             }
@@ -211,25 +211,41 @@ fn is_wsl_environment() -> bool {
     std::env::var_os("WSL_DISTRO_NAME").is_some() || std::env::var_os("WSL_INTEROP").is_some()
 }
 
+pub const WSL_POWERSHELL_MEDIA_SCRIPT: &str = concat!(
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
+    "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; ",
+    "if ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) { ",
+    "foreach ($f in [System.Windows.Forms.Clipboard]::GetFileDropList()) { Write-Output ('FILE:' + $f) } ",
+    "} elseif ([System.Windows.Forms.Clipboard]::ContainsImage()) { ",
+    "$img = [System.Windows.Forms.Clipboard]::GetImage(); ",
+    "if ($img -ne $null) { ",
+    "$ms = New-Object System.IO.MemoryStream; ",
+    "$img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); ",
+    "Write-Output ('PNG:' + [Convert]::ToBase64String($ms.ToArray())) ",
+    "} }"
+);
+
+pub const WINDOWS_FILE_DROP_PS_SCRIPT: &str = concat!(
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
+    "Add-Type -AssemblyName System.Windows.Forms; ",
+    "if ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) { ",
+    "foreach ($f in [System.Windows.Forms.Clipboard]::GetFileDropList()) { Write-Output $f } ",
+    "}"
+);
+
 fn read_wsl_powershell_media(cache_dir: &Path) -> Result<Option<SavedMediaImage>, String> {
     if !is_wsl_environment() {
         return Ok(None);
     }
-    let script = concat!(
-        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; ",
-        "if ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) { ",
-        "foreach ($f in [System.Windows.Forms.Clipboard]::GetFileDropList()) { Write-Output ('FILE:' + $f) } ",
-        "} elseif ([System.Windows.Forms.Clipboard]::ContainsImage()) { ",
-        "$img = [System.Windows.Forms.Clipboard]::GetImage(); ",
-        "if ($img -ne $null) { ",
-        "$ms = New-Object System.IO.MemoryStream; ",
-        "$img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); ",
-        "Write-Output ('PNG:' + [Convert]::ToBase64String($ms.ToArray())) ",
-        "} }"
-    );
     let Some(stdout) = run_command_bounded(
         "powershell.exe",
-        &["-NoProfile", "-NonInteractive", "-Sta", "-Command", script],
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Sta",
+            "-Command",
+            WSL_POWERSHELL_MEDIA_SCRIPT,
+        ],
         MAX_RAW_RGBA_BYTES * 2,
     ) else {
         return Ok(None);
@@ -262,10 +278,83 @@ fn read_wsl_powershell_media(cache_dir: &Path) -> Result<Option<SavedMediaImage>
     Ok(None)
 }
 
+#[cfg(windows)]
+fn read_native_windows_file_drop(_cache_dir: &Path) -> Result<Option<SavedMediaImage>, String> {
+    let Some(stdout) = run_command_bounded(
+        "powershell.exe",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Sta",
+            "-Command",
+            WINDOWS_FILE_DROP_PS_SCRIPT,
+        ],
+        64 * 1024,
+    ) else {
+        return Ok(None);
+    };
+    for line in String::from_utf8_lossy(&stdout).lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(trimmed);
+        if let Some(mime) = image_mime_for_path(&path) {
+            if path.is_file() {
+                return Ok(Some(SavedMediaImage {
+                    path,
+                    mime_type: mime,
+                }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(not(windows))]
+fn read_native_windows_file_drop(_cache_dir: &Path) -> Result<Option<SavedMediaImage>, String> {
+    Ok(None)
+}
+
+pub fn read_system_clipboard_media_or_text_in(
+    cache_dir: &Path,
+) -> Result<(Option<SavedMediaImage>, Option<String>), String> {
+    #[cfg(windows)]
+    {
+        if let Ok(mut cb) = Clipboard::new() {
+            if let Ok(img) = cb.get_image() {
+                let w = u32::try_from(img.width)
+                    .map_err(|_| "clipboard image width overflow".to_string())?;
+                let h = u32::try_from(img.height)
+                    .map_err(|_| "clipboard image height overflow".to_string())?;
+                let saved = save_rgba_png_dedup(cache_dir, w, h, img.bytes.as_ref())?;
+                return Ok((Some(saved), None));
+            }
+            if let Ok(text) = cb.get_text() {
+                if !text.is_empty() {
+                    return Ok((None, Some(text)));
+                }
+            }
+        }
+        if let Some(saved) = read_native_windows_file_drop(cache_dir)? {
+            return Ok((Some(saved), None));
+        }
+        Ok((None, None))
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(saved) = read_system_clipboard_image(cache_dir)? {
+            return Ok((Some(saved), None));
+        }
+        Ok((None, read_system_clipboard_text()))
+    }
+}
+
 pub fn read_system_clipboard_image(cache_dir: &Path) -> Result<Option<SavedMediaImage>, String> {
     let mut last_err = None;
     for reader in [
         read_arboard_media,
+        read_native_windows_file_drop,
         read_wl_paste_media,
         read_xclip_media,
         read_wsl_powershell_media,

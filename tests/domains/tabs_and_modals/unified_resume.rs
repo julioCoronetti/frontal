@@ -6,6 +6,8 @@ use frontal::session::SessionManager;
 use frontal::ui::app::App;
 use frontal::ui::cache::BlockKind;
 use frontal::ui::modal::{Modal, ModalAction};
+use ratatui::backend::TestBackend;
+use ratatui::Terminal;
 use rusqlite::Connection;
 
 use crate::common::{press_key, TempDirGuard};
@@ -93,10 +95,8 @@ async fn test_tab_provisional_title_upgrades_to_semantic_on_tick_while_preservin
 async fn test_resume_modal_lists_unified_agy_and_opencode_with_badges_and_metadata() {
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("unified_resume_modal");
-    let old_home = std::env::var("HOME").ok();
-    let old_xdg = std::env::var("XDG_DATA_HOME").ok();
-    std::env::set_var("HOME", guard.path());
-    std::env::remove_var("XDG_DATA_HOME");
+    let _home = crate::common::EnvRestore::set("HOME", guard.path());
+    let _xdg = crate::common::EnvRestore::remove("XDG_DATA_HOME");
 
     let agy_dir = guard.path().join(".gemini/antigravity-cli");
     std::fs::create_dir_all(&agy_dir).unwrap();
@@ -172,25 +172,14 @@ async fn test_resume_modal_lists_unified_agy_and_opencode_with_badges_and_metada
     let filtered = select.filtered_indices();
     assert_eq!(filtered.len(), 1);
     assert_eq!(select.items[filtered[0]].id, "ses_oc_u1");
-
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
-    if let Some(x) = old_xdg {
-        std::env::set_var("XDG_DATA_HOME", x);
-    }
 }
 
 #[tokio::test]
 async fn test_respawn_external_opencode_hydrates_viewport_model_effort_and_usage() {
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("respawn_ext_opencode");
-    let old_home = std::env::var("HOME").ok();
-    let old_xdg = std::env::var("XDG_DATA_HOME").ok();
-    std::env::set_var("HOME", guard.path());
-    std::env::remove_var("XDG_DATA_HOME");
+    let _home = crate::common::EnvRestore::set("HOME", guard.path());
+    let _xdg = crate::common::EnvRestore::remove("XDG_DATA_HOME");
 
     let oc_dir = guard.path().join(".local/share/opencode");
     std::fs::create_dir_all(&oc_dir).unwrap();
@@ -256,15 +245,123 @@ async fn test_respawn_external_opencode_hydrates_viewport_model_effort_and_usage
     assert_eq!(meta.effort.as_deref(), Some("max"));
     assert_eq!(app.user_config.model, "gemini-3.8-flash-high");
     assert_eq!(app.user_config.effort, "high");
+}
 
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
+#[tokio::test]
+async fn test_respawn_external_opencode_hydrates_session_part_into_viewport() {
+    let _lock = crate::common::PGID_TEST_LOCK.lock().await;
+    let guard = TempDirGuard::new("respawn_ext_opencode_parts");
+    let _home = crate::common::EnvRestore::set("HOME", guard.path());
+    let _xdg = crate::common::EnvRestore::remove("XDG_DATA_HOME");
+
+    let oc_dir = guard.path().join(".local/share/opencode");
+    std::fs::create_dir_all(&oc_dir).unwrap();
+    let oc_db = oc_dir.join("opencode.db");
+    {
+        let conn = Connection::open(&oc_db).unwrap();
+        conn.execute_batch(
+            r#"CREATE TABLE session_v2 (
+                id TEXT PRIMARY KEY,
+                parent_id TEXT,
+                title TEXT,
+                model TEXT,
+                time_created INTEGER NOT NULL,
+                time_updated INTEGER NOT NULL,
+                time_archived INTEGER
+            );
+            CREATE TABLE session_message (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                type TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                data TEXT NOT NULL
+            );
+            CREATE TABLE session_part (
+                message_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                ordinal INTEGER NOT NULL,
+                type TEXT NOT NULL,
+                call_id TEXT,
+                time_created INTEGER NOT NULL,
+                time_updated INTEGER NOT NULL,
+                data TEXT NOT NULL,
+                PRIMARY KEY(message_id, ordinal)
+            );
+            INSERT INTO session_v2 (id, parent_id, title, model, time_created, time_updated)
+            VALUES ('ses_part_72', NULL, 'GLM 5.4 no OpenCode Go', '{"id":"glm-5.4","providerID":"opencode-go","variant":"max"}', 1795032813708, 1795032818345);
+            INSERT INTO session_message (id, session_id, type, seq, data) VALUES
+                ('u1', 'ses_part_72', 'user', 1, '{"text":"audit hydration pipeline"}'),
+                ('a1', 'ses_part_72', 'assistant', 2, '{"time":{"created":1000,"completed":1800},"model":{"providerID":"opencode-go","id":"glm-5.4","variant":"max"}}'),
+                ('a2', 'ses_part_72', 'assistant', 3, '{"time":{"created":1800,"completed":3600},"model":{"providerID":"opencode-go","id":"glm-5.4","variant":"max"},"tokens":{"input":8200,"output":240,"reasoning":65,"cache":{"read":1500}}}');
+            INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) VALUES
+                ('a1', 'ses_part_72', 1, 'tool', 'call_read_72', 1200, 1200, '{"tool":"read","state":{"status":"completed","input":{"path":"src/main.rs"},"output":"fn main() {}"}}'),
+                ('a1', 'ses_part_72', 0, 'reasoning', NULL, 1100, 1100, '{"text":"Inspecting opencode store"}'),
+                ('a2', 'ses_part_72', 0, 'reasoning', NULL, 1900, 1900, '{"text":"Synthesizing final answer"}'),
+                ('a2', 'ses_part_72', 1, 'tool', 'call_grep_72', 2100, 2100, '{"name":"grep","state":{"status":"completed","input":{"pattern":"session_part"},"content":[{"type":"text","text":"matched"}]}}'),
+                ('a2', 'ses_part_72', 2, 'text', NULL, 3500, 3500, '{"text":"Hydration now reads session_part rows cleanly."}');"#,
+        )
+        .unwrap();
     }
-    if let Some(x) = old_xdg {
-        std::env::set_var("XDG_DATA_HOME", x);
-    }
+
+    let mut manager = SessionManager::new();
+    let sid = SessionId::new();
+    manager.register_mock_session(sid.clone());
+    let mut app = App::new_isolated(manager, sid);
+    app.user_config.model = "gemini-3.8-flash-high".to_string();
+    app.user_config.effort = "high".to_string();
+
+    let new_id = app
+        .respawn_active_session(Some("ses_part_72".to_string()), None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(app.tabs[0].backend, BackendKind::OpenCode);
+    assert_eq!(app.tabs[0].title, "GLM 5.4 no OpenCode Go");
+
+    let blocks = app.active_tab().cache.blocks();
+    assert_eq!(blocks.len(), 6);
+    assert_eq!(blocks[0].kind, BlockKind::User);
+    assert_eq!(blocks[0].content, "audit hydration pipeline");
+    assert_eq!(blocks[1].kind, BlockKind::Thought);
+    assert_eq!(blocks[1].content, "Inspecting opencode store");
+    assert!(matches!(blocks[2].kind, BlockKind::Tool { ref name, .. } if name == "read"));
+    assert_eq!(blocks[2].content, "fn main() {}");
+    assert_eq!(blocks[3].kind, BlockKind::Thought);
+    assert_eq!(blocks[3].content, "Synthesizing final answer");
+    assert!(matches!(blocks[4].kind, BlockKind::Tool { ref name, .. } if name == "grep"));
+    assert_eq!(blocks[4].content, "matched");
+    assert_eq!(blocks[5].kind, BlockKind::Assistant);
+    assert_eq!(
+        blocks[5].content,
+        "Hydration now reads session_part rows cleanly."
+    );
+    let turn_meta = blocks[5].turn_meta.as_ref().unwrap();
+    assert_eq!(turn_meta.model, "opencode-go/glm-5.4");
+    assert_eq!(turn_meta.output_tokens, Some(240));
+    assert_eq!(turn_meta.duration_seconds, Some(1.8));
+    assert_eq!(
+        app.active_tab().last_turn_usage.map(|u| u.input_tokens),
+        Some(8200)
+    );
+    let meta = app.session_manager.get_metadata(&new_id).unwrap();
+    assert_eq!(meta.model.as_deref(), Some("opencode-go/glm-5.4"));
+    assert_eq!(meta.effort.as_deref(), Some("max"));
+    assert_eq!(app.user_config.model, "gemini-3.8-flash-high");
+    assert_eq!(app.user_config.effort, "high");
+
+    let backend = TestBackend::new(100, 32);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(rendered.contains("audit hydration pipeline"));
+    assert!(rendered.contains("read"));
+    assert!(rendered.contains("grep"));
+    assert!(rendered.contains("Hydration now reads session_part rows cleanly."));
 }
 
 #[test]

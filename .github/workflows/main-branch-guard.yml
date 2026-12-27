@@ -1,0 +1,33 @@
+name: Main Branch Guard
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+    branches: [main]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  enforce-develop-to-main:
+    name: Enforce develop -> main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify head branch is develop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" = "develop" ] && [ "$HEAD_REPO" = "$REPO" ]; then
+            echo "Allowed: PR targets main from $REPO:develop."
+            exit 0
+          fi
+
+          echo "Blocked: PRs targeting main must originate from '$REPO:develop' (got '$HEAD_REPO:$HEAD_REF')." >&2
+          gh pr close "$PR_NUMBER" \
+            --repo "$REPO" \
+            --comment "Pull requests targeting \`main\` are only permitted from \`$REPO:develop\` (received \`$HEAD_REPO:$HEAD_REF\`). Please target \`develop\` instead." || true
+          exit 1

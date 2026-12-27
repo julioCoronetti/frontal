@@ -63,8 +63,7 @@ fn test_query_agent_conversation_title_preview_fallback() {
     let _lock = PGID_TEST_LOCK.blocking_lock();
     let guard = TempDirGuard::new("resume_title_test");
     let home = guard.0.clone();
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", &home);
+    let _home = crate::common::EnvRestore::set("HOME", &home);
 
     let agy_dir = home.join(".gemini").join("antigravity-cli");
     std::fs::create_dir_all(&agy_dir).unwrap();
@@ -89,12 +88,6 @@ fn test_query_agent_conversation_title_preview_fallback() {
     let ts = query_agent_conversation_timestamp("conv-fallback");
     assert!(ts.is_some());
     assert!(ts.unwrap() > 0);
-
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
 }
 
 #[test]
@@ -142,8 +135,7 @@ async fn test_respawn_active_session_hydrates_cache_and_preserves_title() {
     let _lock = PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("respawn_hydrate_test");
     let home = guard.0.clone();
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", &home);
+    let _home = crate::common::EnvRestore::set("HOME", &home);
 
     let conv_id = "test-hydrate-conv-123";
     let brain_dir = home
@@ -206,12 +198,6 @@ async fn test_respawn_active_session_hydrates_cache_and_preserves_title() {
     );
 
     assert_eq!(app.tabs[app.active_tab_index].title, "Architecture Review");
-
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
 }
 
 #[tokio::test]
@@ -219,8 +205,7 @@ async fn test_resume_modal_filters_uuid_fallbacks_and_deduplicates_open_sessions
     let _lock = PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("resume_modal_dedup_test");
     let home = guard.0.clone();
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", &home);
+    let _home = crate::common::EnvRestore::set("HOME", &home);
 
     let agy_dir = home.join(".gemini").join("antigravity-cli");
     std::fs::create_dir_all(&agy_dir).unwrap();
@@ -285,12 +270,6 @@ async fn test_resume_modal_filters_uuid_fallbacks_and_deduplicates_open_sessions
     assert!(!past_items
         .iter()
         .any(|i| i.title.contains("orphan-uuid-999")));
-
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
 }
 
 #[tokio::test]

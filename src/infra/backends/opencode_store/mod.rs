@@ -7,9 +7,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::config::BackendKind;
+use crate::core::history::{SessionRecord, StoredMessage, TitleSource};
+use crate::infra::sqlite;
 use crate::protocol::TokenUsage;
-
-use super::{sqlite, SessionRecord, TitleSource};
 
 pub use messages::{load_opencode_messages, load_opencode_messages_at};
 
@@ -20,17 +20,17 @@ struct AssistantPayload {
     #[serde(default)]
     model: Option<MessageModel>,
     #[serde(default)]
-    time: MessageTime,
+    time: Option<MessageTime>,
     #[serde(default)]
-    content: Vec<Value>,
+    content: Option<Vec<Value>>,
 }
 
 impl AssistantPayload {
     fn turn_duration_millis(&self) -> Option<u64> {
-        self.time
-            .completed
-            .or(self.time.streamed)
-            .zip(self.time.created)
+        let time = self.time.as_ref()?;
+        time.completed
+            .or(time.streamed)
+            .zip(time.created)
             .map(|(end, start)| end.saturating_sub(start))
             .filter(|millis| *millis > 0)
     }
@@ -39,19 +39,19 @@ impl AssistantPayload {
 #[derive(Deserialize, Default)]
 struct MessageTokens {
     #[serde(default)]
-    input: u64,
+    input: Option<u64>,
     #[serde(default)]
-    output: u64,
+    output: Option<u64>,
     #[serde(default)]
-    reasoning: u64,
+    reasoning: Option<u64>,
     #[serde(default)]
-    cache: CacheTokens,
+    cache: Option<CacheTokens>,
 }
 
 #[derive(Deserialize, Default)]
 struct CacheTokens {
     #[serde(default)]
-    read: u64,
+    read: Option<u64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -131,37 +131,46 @@ pub(super) fn load_usage_from_conn(
     if !session_id.starts_with("ses_") {
         return None;
     }
-    let payload: String = connection
-        .query_row(
+    let mut stmt = connection
+        .prepare(
             "SELECT data FROM session_message
              WHERE session_id = ?1 AND type = 'assistant'
-             ORDER BY seq DESC LIMIT 1",
-            [session_id],
-            |row| row.get(0),
+             ORDER BY seq DESC",
         )
         .ok()?;
-    let payload: AssistantPayload = serde_json::from_str(&payload).ok()?;
-    let tokens = payload.tokens.as_ref()?;
-    let input = tokens.input;
-    let output = tokens.output;
-    let reasoning = tokens.reasoning;
-    let cache_read = tokens.cache.read;
-    if input == 0 && output == 0 && reasoning == 0 && cache_read == 0 {
-        return None;
+    let mut rows = stmt.query([session_id]).ok()?;
+    while let Ok(Some(row)) = rows.next() {
+        let Ok(raw) = row.get::<_, String>(0) else {
+            continue;
+        };
+        let Ok(payload) = serde_json::from_str::<AssistantPayload>(&raw) else {
+            continue;
+        };
+        let Some(tokens) = payload.tokens.as_ref() else {
+            continue;
+        };
+        let input = tokens.input.unwrap_or(0);
+        let output = tokens.output.unwrap_or(0);
+        let reasoning = tokens.reasoning.unwrap_or(0);
+        let cache_read = tokens.cache.as_ref().and_then(|c| c.read).unwrap_or(0);
+        if input == 0 && output == 0 && reasoning == 0 && cache_read == 0 {
+            continue;
+        }
+        let duration_millis = payload.turn_duration_millis();
+        let model = payload.model.and_then(|model| model.full_id());
+        return Some((
+            TokenUsage {
+                input_tokens: input,
+                output_tokens: output,
+                thinking_tokens: reasoning,
+                cache_read_tokens: cache_read,
+                total_tokens: 0,
+            },
+            model,
+            duration_millis,
+        ));
     }
-    let duration_millis = payload.turn_duration_millis();
-    let model = payload.model.and_then(|model| model.full_id());
-    Some((
-        TokenUsage {
-            input_tokens: input,
-            output_tokens: output,
-            thinking_tokens: reasoning,
-            cache_read_tokens: cache_read,
-            total_tokens: 0,
-        },
-        model,
-        duration_millis,
-    ))
+    None
 }
 
 pub fn load_opencode_conversations() -> Vec<SessionRecord> {
@@ -347,7 +356,7 @@ fn query_opencode_model_from_conn(
 
 #[derive(Default)]
 pub(crate) struct OpenCodeHydration {
-    pub messages: Vec<crate::infra::history::StoredMessage>,
+    pub messages: Vec<StoredMessage>,
     pub title: Option<String>,
     pub usage: Option<(TokenUsage, Option<String>, Option<u64>)>,
     pub model: (Option<String>, Option<String>),

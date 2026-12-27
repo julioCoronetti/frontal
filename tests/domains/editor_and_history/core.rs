@@ -180,9 +180,8 @@ fn test_prompt_history_sqlite_wal_and_navigation() {
         assert_eq!(n2, "terceiro prompt");
         let draft = history.next_history().unwrap();
         assert_eq!(draft, "rascunho");
+        history.flush();
     }
-
-    std::thread::sleep(std::time::Duration::from_millis(50));
 
     {
         let reopened = PromptHistory::open(&db_path).unwrap();

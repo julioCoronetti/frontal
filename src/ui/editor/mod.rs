@@ -9,8 +9,11 @@ pub use crate::core::media::{extract_pasted_image_path, image_mime_for_path};
 
 mod mutations;
 mod navigation;
+mod wrap;
 
 pub use mutations::sanitize_paste_text;
+pub use wrap::VisualRowSpan;
+pub(crate) use wrap::{build_atomic_ranges, visual_cursor_in_rows, wrap_editor_line};
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum EditGroup {
@@ -55,6 +58,7 @@ pub struct EditorLayoutCache {
     pub text: Arc<str>,
     pub visual_line_count: usize,
     pub line_visual_rows: Vec<usize>,
+    pub line_wraps: Vec<Vec<VisualRowSpan>>,
 }
 
 #[derive(Clone, Debug)]
@@ -126,11 +130,25 @@ impl PromptEditor {
             return;
         }
         let raw = self.rope.to_string();
+        let atomic_ranges = build_atomic_ranges(&self.extmarks);
         let mut line_visual_rows = Vec::new();
+        let mut line_wraps = Vec::new();
         let mut total = 0usize;
+        let mut line_start_char = 0usize;
         for line in raw.split('\n') {
+            let line_len = line.chars().count();
             line_visual_rows.push(total);
-            total += line.chars().count().checked_div(inner_width).unwrap_or(0) + 1;
+            let rows = if inner_width == 0 {
+                vec![VisualRowSpan {
+                    start_char: 0,
+                    end_char: line_len,
+                }]
+            } else {
+                wrap_editor_line(line, line_start_char, &atomic_ranges, inner_width)
+            };
+            total += rows.len();
+            line_wraps.push(rows);
+            line_start_char += line_len + 1;
         }
         total = total.max(1);
         *self.layout_cache.borrow_mut() = Some(EditorLayoutCache {
@@ -139,6 +157,7 @@ impl PromptEditor {
             text: Arc::from(raw),
             visual_line_count: total,
             line_visual_rows,
+            line_wraps,
         });
         self.layout_recompute_count
             .set(self.layout_recompute_count.get().saturating_add(1));
@@ -163,8 +182,11 @@ impl PromptEditor {
         let Some(c) = cache.as_ref() else {
             return (0, 0);
         };
-        if let Some(&base_row) = c.line_visual_rows.get(cur_line) {
-            (base_row + (cur_col / inner_width), cur_col % inner_width)
+        if let (Some(&base_row), Some(rows)) =
+            (c.line_visual_rows.get(cur_line), c.line_wraps.get(cur_line))
+        {
+            let (sub_row, vis_col) = visual_cursor_in_rows(rows, cur_col);
+            (base_row + sub_row, vis_col)
         } else {
             (c.visual_line_count, 0)
         }

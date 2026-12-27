@@ -5,7 +5,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::ui::app::App;
-use crate::ui::editor::{Extmark, ExtmarkKind};
+use crate::ui::editor::{build_atomic_ranges, wrap_editor_line, Extmark, ExtmarkKind};
 use crate::ui::theme::{ACCENT_PRIMARY, ACCENT_RUBY};
 
 fn build_media_ranges(extmarks: &[Extmark]) -> Vec<(usize, usize)> {
@@ -66,68 +66,58 @@ pub(crate) fn build_input_text(
     inner_width: usize,
 ) -> Text<'static> {
     let media_ranges = build_media_ranges(extmarks);
+    let atomic_ranges = build_atomic_ranges(extmarks);
     let mut media_cursor = 0usize;
     let mut lines = Vec::new();
     let mut global_char_idx = 0usize;
     let wrap_w = inner_width.max(1);
 
     for line_str in full_text.split('\n') {
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        let mut current_style: Option<Style> = None;
-        let mut run_start_byte = 0usize;
-        let mut line_len = 0usize;
-        let mut col_in_row = 0usize;
+        let mut char_bytes: Vec<usize> = line_str.char_indices().map(|(b, _)| b).collect();
+        let line_len = char_bytes.len();
+        char_bytes.push(line_str.len());
+        let rows = wrap_editor_line(line_str, global_char_idx, &atomic_ranges, wrap_w);
 
-        for (byte_idx, _) in line_str.char_indices() {
-            if col_in_row == wrap_w {
-                if let Some(active) = current_style.take() {
-                    if byte_idx > run_start_byte {
-                        spans.push(Span::styled(
-                            line_str[run_start_byte..byte_idx].to_string(),
-                            active,
-                        ));
+        for row in rows {
+            let mut spans: Vec<Span<'static>> = Vec::new();
+            let mut current_style: Option<Style> = None;
+            let mut run_start_char = row.start_char;
+
+            for local_char in row.start_char..row.end_char {
+                let style = style_at_char(
+                    global_char_idx + local_char,
+                    &media_ranges,
+                    &mut media_cursor,
+                    selection,
+                );
+                match current_style {
+                    Some(active) if active == style => {}
+                    Some(active) => {
+                        let start_b = char_bytes[run_start_char];
+                        let end_b = char_bytes[local_char];
+                        if end_b > start_b {
+                            spans.push(Span::styled(line_str[start_b..end_b].to_string(), active));
+                        }
+                        run_start_char = local_char;
+                        current_style = Some(style);
+                    }
+                    None => {
+                        run_start_char = local_char;
+                        current_style = Some(style);
                     }
                 }
-                lines.push(Line::from(std::mem::take(&mut spans)));
-                run_start_byte = byte_idx;
-                col_in_row = 0;
             }
-            let style = style_at_char(
-                global_char_idx + line_len,
-                &media_ranges,
-                &mut media_cursor,
-                selection,
-            );
-            match current_style {
-                Some(active) if active == style => {}
-                Some(active) => {
-                    if byte_idx > run_start_byte {
-                        spans.push(Span::styled(
-                            line_str[run_start_byte..byte_idx].to_string(),
-                            active,
-                        ));
-                    }
-                    run_start_byte = byte_idx;
-                    current_style = Some(style);
-                }
-                None => {
-                    run_start_byte = byte_idx;
-                    current_style = Some(style);
+
+            if let Some(active) = current_style {
+                let start_b = char_bytes[run_start_char];
+                let end_b = char_bytes[row.end_char];
+                if end_b > start_b {
+                    spans.push(Span::styled(line_str[start_b..end_b].to_string(), active));
                 }
             }
-            line_len += 1;
-            col_in_row += 1;
+            lines.push(Line::from(spans));
         }
 
-        if let Some(active) = current_style {
-            if line_str.len() > run_start_byte {
-                spans.push(Span::styled(line_str[run_start_byte..].to_string(), active));
-            }
-        }
-        lines.push(Line::from(spans));
-        if line_len > 0 && col_in_row == wrap_w {
-            lines.push(Line::default());
-        }
         global_char_idx += line_len + 1;
     }
 

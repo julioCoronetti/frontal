@@ -1,4 +1,3 @@
-use std::env;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -8,13 +7,10 @@ use super::EngineConfig;
 use crate::protocol::{media_uri_to_path, PromptPayload};
 
 pub fn resolve_opencode_binary() -> PathBuf {
-    if let Ok(path_str) = env::var("FRONTAL_OPENCODE_BIN") {
-        let candidate = PathBuf::from(path_str);
-        if candidate.is_file() {
-            return candidate;
-        }
+    if let Some(candidate) = crate::infra::paths::resolve_env_binary("FRONTAL_OPENCODE_BIN") {
+        return candidate;
     }
-    PathBuf::from("opencode")
+    crate::infra::paths::resolve_executable("opencode", &[])
 }
 
 pub fn is_valid_opencode_session_id(s: &str) -> bool {
@@ -167,7 +163,7 @@ pub fn run_opencode_command_with_bin(
         .stderr(Stdio::piped());
 
     let (mut child, mut guard) =
-        crate::engine::spawn_std_isolated(&mut cmd).map_err(|e| e.to_string())?;
+        crate::infra::process::spawn_std_isolated(&mut cmd).map_err(|e| e.to_string())?;
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
@@ -226,7 +222,7 @@ pub fn run_opencode_command_with_bin(
             return Err(err.to_string());
         }
         None => {
-            guard.signal(libc::SIGTERM);
+            guard.terminate();
             let sigterm_deadline = Instant::now() + Duration::from_millis(50);
             let mut terminated = false;
             while Instant::now() < sigterm_deadline {

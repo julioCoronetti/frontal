@@ -9,7 +9,9 @@ use tokio::process::{ChildStderr, Command};
 use tokio::sync::{mpsc, Notify, RwLock};
 use tokio_util::codec::{FramedRead, LinesCodec};
 
-use super::process::{spawn_tokio_isolated, ProcessGroupGuard};
+use crate::infra::process::{
+    signal_process_group, spawn_tokio_isolated, ProcessGroupGuard, ProcessSignal,
+};
 use crate::protocol::{
     parse_engine_line, EngineEvent, ErrorEvent, InitEvent, PromptPayload, ProtocolError,
     ResultData, ResultEvent, ResultStatus, SessionEnvelope, SessionId, StreamEvent, TokenUsage,
@@ -153,13 +155,13 @@ impl OpenCodeEngine {
     pub fn interrupt(&mut self) -> Result<(), EngineError> {
         let pgid = self.active_pgid.load(Ordering::SeqCst);
         if pgid > 0 {
-            crate::infra::engine::process::signal_pgid(pgid, libc::SIGINT);
+            signal_process_group(pgid, ProcessSignal::Interrupt);
             Ok(())
         } else {
             self.pending_interrupt.store(true, Ordering::SeqCst);
             let pgid = self.active_pgid.load(Ordering::SeqCst);
             if pgid > 0 && self.pending_interrupt.swap(false, Ordering::SeqCst) {
-                crate::infra::engine::process::signal_pgid(pgid, libc::SIGINT);
+                signal_process_group(pgid, ProcessSignal::Interrupt);
                 Ok(())
             } else {
                 Err(EngineError::ProcessNotRunning)
@@ -173,7 +175,7 @@ impl OpenCodeEngine {
         let pgid = self.active_pgid.load(Ordering::Acquire);
         if pgid > 0 {
             if let Some(ref g) = *self.pgid_guard.lock().unwrap_or_else(|e| e.into_inner()) {
-                g.signal(libc::SIGTERM);
+                g.terminate();
             }
             if !self.wait_for_pgid_clear(grace).await {
                 if let Some(mut g) = self
@@ -293,8 +295,11 @@ async fn run_opencode_worker(worker: OpenCodeWorker, mut cmd_rx: mpsc::Receiver<
                     current_conversation.as_deref(),
                     &payload,
                 );
-                let mut cmd = Command::new(&worker.config.opencode_bin);
-                cmd.args(&args)
+                let resolved =
+                    crate::infra::paths::resolve_windows_command(&worker.config.opencode_bin);
+                let mut cmd = Command::new(&resolved.program);
+                cmd.args(&resolved.prefix_args)
+                    .args(&args)
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
@@ -319,7 +324,7 @@ async fn run_opencode_worker(worker: OpenCodeWorker, mut cmd_rx: mpsc::Receiver<
                 };
                 if worker.shutting_down.load(Ordering::Acquire) {
                     let mut guard = guard;
-                    guard.signal(libc::SIGTERM);
+                    guard.terminate();
                     guard.disarm();
                     break;
                 }
@@ -329,7 +334,7 @@ async fn run_opencode_worker(worker: OpenCodeWorker, mut cmd_rx: mpsc::Receiver<
                     *g = Some(guard);
                 }
                 if worker.pending_interrupt.swap(false, Ordering::SeqCst) {
-                    crate::infra::engine::process::signal_pgid(pgid, libc::SIGINT);
+                    signal_process_group(pgid, ProcessSignal::Interrupt);
                 }
                 let stdout = child.stdout.take();
                 let stderr = child.stderr.take();
@@ -405,7 +410,7 @@ async fn run_opencode_worker(worker: OpenCodeWorker, mut cmd_rx: mpsc::Receiver<
                         }
                     };
                     if let Some(mut guard) = taken_guard {
-                        guard.signal(libc::SIGTERM);
+                        guard.terminate();
                         guard.disarm();
                     }
                     let cleared = active_pgid

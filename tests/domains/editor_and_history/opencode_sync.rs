@@ -6,6 +6,7 @@ use frontal::infra::history::opencode::{
     query_opencode_title_at,
 };
 use frontal::infra::history::{PromptHistory, SessionRecord, TitleSource};
+use frontal::protocol::fnv1a_64;
 use frontal::ui::cache::{BlockKind, RenderCache};
 use frontal::ui::history::hydrate_conversation;
 
@@ -32,6 +33,115 @@ fn create_opencode_db(path: &std::path::Path) {
         );",
     )
     .unwrap();
+}
+
+fn create_opencode_db_with_parts(path: &std::path::Path) {
+    create_opencode_db(path);
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE session_part (
+            message_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            ordinal INTEGER NOT NULL,
+            type TEXT NOT NULL,
+            call_id TEXT,
+            time_created INTEGER NOT NULL,
+            time_updated INTEGER NOT NULL,
+            data TEXT NOT NULL,
+            PRIMARY KEY(message_id, ordinal)
+        );",
+    )
+    .unwrap();
+}
+
+#[test]
+fn test_opencode_session_part_hydration_ordering_and_hybrid_merge() {
+    let _lock = crate::common::PGID_TEST_LOCK.blocking_lock();
+    let dir = TempDirGuard::new("opencode_session_parts");
+    let _home = crate::common::EnvRestore::set("HOME", dir.path());
+    let _xdg = crate::common::EnvRestore::remove("XDG_DATA_HOME");
+
+    let oc_dir = dir.path().join(".local/share/opencode");
+    std::fs::create_dir_all(&oc_dir).unwrap();
+    let db_path = oc_dir.join("opencode.db");
+    create_opencode_db_with_parts(&db_path);
+
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute(
+        "INSERT INTO session_v2 (id, parent_id, title, model, time_created, time_updated)
+         VALUES ('ses_parts_1', NULL, 'Session Part Hydration', '{\"id\":\"glm-5.4\",\"providerID\":\"opencode-go\",\"variant\":\"high\"}', 1000, 4000)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO session_message (id, session_id, type, seq, data)
+         VALUES ('u1', 'ses_parts_1', 'user', 1, '{\"text\":\"inspect repo\"}')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO session_message (id, session_id, type, seq, data)
+         VALUES ('a1', 'ses_parts_1', 'assistant', 2, '{\"time\":{\"created\":1000,\"completed\":2000},\"model\":{\"providerID\":\"opencode-go\",\"id\":\"glm-5.4\"}}')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO session_message (id, session_id, type, seq, data)
+         VALUES ('a2', 'ses_parts_1', 'assistant', 3, '{\"time\":{\"created\":2000,\"completed\":3500},\"model\":{\"providerID\":\"opencode-go\",\"id\":\"glm-5.4\"},\"tokens\":{\"input\":900,\"output\":75},\"content\":[{\"type\":\"text\",\"text\":\"legacy duplicate should be ignored\"}]}')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO session_message (id, session_id, type, seq, data)
+         VALUES ('a3', 'ses_parts_1', 'assistant', 4, '{\"model\":{\"providerID\":\"opencode-go\",\"id\":\"glm-5.4\"},\"content\":[{\"type\":\"text\",\"text\":\"legacy fallback after metadata parts\"}]}')",
+        [],
+    )
+    .unwrap();
+    conn.execute_batch(
+        r#"
+        INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) VALUES
+            ('a1', 'ses_parts_1', 2, 'tool', 'call_read_1', 1200, 1200, '{"tool":"read","state":{"status":"completed","input":{"path":"Cargo.toml"},"output":"[package]"}}'),
+            ('a1', 'ses_parts_1', 0, 'reasoning', NULL, 1100, 1100, '{"text":"Inspecting Cargo manifest"}'),
+            ('a1', 'ses_parts_1', 1, 'step-start', NULL, 1150, 1150, '{}'),
+            ('a2', 'ses_parts_1', 2, 'text', NULL, 2300, 2300, '{"text":"Final answer from session_part."}'),
+            ('a2', 'ses_parts_1', 0, 'text', NULL, 2100, 2100, '{"text":"Interim explanation."}'),
+            ('a2', 'ses_parts_1', 1, 'tool', 'call_err_2', 2200, 2200, '{"name":"bash","state":{"status":"error","input":"false","error":"exit 1"}}'),
+            ('a3', 'ses_parts_1', 0, 'step-start', NULL, 3600, 3600, '{}'),
+            ('a3', 'ses_parts_1', 1, 'step-finish', NULL, 3700, 3700, '{}');
+        "#,
+    )
+    .unwrap();
+
+    let stored = load_opencode_messages_at(&db_path, "ses_parts_1");
+    assert_eq!(stored.len(), 7);
+    assert_eq!(stored[0].role, "user");
+    assert_eq!(stored[0].content, "inspect repo");
+    assert_eq!(stored[1].role, "thought");
+    assert_eq!(stored[1].content, "Inspecting Cargo manifest");
+    assert_eq!(stored[2].role, "tool");
+    assert_eq!(stored[2].tool_name.as_deref(), Some("read"));
+    assert_eq!(stored[2].step_index, Some(fnv1a_64("call_read_1")));
+    assert_eq!(stored[2].content, "[package]");
+    assert_eq!(stored[3].role, "assistant");
+    assert_eq!(stored[3].content, "Interim explanation.");
+    assert!(stored[3].turn_meta.is_none());
+    assert_eq!(stored[4].role, "tool");
+    assert_eq!(stored[4].tool_name.as_deref(), Some("bash"));
+    assert_eq!(stored[4].step_index, Some(fnv1a_64("call_err_2")));
+    assert_eq!(stored[4].content, "exit 1");
+    assert_eq!(stored[5].role, "assistant");
+    assert_eq!(stored[5].content, "Final answer from session_part.");
+    assert!(stored[5].turn_meta.is_some());
+    assert_eq!(stored[6].role, "assistant");
+    assert_eq!(stored[6].content, "legacy fallback after metadata parts");
+
+    let mut cache = RenderCache::new();
+    assert!(hydrate_conversation("ses_parts_1", &mut cache, None));
+    assert_eq!(cache.blocks().len(), 7);
+    let meta = cache.blocks()[5].turn_meta.as_ref().unwrap();
+    assert_eq!(meta.model, "opencode-go/glm-5.4");
+    assert_eq!(meta.output_tokens, Some(75));
+    assert_eq!(meta.duration_seconds, Some(1.5));
 }
 
 #[test]
@@ -78,10 +188,8 @@ fn test_opencode_discovery_filters_subagents_archived_and_normalizes_timestamps(
 fn test_opencode_message_hydration_and_turn_meta_parity() {
     let _lock = crate::common::PGID_TEST_LOCK.blocking_lock();
     let dir = TempDirGuard::new("opencode_hydrate");
-    let old_home = std::env::var("HOME").ok();
-    let old_xdg = std::env::var("XDG_DATA_HOME").ok();
-    std::env::set_var("HOME", dir.path());
-    std::env::remove_var("XDG_DATA_HOME");
+    let _home = crate::common::EnvRestore::set("HOME", dir.path());
+    let _xdg = crate::common::EnvRestore::remove("XDG_DATA_HOME");
 
     let oc_dir = dir.path().join(".local/share/opencode");
     std::fs::create_dir_all(&oc_dir).unwrap();
@@ -135,15 +243,6 @@ fn test_opencode_message_hydration_and_turn_meta_parity() {
     let meta = cache.blocks()[3].turn_meta.as_ref().unwrap();
     assert_eq!(meta.model, "opencode-go/deepseek-v4.1-flash");
     assert_eq!(meta.output_tokens, Some(85));
-
-    if let Some(h) = old_home {
-        std::env::set_var("HOME", h);
-    } else {
-        std::env::remove_var("HOME");
-    }
-    if let Some(x) = old_xdg {
-        std::env::set_var("XDG_DATA_HOME", x);
-    }
 }
 
 #[test]
@@ -287,7 +386,6 @@ fn test_custom_rename_blocks_semantic_upgrade_for_opencode_and_agy() {
 
 #[tokio::test]
 async fn test_delete_ext_prefix_tombstone_and_nonblocking_drop() {
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
@@ -305,13 +403,9 @@ async fn test_delete_ext_prefix_tombstone_and_nonblocking_drop() {
         .unwrap();
     }
 
-    let slow_script = dir.path().join("opencode_slow");
-    std::fs::write(&slow_script, "#!/usr/bin/env bash\nsleep 1\n").unwrap();
-    let mut perms = std::fs::metadata(&slow_script).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&slow_script, perms).unwrap();
-    let prev_bin = std::env::var("FRONTAL_OPENCODE_BIN").ok();
-    std::env::set_var("FRONTAL_OPENCODE_BIN", &slow_script);
+    let slow_script =
+        crate::common::mock_script::write_mock_bash(dir.path(), "opencode_slow", "sleep 1\n");
+    let _bin_guard = crate::common::EnvRestore::set("FRONTAL_OPENCODE_BIN", &slow_script);
 
     let mut history =
         PromptHistory::open_with_external_dbs(&history_db, None, Some(opencode_db.clone()))
@@ -327,11 +421,7 @@ async fn test_delete_ext_prefix_tombstone_and_nonblocking_drop() {
         drop_start.elapsed() < Duration::from_millis(500),
         "PromptHistory::drop blocked on pending external delete"
     );
-
-    match prev_bin {
-        Some(v) => std::env::set_var("FRONTAL_OPENCODE_BIN", v),
-        None => std::env::remove_var("FRONTAL_OPENCODE_BIN"),
-    }
+    drop(_bin_guard);
 
     let reopened =
         PromptHistory::open_with_external_dbs(&history_db, None, Some(opencode_db)).unwrap();

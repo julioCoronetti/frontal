@@ -1,3 +1,4 @@
+mod compact_command;
 mod history_resume;
 mod modals;
 mod mode_commands;

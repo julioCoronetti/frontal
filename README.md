@@ -1,6 +1,6 @@
 # Frontal
 
-Asynchronous, decoupled Terminal User Interface (TUI) harness in **Rust** (`0.22.0`) for driving agentic CLI backends — **Antigravity CLI (`agy`)** over ACP (JSON-RPC 2.0) and **OpenCode (`opencode`)** over NDJSON — at a stable **60 FPS** with zero external runtime dependencies.
+Asynchronous, decoupled, cross-platform (**Linux and native Windows**) Terminal User Interface (TUI) harness in **Rust** for driving agentic CLI backends — **Antigravity CLI (`agy`)** over ACP (JSON-RPC 2.0) and **OpenCode (`opencode`)** over NDJSON — at a stable **60 FPS** with zero external runtime dependencies.
 
 ---
 
@@ -22,38 +22,21 @@ Frontal isolates terminal rendering from AI engine execution by communicating wi
 - **Multiline Prompt Editor & Multimodal Input:** `ropey` B-Tree buffer with layout caching, atomic `@file` / `/command` / `[Image #N]` extmarks, automatic paste folding (`> 5` lines), native clipboard RGBA-to-PNG capture (`Ctrl+V` / `Alt+V`) backed by a pure-Rust DEFLATE encoder and SHA-256 LRU media cache (`~/.frontal/cache/media/`), drag-and-drop image paths, and OSC 52 copy fallback.
 - **Context Telemetry & `/compact` Indicator:** Responsive Context Sidebar (`>= 100` cols, `Ctrl+B` toggle) and narrow-screen footer gauge displaying real token usage against the model's usable context window, semaphore status (`< 50%` green, `50–74%` yellow, `>= 75%` red with explicit `Run /compact` warning), and live updates from ACP `usage_update.used`.
 - **Unified Multi-Backend Workflows:** Runtime model discovery (`agy models`, `opencode models`) with live modal refresh and effort selector (`/model`), backend-aware execution modes (`/mode`), real CLI/API quota and OpenCode stats (`/quota`), and unified SQLite WAL + external session history (`/resume`, `/rename`, two-step deletion).
-- **Process Isolation & Safety Guardian:** Every child engine spawns in its own POSIX process group (`setpgid(0, 0)`, `PR_SET_PDEATHSIG(SIGTERM)`) with dedicated reaper escalation (`SIGINT` -> `SIGTERM` -> `SIGKILL`). Destructive shell/SQL tool calls trigger an interactive containment modal before execution.
+- **Process Isolation, Synchronized Rendering & Safety Guardian:** Every child engine spawns in an isolated process group (`setpgid(0, 0)` + `PR_SET_PDEATHSIG(SIGTERM)` on Unix; zero-dependency Win32 Job Objects on Windows, ADR-009) with dedicated reaper escalation, while `TerminalGuard` buffers stdout and wraps frames in DEC Mode 2026 (`BeginSynchronizedUpdate`/`EndSynchronizedUpdate`). Destructive shell/SQL tool calls trigger an interactive containment modal before execution.
 
 ---
 
 ## 3. Commands & Keybindings
 
-### Slash Commands
+The canonical catalog of slash commands, modals, keybindings, and dependencies is auto-generated in [.agents/feature_map.json](./.agents/feature_map.json) (and available in-app via `/help` and `Ctrl+P`). Key essentials:
 
-| Command | Action |
-| :--- | :--- |
-| `/new` | Open a new session tab |
-| `/model` | Select backend provider, model, and reasoning effort |
-| `/mode` | Switch execution mode (`auto`, `plan`, `accept-edits` on Agy; `auto`, `plan` on OpenCode) |
-| `/resume` | Browse, search, resume, or delete past sessions across Agy and OpenCode |
-| `/rename <title>` | Set a custom title for the active session |
-| `/quota` | View live backend quota and OpenCode usage/tool statistics |
-| `/clear` | Clear the active conversation viewport |
-| `/help` | Display version and command reference |
-| `/quit` / `/exit` | Exit Frontal cleanly |
-
-### Keybindings
-
-| Shortcut | Action |
-| :--- | :--- |
-| `Enter` / `Shift+Enter` (`Alt+Enter`, `Ctrl+J`) | Submit prompt / insert newline |
-| `Esc` (×2 within `1500 ms`) | Interrupt active turn |
-| `Ctrl+C` | Copy selection, clear input, or quit when empty |
-| `Ctrl+Q` | Quit |
-| `Ctrl+P` | Open command palette |
-| `Ctrl+T` / `Ctrl+W` / `Alt+1..9` | New tab / close or reset tab / switch tab |
-| `Ctrl+B` | Toggle Context Sidebar |
-| `Ctrl+V` / `Alt+V` | Paste text or clipboard image |
+<!-- AUTO-GEN:COMMANDS:START -->
+- **Core Slash Commands:** `/new`, `/model`, `/mode`, `/resume`, `/rename`, `/quota`, `/clear`, `/compact`, `/quit` (`/exit`), `/help`.
+<!-- AUTO-GEN:COMMANDS:END -->
+- **Core Keybindings:** `Enter` (submit), `Shift+Enter` / `Alt+Enter` / `Ctrl+J` (newline), `Esc` ×2 (interrupt turn), `Ctrl+P` (command palette), `Ctrl+T` / `Ctrl+W` / `Alt+1..9` (tabs), `Ctrl+B` (sidebar), `Ctrl+V` / `Alt+V` (paste text/image), `Ctrl+C` (copy/clear/quit), `Ctrl+Q` (quit).
+<!-- AUTO-GEN:CI_PLATFORMS:START -->
+- **CI Verification Targets:** `ubuntu-latest`, `windows-latest`.
+<!-- AUTO-GEN:CI_PLATFORMS:END -->
 
 ---
 
@@ -64,7 +47,7 @@ Frontal is organized into a single Cargo crate with mechanically enforced unidir
 | Layer | Responsibility | Key Crates |
 | :--- | :--- | :--- |
 | **Core (`src/core/`)** | Pure domain types, NDJSON/ACP parsers, backend descriptors, `ModelSpec`, risk matrix, config/usage schemas (zero I/O) | `serde`, `serde_json` |
-| **Infra (`src/infra/`)** | `BackendRegistry`, `AcpEngine`, `OpenCodeEngine`, POSIX process reaper, `SessionManager`, SQLite WAL `PromptHistory`, `UsageService`, clipboard/PNG/LRU cache | `tokio`, `tokio-util`, `rusqlite`, `arboard`, `libc`, `bytes`, `futures-util` |
+| **Infra (`src/infra/`)** | `BackendRegistry`, `AcpEngine`, `OpenCodeEngine`, cross-platform process reaper, `paths`, `SessionManager`, SQLite WAL `PromptHistory`, `UsageService`, clipboard/PNG/LRU cache | `tokio`, `tokio-util`, `rusqlite`, `arboard`, `libc` (Unix), `bytes`, `futures-util` |
 | **UI (`src/ui/`)** | Non-blocking 60 FPS event loop, `TabState`/`TurnState`, L1/L2 `RenderCache`, Markdown/highlighting, `PromptEditor`, floating modals, Atlas Crimson theme | `ratatui`, `crossterm`, `ropey`, `pulldown-cmark`, `syntect` |
 
 Layer rules, runtime invariants, ADRs, and the 10-release structural audit protocol are defined in [ARCHITECTURE.md](./ARCHITECTURE.md).
@@ -74,18 +57,22 @@ Layer rules, runtime invariants, ADRs, and the 10-release structural audit proto
 ## 5. Build, Test, and Run
 
 ### Prerequisites
-- Stable Rust toolchain (`cargo`, `rustc`, 2021 edition).
+- Stable Rust toolchain (`cargo`, `rustc`, 2021 edition). On Windows, Visual Studio C++ Build Tools (MSVC) and Git Bash (for `.agents/` scripts).
 - At least one supported backend binary in `PATH` (`agy` and/or `opencode`), or explicit paths via `--agy-bin` / `--opencode-bin`.
 
 ### Build & Verification
 ```bash
+# Activate versioned Git hooks once per clone (pre-commit + pre-push)
+git config core.hooksPath .githooks
+
 # Optimized release build
 cargo build --release
 
-# Full integration & unit test suite across 8 hermetic domains
+# Full integration & unit test suite across all hermetic test domains
 cargo test --quiet
 
-# Full repository quality gate (formatting, clippy -D warnings, boundaries, wiki parity, tests)
+# Full repository quality gate (formatting, clippy -D warnings, boundaries, wiki invariants, generated metadata, doc drift, tests)
+# On Windows (Git Bash), prefix with FRONTAL_TEST_THREADS=2
 .agents/skills/frontal-quality-gate/scripts/quality_gate.sh --full
 ```
 
@@ -113,5 +100,5 @@ cargo run --release -- --headless -p "Summarize the repository architecture"
 
 - **[ARCHITECTURE.md](./ARCHITECTURE.md):** Canonical layer contract, runtime invariants, ADRs, and 10-release audit protocol.
 - **[GitHub Wiki — Home](https://github.com/julioCoronetti/frontal/wiki/Home):** Overview, stack, commands, and quickstart.
-- **[GitHub Wiki — Frontal-Architecture](https://github.com/julioCoronetti/frontal/wiki/Frontal-Architecture):** System topology, multi-engine multiplexing, Atlas Crimson theme, and 8-domain test matrix.
-- **[.agents/docs/structure.md](./.agents/docs/structure.md):** Complete module-by-module source and test index.
+- **[GitHub Wiki — Frontal-Architecture](https://github.com/julioCoronetti/frontal/wiki/Frontal-Architecture):** System topology, multi-engine multiplexing, Atlas Crimson theme, and hermetic test domain matrix.
+- **[.agents/docs/structure.md](./.agents/docs/structure.md)** & **[.agents/feature_map.json](./.agents/feature_map.json):** Auto-generated module, command, keybinding, and test index.

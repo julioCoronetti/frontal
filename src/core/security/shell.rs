@@ -1,4 +1,8 @@
 use super::sql::{check_sql_statement, is_likely_sql};
+use super::windows_shell::{
+    extract_cmd_subshell, extract_powershell_action, has_ps_recurse_flag, has_windows_slash_flag,
+    looks_like_windows_format_args, PowerShellAction,
+};
 use super::{danger_assessment, DangerAssessment, RiskCategory};
 
 const MAX_EVAL_DEPTH: usize = 8;
@@ -30,9 +34,13 @@ fn evaluate_command_with_depth(raw: &str, depth: usize) -> Option<DangerAssessme
         .find_map(|seg| evaluate_shell_segment_with_depth(seg, trimmed, depth))
 }
 
+fn is_posix_escape_target(next: char) -> bool {
+    matches!(next, '\'' | '"' | ';' | '|' | '&' | '\n')
+}
+
 pub fn split_shell_segments(cmd: &str) -> Vec<&str> {
     let mut segments = Vec::new();
-    let (mut in_single, mut in_double, mut escaped) = (false, false, false);
+    let (mut in_single, mut in_double) = (false, false);
     let mut start = 0;
     let chars: Vec<(usize, char)> = cmd.char_indices().collect();
     let n = chars.len();
@@ -40,13 +48,12 @@ pub fn split_shell_segments(cmd: &str) -> Vec<&str> {
 
     while idx < n {
         let (byte_pos, ch) = chars[idx];
-        if std::mem::take(&mut escaped) {
-            idx += 1;
-            continue;
-        }
-        if ch == '\\' && !in_single {
-            escaped = true;
-            idx += 1;
+        if ch == '\\'
+            && !in_single
+            && idx + 1 < n
+            && (is_posix_escape_target(chars[idx + 1].1) || chars[idx + 1].1 == '\\')
+        {
+            idx += 2;
             continue;
         }
         if ch == '\'' && !in_double {
@@ -55,7 +62,11 @@ pub fn split_shell_segments(cmd: &str) -> Vec<&str> {
             in_double = !in_double;
         } else if !in_single && !in_double {
             let is_and_or = (ch == '&' || ch == '|') && idx + 1 < n && chars[idx + 1].1 == ch;
-            if is_and_or || ch == ';' || ch == '\n' || ch == '|' {
+            let is_redirection_amp = ch == '&'
+                && ((idx > 0 && matches!(chars[idx - 1].1, '>' | '<'))
+                    || (idx + 1 < n && matches!(chars[idx + 1].1, '>' | '<')));
+            let is_single_amp = ch == '&' && !is_and_or && !is_redirection_amp;
+            if is_and_or || is_single_amp || ch == ';' || ch == '\n' || ch == '|' {
                 let seg = cmd[start..byte_pos].trim();
                 if !seg.is_empty() {
                     segments.push(seg);
@@ -80,14 +91,27 @@ pub fn split_shell_segments(cmd: &str) -> Vec<&str> {
 pub fn tokenize_words(segment: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut current = String::new();
-    let (mut in_single, mut in_double, mut escaped) = (false, false, false);
+    let (mut in_single, mut in_double) = (false, false);
+    let chars: Vec<char> = segment.chars().collect();
+    let n = chars.len();
+    let mut i = 0;
 
-    for ch in segment.chars() {
-        if std::mem::take(&mut escaped) {
-            current.push(ch);
-        } else if ch == '\\' && !in_single {
-            escaped = true;
-        } else if ch == '\'' && !in_double {
+    while i < n {
+        let ch = chars[i];
+        if ch == '\\' && !in_single && i + 1 < n {
+            let next = chars[i + 1];
+            let escapes_quote_or_ws = if in_double {
+                next == '"'
+            } else {
+                matches!(next, ' ' | '\t' | '\'' | '"' | ';' | '|' | '&')
+            };
+            if escapes_quote_or_ws {
+                current.push(next);
+                i += 2;
+                continue;
+            }
+        }
+        if ch == '\'' && !in_double {
             in_single = !in_single;
         } else if ch == '"' && !in_single {
             in_double = !in_double;
@@ -98,6 +122,7 @@ pub fn tokenize_words(segment: &str) -> Vec<String> {
         } else {
             current.push(ch);
         }
+        i += 1;
     }
     if !current.is_empty() {
         words.push(current);
@@ -178,7 +203,8 @@ fn evaluate_shell_segment_with_depth(
         return None;
     }
 
-    let exe = extract_basename(&raw_words[idx]);
+    let raw_exe = &raw_words[idx];
+    let exe = extract_basename(raw_exe);
     let args = &raw_words[idx + 1..];
 
     if is_safe_read_command(&exe) {
@@ -189,13 +215,32 @@ fn evaluate_shell_segment_with_depth(
             return evaluate_command_with_depth(inner, depth + 1);
         }
     }
+    if exe == "cmd" {
+        if let Some(inner) = extract_cmd_subshell(args) {
+            return evaluate_command_with_depth(&inner, depth + 1);
+        }
+    }
+    if matches!(exe.as_str(), "powershell" | "pwsh") {
+        match extract_powershell_action(args) {
+            PowerShellAction::Command(inner) => {
+                return evaluate_command_with_depth(&inner, depth + 1);
+            }
+            PowerShellAction::Encoded => {
+                return Some(danger_assessment(
+                    RiskCategory::RecursiveDeletion,
+                    full_cmd,
+                    String::from("encoded PowerShell command"),
+                    "Obfuscated PowerShell -EncodedCommand execution",
+                ));
+            }
+            PowerShellAction::None => {}
+        }
+    }
     if exe == "rm"
-        && args.iter().any(|a| {
-            a == "--recursive"
-                || (a.starts_with('-')
-                    && !a.starts_with("--")
-                    && (a.contains('r') || a.contains('R')))
-        })
+        && (has_ps_recurse_flag(args)
+            || args.iter().any(|a| {
+                a.starts_with('-') && !a.starts_with("--") && (a.contains('r') || a.contains('R'))
+            }))
     {
         return Some(danger_assessment(
             RiskCategory::RecursiveDeletion,
@@ -204,7 +249,27 @@ fn evaluate_shell_segment_with_depth(
             "Recursive file or directory deletion",
         ));
     }
-    if exe == "rmdir" {
+    if matches!(exe.as_str(), "remove-item" | "ri")
+        && (has_ps_recurse_flag(args) || has_windows_slash_flag(args, 's'))
+    {
+        return Some(danger_assessment(
+            RiskCategory::RecursiveDeletion,
+            full_cmd,
+            first_positional_arg(args, "filesystem paths"),
+            "Recursive file or directory deletion",
+        ));
+    }
+    if matches!(exe.as_str(), "del" | "erase")
+        && (has_windows_slash_flag(args, 's') || has_ps_recurse_flag(args))
+    {
+        return Some(danger_assessment(
+            RiskCategory::RecursiveDeletion,
+            full_cmd,
+            first_positional_arg(args, "filesystem paths"),
+            "Recursive Windows file deletion",
+        ));
+    }
+    if matches!(exe.as_str(), "rmdir" | "rd") {
         return Some(danger_assessment(
             RiskCategory::RecursiveDeletion,
             full_cmd,
@@ -230,7 +295,10 @@ fn evaluate_shell_segment_with_depth(
             }
         }
     }
-    if matches!(exe.as_str(), "dd" | "shred" | "wipefs" | "fdisk" | "parted") {
+    if matches!(
+        exe.as_str(),
+        "dd" | "shred" | "wipefs" | "fdisk" | "parted" | "diskpart" | "clear-disk"
+    ) {
         let target = args
             .iter()
             .find(|a| a.starts_with("of="))
@@ -243,7 +311,8 @@ fn evaluate_shell_segment_with_depth(
             "Direct disk or block device manipulation",
         ));
     }
-    if exe.starts_with("mkfs") {
+    if exe.starts_with("mkfs") || (exe == "format" && looks_like_windows_format_args(raw_exe, args))
+    {
         return Some(danger_assessment(
             RiskCategory::DiskManipulation,
             full_cmd,
@@ -315,14 +384,23 @@ fn evaluate_git_command(args: &[String], full_cmd: &str) -> Option<DangerAssessm
 
 fn first_positional_arg(args: &[String], default: &'static str) -> String {
     args.iter()
-        .find(|a| !a.starts_with('-'))
+        .find(|a| !a.starts_with('-') && !a.starts_with('/'))
         .cloned()
         .unwrap_or_else(|| default.to_string())
 }
 
 fn extract_basename(path_str: &str) -> String {
     let trimmed = path_str.trim_matches('\'').trim_matches('"');
-    trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    let lower = base.to_ascii_lowercase();
+    for ext in [".exe", ".cmd", ".bat", ".com"] {
+        if let Some(stem) = lower.strip_suffix(ext) {
+            if !stem.is_empty() {
+                return stem.to_string();
+            }
+        }
+    }
+    lower
 }
 
 fn is_safe_read_command(exe: &str) -> bool {

@@ -1,14 +1,15 @@
-use std::process::{Command, Stdio};
+use std::io::{Read, Write};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-use crate::core::usage::{clean_text, parse_quota_summary_groups, UsagePlanInfo, UsageSummary};
+use crate::core::usage::{parse_quota_summary_groups, UsagePlanInfo, UsageSummary};
 use crate::transport::EngineConfig;
 
 pub fn run_bounded_command(
     mut cmd: Command,
     stdin_data: Option<Vec<u8>>,
     timeout: Duration,
-) -> Result<std::process::Output, String> {
+) -> Result<Output, String> {
     cmd.stdin(if stdin_data.is_some() {
         Stdio::piped()
     } else {
@@ -18,19 +19,32 @@ pub fn run_bounded_command(
     .stderr(Stdio::piped());
 
     let (mut child, guard) =
-        crate::engine::spawn_std_isolated(&mut cmd).map_err(|e| e.to_string())?;
+        crate::infra::process::spawn_std_isolated(&mut cmd).map_err(|e| e.to_string())?;
     let guard = std::sync::Arc::new(std::sync::Mutex::new(Some(guard)));
     let thread_guard = std::sync::Arc::clone(&guard);
-    #[cfg(not(unix))]
-    let timed_out = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    #[cfg(not(unix))]
-    let thread_timed_out = std::sync::Arc::clone(&timed_out);
 
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+        let stdout_handle = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stdout_pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let stderr_handle = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stderr_pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        });
+
         if let (Some(bytes), Some(mut stdin)) = (stdin_data, child.stdin.take()) {
-            use std::io::Write;
             if let Err(err) = stdin.write_all(&bytes) {
+                drop(stdin);
                 if let Some(mut guard) = thread_guard
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -38,31 +52,18 @@ pub fn run_bounded_command(
                 {
                     guard.kill_sigkill_and_disarm();
                 }
-                #[cfg(not(unix))]
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = stdout_handle.join();
+                let _ = stderr_handle.join();
                 let _ = tx.send(Err(err));
                 return;
             }
         }
-        #[cfg(not(unix))]
-        let out = {
-            loop {
-                match child.try_wait() {
-                    Ok(Some(_)) => break child.wait_with_output(),
-                    Ok(None) => {
-                        if thread_timed_out.load(std::sync::atomic::Ordering::Acquire) {
-                            let _ = child.kill();
-                            break child.wait_with_output();
-                        }
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    Err(e) => break Err(e),
-                }
-            }
-        };
-        #[cfg(unix)]
-        let out = child.wait_with_output();
+
+        let wait_res = child.wait();
+        let stdout = stdout_handle.join().unwrap_or_default();
+        let stderr = stderr_handle.join().unwrap_or_default();
         if let Some(mut guard) = thread_guard
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -70,6 +71,11 @@ pub fn run_bounded_command(
         {
             guard.disarm();
         }
+        let out = wait_res.map(|status| Output {
+            status,
+            stdout,
+            stderr,
+        });
         let _ = tx.send(out);
     });
 
@@ -79,10 +85,8 @@ pub fn run_bounded_command(
             if let Ok(res) = rx.try_recv() {
                 return res.map_err(|e| e.to_string());
             }
-            #[cfg(not(unix))]
-            timed_out.store(true, std::sync::atomic::Ordering::Release);
             if let Some(ref g) = *guard.lock().unwrap_or_else(|e| e.into_inner()) {
-                g.signal(libc::SIGTERM);
+                g.terminate();
             }
             if rx.recv_timeout(Duration::from_millis(50)).is_err() {
                 if let Some(mut g) = guard.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -136,68 +140,5 @@ pub fn fetch_agy_cli_quota() -> Result<UsageSummary, String> {
 
     let val: serde_json::Value =
         serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-    parse_agy_cli_usage_summary(&val, read_oauth_email())
-}
-
-fn read_oauth_email() -> Option<String> {
-    let home = std::env::var("HOME").ok()?;
-    let path = format!("{}/.gemini/antigravity-cli/antigravity-oauth-token", home);
-    let bytes = std::fs::read(&path).ok()?;
-    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    val.get("id_token_email")
-        .and_then(|e| e.as_str())
-        .map(clean_text)
-        .filter(|s| !s.is_empty())
-}
-
-pub fn post_endpoint(
-    url: &str,
-    token: &str,
-    user_agent: Option<&str>,
-) -> Result<serde_json::Value, String> {
-    let clean_token = token.trim();
-    if clean_token.is_empty()
-        || clean_token
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '"' | '\\'))
-    {
-        return Err("invalid credential token".to_string());
-    }
-    let mut cfg = format!(
-        "header = \"Authorization: Bearer {}\"\nheader = \"Content-Type: application/json\"\n",
-        clean_token
-    );
-    if let Some(ua) = user_agent {
-        let clean_ua: String = ua
-            .chars()
-            .filter(|c| !c.is_control() && !matches!(c, '"' | '\\'))
-            .collect();
-        cfg.push_str(&format!("header = \"User-Agent: {}\"\n", clean_ua));
-    }
-    let mut cmd = std::process::Command::new("curl");
-    cmd.args([
-        "-sS",
-        "--connect-timeout",
-        "2",
-        "--max-time",
-        "4",
-        "-X",
-        "POST",
-        url,
-        "-d",
-        "{}",
-        "--config",
-        "-",
-    ]);
-    let out = run_bounded_command(cmd, Some(cfg.into_bytes()), Duration::from_secs(5))
-        .map_err(|e| format!("network error: {}", e))?;
-    if !out.status.success() {
-        return Err("request failed".to_string());
-    }
-    let val: serde_json::Value =
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("parse error: {}", e))?;
-    if val.get("error").is_some() {
-        return Err("api error".to_string());
-    }
-    Ok(val)
+    parse_agy_cli_usage_summary(&val, None)
 }

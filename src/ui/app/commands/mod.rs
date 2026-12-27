@@ -77,6 +77,7 @@ impl App {
         }
         self.modals.push(Modal::ModelEffort(modal));
         self.request_model_discovery_if_incomplete();
+        self.request_model_catalog_retry_if_needed();
         self.dirty = true;
     }
 
@@ -105,6 +106,7 @@ impl App {
                 self.open_usage_modal();
                 Some(None)
             }
+            "compact_session" => self.request_compact_session(),
             "select_model" => {
                 self.open_model_modal(arg);
                 Some(None)
@@ -116,6 +118,12 @@ impl App {
                     return Some(None);
                 }
                 let backend = self.active_tab().backend;
+                if self.active_tab().is_compacting() {
+                    let msg = "Session operation already in progress.";
+                    self.active_tab_mut().cache.push_notice(msg);
+                    self.dirty = true;
+                    return Some(None);
+                }
                 if let Some(canonical) = crate::config::BackendKind::normalize_mode(raw_arg)
                     .filter(|mode| backend.supports_mode(mode))
                 {
@@ -201,7 +209,7 @@ impl App {
                 let cmds = crate::ui::commands_registry::CommandRegistry::help_command_list();
                 let tab = self.active_tab_mut();
                 tab.cache.push_user_message("/help");
-                tab.cache.push_error(&format!(
+                tab.cache.push_notice(&format!(
                     "Frontal v{} - Available local commands: {}",
                     env!("CARGO_PKG_VERSION"),
                     cmds

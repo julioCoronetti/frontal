@@ -97,25 +97,41 @@ fn extract_channel(pixel: u32, mask: u32) -> u8 {
     }
 }
 
+fn read_u16_le(buf: &[u8], offset: usize) -> Option<u16> {
+    let bytes: [u8; 2] = buf.get(offset..offset + 2)?.try_into().ok()?;
+    Some(u16::from_le_bytes(bytes))
+}
+
+fn read_u32_le(buf: &[u8], offset: usize) -> Option<u32> {
+    let bytes: [u8; 4] = buf.get(offset..offset + 4)?.try_into().ok()?;
+    Some(u32::from_le_bytes(bytes))
+}
+
+fn read_i32_le(buf: &[u8], offset: usize) -> Option<i32> {
+    let bytes: [u8; 4] = buf.get(offset..offset + 4)?.try_into().ok()?;
+    Some(i32::from_le_bytes(bytes))
+}
+
 pub fn decode_bmp_to_rgba(bmp: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     if bmp.len() < 54 || &bmp[0..2] != b"BM" {
         return Err("invalid BMP signature".to_string());
     }
-    let pixel_offset = u32::from_le_bytes(bmp[10..14].try_into().unwrap()) as usize;
-    let dib_size = u32::from_le_bytes(bmp[14..18].try_into().unwrap()) as usize;
+    let pixel_offset =
+        read_u32_le(bmp, 10).ok_or_else(|| "truncated BMP header".to_string())? as usize;
+    let dib_size = read_u32_le(bmp, 14).ok_or_else(|| "truncated BMP header".to_string())? as usize;
     if dib_size < 40 || pixel_offset < 14 + dib_size {
         return Err("unsupported BMP DIB header".to_string());
     }
-    let width_i32 = i32::from_le_bytes(bmp[18..22].try_into().unwrap());
-    let height_i32 = i32::from_le_bytes(bmp[22..26].try_into().unwrap());
+    let width_i32 = read_i32_le(bmp, 18).ok_or_else(|| "truncated BMP header".to_string())?;
+    let height_i32 = read_i32_le(bmp, 22).ok_or_else(|| "truncated BMP header".to_string())?;
     if width_i32 <= 0 || height_i32 == 0 || height_i32 == i32::MIN {
         return Err("invalid BMP dimensions".to_string());
     }
     let width = width_i32 as u32;
     let top_down = height_i32 < 0;
     let height = height_i32.unsigned_abs();
-    let bpp = u16::from_le_bytes(bmp[28..30].try_into().unwrap());
-    let compression = u32::from_le_bytes(bmp[30..34].try_into().unwrap());
+    let bpp = read_u16_le(bmp, 28).ok_or_else(|| "truncated BMP header".to_string())?;
+    let compression = read_u32_le(bmp, 30).ok_or_else(|| "truncated BMP header".to_string())?;
 
     if !matches!(bpp, 24 | 32) || !matches!(compression, 0 | 3) {
         return Err(format!(
@@ -149,23 +165,23 @@ pub fn decode_bmp_to_rgba(bmp: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     }
 
     let (r_mask, g_mask, b_mask, a_mask) = if bpp == 32 && compression == 3 {
-        let r = if bmp.len() >= 58 && (dib_size >= 52 || pixel_offset >= 58) {
-            u32::from_le_bytes(bmp[54..58].try_into().unwrap())
+        let r = if dib_size >= 52 || pixel_offset >= 58 {
+            read_u32_le(bmp, 54).unwrap_or(0x00FF_0000)
         } else {
             0x00FF_0000
         };
-        let g = if bmp.len() >= 62 && (dib_size >= 52 || pixel_offset >= 62) {
-            u32::from_le_bytes(bmp[58..62].try_into().unwrap())
+        let g = if dib_size >= 52 || pixel_offset >= 62 {
+            read_u32_le(bmp, 58).unwrap_or(0x0000_FF00)
         } else {
             0x0000_FF00
         };
-        let b = if bmp.len() >= 66 && (dib_size >= 52 || pixel_offset >= 66) {
-            u32::from_le_bytes(bmp[62..66].try_into().unwrap())
+        let b = if dib_size >= 52 || pixel_offset >= 66 {
+            read_u32_le(bmp, 62).unwrap_or(0x0000_00FF)
         } else {
             0x0000_00FF
         };
-        let a = if bmp.len() >= 70 && (dib_size >= 56 || pixel_offset >= 70) {
-            u32::from_le_bytes(bmp[66..70].try_into().unwrap())
+        let a = if dib_size >= 56 || pixel_offset >= 70 {
+            read_u32_le(bmp, 66).unwrap_or(0)
         } else {
             0
         };
@@ -201,7 +217,8 @@ pub fn decode_bmp_to_rgba(bmp: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
             for x in 0..width as usize {
                 let s = x * 4;
                 let d = x * 4;
-                let px = u32::from_le_bytes(src_row[s..s + 4].try_into().unwrap());
+                let px =
+                    read_u32_le(src_row, s).ok_or_else(|| "truncated BMP pixel row".to_string())?;
                 dst_row[d] = extract_channel(px, r_mask);
                 dst_row[d + 1] = extract_channel(px, g_mask);
                 dst_row[d + 2] = extract_channel(px, b_mask);

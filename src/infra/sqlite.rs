@@ -3,13 +3,13 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-pub(super) const DEFAULT_READONLY_BUSY_TIMEOUT: Duration = Duration::from_millis(300);
+pub(crate) const DEFAULT_READONLY_BUSY_TIMEOUT: Duration = Duration::from_millis(300);
 
-pub(super) fn open_readonly(path: &Path) -> Option<Connection> {
+pub(crate) fn open_readonly(path: &Path) -> Option<Connection> {
     open_readonly_with_timeout(path, DEFAULT_READONLY_BUSY_TIMEOUT)
 }
 
-pub(super) fn open_readonly_with_timeout(
+pub(crate) fn open_readonly_with_timeout(
     path: &Path,
     busy_timeout: Duration,
 ) -> Option<Connection> {

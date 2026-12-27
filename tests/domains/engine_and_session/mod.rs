@@ -1,8 +1,13 @@
 pub mod acp;
 pub mod acp_lifecycle;
+pub mod compact;
+pub mod cross_platform;
 pub mod init_race;
 pub mod lifecycle;
+pub mod loom_concurrency;
 pub mod media;
+pub mod model_catalog;
 pub mod model_identity;
 pub mod opencode;
+pub mod pgid_runtime;
 pub mod turn_meta;

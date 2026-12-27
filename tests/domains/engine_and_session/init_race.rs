@@ -21,7 +21,7 @@ async fn test_init_event_race_before_attach_preserved_100_iterations() {
         let cfg = EngineConfig {
             backend: BackendKind::OpenCode,
             conversation_id: Some(conv_id.clone()),
-            ..EngineConfig::default()
+            ..EngineConfig::new_isolated()
         };
         let tx_clone = tx.clone();
         let conv_clone = conv_id.clone();

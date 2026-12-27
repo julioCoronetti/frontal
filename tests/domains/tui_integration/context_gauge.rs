@@ -289,3 +289,54 @@ fn test_input_title_mode_badge_visibility_and_backend_suppression() {
         .join("\n");
     assert!(agy_supported.contains("[accept-edits]"));
 }
+
+#[test]
+fn test_auto_managed_backend_shows_auto_compact_hint_instead_of_run_compact() {
+    use frontal::core::backend::BackendKind;
+
+    let (mut app, _) = test_app();
+    app.active_tab_mut().cache.push_user_message("hello");
+    app.active_tab_mut().last_turn_usage = Some(TokenUsage {
+        input_tokens: 760_000,
+        output_tokens: 50_000,
+        thinking_tokens: 0,
+        cache_read_tokens: 0,
+        total_tokens: 810_000,
+    });
+
+    app.active_tab_mut().backend = BackendKind::OpenCode;
+    let mut wide_terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+    wide_terminal.draw(|f| app.render(f)).unwrap();
+    let wide_screen: String = (0..wide_terminal.backend().buffer().area.height)
+        .map(|y| row_text(wide_terminal.backend().buffer(), y))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(wide_screen.contains("Auto-compact near"));
+    assert!(!wide_screen.contains("Run /compact"));
+
+    let mut narrow_terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    narrow_terminal.draw(|f| app.render(f)).unwrap();
+    let narrow_footer = row_text(narrow_terminal.backend().buffer(), 23);
+    assert!(narrow_footer.contains("auto-compact near"));
+    assert!(!narrow_footer.contains("/compact"));
+
+    let mut tight_terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
+    tight_terminal.draw(|f| app.render(f)).unwrap();
+    let tight_footer = row_text(tight_terminal.backend().buffer(), 23);
+    assert!(tight_footer.contains("auto-compact"));
+    assert!(!tight_footer.contains("/compact"));
+
+    app.active_tab_mut().backend = BackendKind::Agy;
+    wide_terminal.draw(|f| app.render(f)).unwrap();
+    let agy_screen: String = (0..wide_terminal.backend().buffer().area.height)
+        .map(|y| row_text(wide_terminal.backend().buffer(), y))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(agy_screen.contains("Run /compact"));
+    assert!(!agy_screen.contains("Auto-compact near"));
+
+    narrow_terminal.draw(|f| app.render(f)).unwrap();
+    let agy_footer = row_text(narrow_terminal.backend().buffer(), 23);
+    assert!(agy_footer.contains("/compact"));
+    assert!(!agy_footer.contains("auto-compact"));
+}

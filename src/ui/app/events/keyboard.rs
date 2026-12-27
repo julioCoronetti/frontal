@@ -6,7 +6,7 @@ use crate::ui::modal::{CommandsModal, Modal};
 
 impl App {
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> Option<AppAction> {
-        if key.kind != KeyEventKind::Press {
+        if key.kind == KeyEventKind::Release {
             return None;
         }
 

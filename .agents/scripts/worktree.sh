@@ -9,6 +9,17 @@ usage() {
   exit 1
 }
 
+normalize_path() {
+  local raw="$1"
+  if [[ -d "$raw" ]]; then
+    (cd "$raw" && pwd)
+  elif command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "$raw"
+  else
+    printf '%s' "$raw"
+  fi
+}
+
 sanitize_branch() {
   printf '%s' "$1" | tr '/ ' '--' | tr -cd 'a-zA-Z0-9._-'
 }
@@ -83,7 +94,9 @@ case "$cmd" in
       echo "Error: No worktree registered for branch '$branch'." >&2
       exit 1
     fi
-    if [[ "$wt_path" == "$COMMON_ROOT" ]]; then
+    norm_wt="$(normalize_path "$wt_path")"
+    norm_common="$(normalize_path "$COMMON_ROOT")"
+    if [[ "${norm_wt,,}" == "${norm_common,,}" ]]; then
       echo "Error: Refusing to remove main repository root '$COMMON_ROOT'." >&2
       exit 1
     fi

@@ -31,6 +31,7 @@ fn empty_outcome() -> RespawnIoResult {
         final_effort: None,
         final_mode: None,
         spawned: None,
+        compact_result: None,
         warnings: Vec::new(),
     }
 }

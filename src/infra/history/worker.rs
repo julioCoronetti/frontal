@@ -249,15 +249,17 @@ pub(super) fn spawn_history_worker(
                 }
                 HistoryCommand::RefreshAgent(maybe_cid) => {
                     sync::handle_refresh_agent(
-                        &bg_conn,
+                        sync::RefreshAgentCtx {
+                            conn: &bg_conn,
+                            pinned_titles: &pinned_titles,
+                            deleted_ids: &deleted_ids,
+                            agent_db_path: agent_db_path.as_deref(),
+                            opencode_db_path: opencode_db_path.as_deref(),
+                            agent_cache: &agent_cache,
+                            agent_updates_tx: &agent_updates_tx,
+                            probed_empty: &mut probed_empty,
+                        },
                         maybe_cid,
-                        &pinned_titles,
-                        &deleted_ids,
-                        agent_db_path.as_deref(),
-                        opencode_db_path.as_deref(),
-                        &agent_cache,
-                        &agent_updates_tx,
-                        &mut probed_empty,
                     );
                     publish_snapshot(&bg_conn, &deleted_ids, true);
                 }

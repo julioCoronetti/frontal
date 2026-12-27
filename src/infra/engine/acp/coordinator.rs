@@ -6,9 +6,10 @@ use std::time::Duration;
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::{mpsc, Mutex, RwLock};
 
-use super::super::process::{shutdown_isolated_child, ProcessGroupGuard};
+use super::super::lifecycle::shutdown_isolated_child;
 use super::setup::spawn_stdin_writer;
 use super::{AcpCommand, WireEvent};
+use crate::infra::process::ProcessGroupGuard;
 use crate::protocol::acp::{
     encode_base64, format_method_not_found, format_permission_response, parse_session_update,
     select_permission_option_id, AcpContentBlock, AcpIncoming, AcpNotification, AcpRequest,
@@ -53,21 +54,35 @@ pub(super) struct CoordinatorCtx {
     pub(super) queued_prompts: VecDeque<Vec<AcpContentBlock>>,
 }
 
+pub(super) struct CoordinatorInit {
+    pub(super) session_id: SessionId,
+    pub(super) conversation_id: Arc<RwLock<String>>,
+    pub(super) config: EngineConfig,
+    pub(super) cwd: String,
+    pub(super) child: Arc<Mutex<Option<Child>>>,
+    pub(super) child_pid: Arc<AtomicU32>,
+    pub(super) pgid_guard: Arc<StdMutex<Option<ProcessGroupGuard>>>,
+    pub(super) stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    pub(super) shutting_down: Arc<AtomicBool>,
+    pub(super) stdin: Option<ChildStdin>,
+    pub(super) sender: mpsc::Sender<SessionEnvelope>,
+}
+
 impl CoordinatorCtx {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn new(
-        session_id: SessionId,
-        conversation_id: Arc<RwLock<String>>,
-        config: EngineConfig,
-        cwd: String,
-        child: Arc<Mutex<Option<Child>>>,
-        child_pid: Arc<AtomicU32>,
-        pgid_guard: Arc<StdMutex<Option<ProcessGroupGuard>>>,
-        stderr_tail: Arc<Mutex<VecDeque<String>>>,
-        shutting_down: Arc<AtomicBool>,
-        stdin: Option<ChildStdin>,
-        sender: mpsc::Sender<SessionEnvelope>,
-    ) -> Self {
+    pub(super) fn new(init: CoordinatorInit) -> Self {
+        let CoordinatorInit {
+            session_id,
+            conversation_id,
+            config,
+            cwd,
+            child,
+            child_pid,
+            pgid_guard,
+            stderr_tail,
+            shutting_down,
+            stdin,
+            sender,
+        } = init;
         let served_model = config.model.clone();
         let served_mode = config.mode.clone();
         let stdin_tx = stdin.map(spawn_stdin_writer);
@@ -170,6 +185,9 @@ impl CoordinatorCtx {
                             HandshakePhase::SetupPending(_) => {
                                 self.buffered_updates.push(ev);
                             }
+                            HandshakePhase::LoadSent(_) if is_usage_update(&ev) => {
+                                self.buffered_updates.push(ev);
+                            }
                             HandshakePhase::InitSent(_)
                             | HandshakePhase::LoadSent(_)
                             | HandshakePhase::NewSent(_)
@@ -240,7 +258,7 @@ impl CoordinatorCtx {
                         .unwrap_or_else(|e| e.into_inner())
                         .take()
                     {
-                        guard.signal(libc::SIGTERM);
+                        guard.terminate();
                         guard.disarm();
                     }
                     let tail = self.stderr_tail.lock().await.iter().cloned().collect();
@@ -358,7 +376,7 @@ pub(super) async fn run_coordinator(
                         } else if let Some(ref g) =
                             *ctx.pgid_guard.lock().unwrap_or_else(|e| e.into_inner())
                         {
-                            g.signal(libc::SIGINT);
+                            g.interrupt();
                         }
                     }
                     Some(AcpCommand::CloseStdin) | None => {
@@ -450,4 +468,15 @@ async fn build_acp_blocks(
         });
     }
     Ok(blocks)
+}
+
+fn is_usage_update(ev: &StreamEvent) -> bool {
+    matches!(
+        ev,
+        StreamEvent::StepUpdate(step)
+            if step.step_update.as_ref().is_some_and(|d| {
+                d.step_type.is_none()
+                    && (d.context_window.is_some() || d.context_used.is_some())
+            })
+    )
 }

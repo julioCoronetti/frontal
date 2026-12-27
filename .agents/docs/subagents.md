@@ -20,6 +20,6 @@ Delegate tasks that require broad reading or noisy intermediate steps so transie
 - Invoke with `run_workflow(ScriptPath="<repo-root>/.agents/skills/frontal-quality-gate/scripts/audit_workflow.py", Args={"targets": [...], "objective": "..."})`, resolving `<repo-root>` per environment via `git rev-parse --show-toplevel`.
 
 ## 3. Boundaries
-- Execute deterministic routines (`cargo fmt`/`clippy`/`test`, SemVer bumps, tags, Board #8 updates, `.wiki/` sync) directly through `.agents/skills/` scripts rather than LLM subagents.
+- Execute deterministic routines (`cargo fmt`/`clippy`/`test`, SemVer bumps, tags, Board #8 updates, `docs/wiki/` invariant checks) directly through `.agents/skills/` scripts rather than LLM subagents.
 - Never run concurrent mutations from subagents inside the primary `inherit` workspace.
 - Never execute outbound network requests in subagents without explicit authorization.

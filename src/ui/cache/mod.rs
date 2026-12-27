@@ -32,6 +32,7 @@ pub enum BlockKind {
     Thought,
     Tool { name: String, state: StepState },
     Error,
+    Notice,
     Interrupted,
 }
 
@@ -224,7 +225,7 @@ impl RenderCache {
     }
 
     pub fn append_streaming_delta(&mut self, kind: BlockKind, delta: &str) -> u64 {
-        for block in self.blocks.iter_mut().rev() {
+        if let Some(block) = self.blocks.last_mut() {
             if !block.consolidated && block.kind == kind {
                 block.content.push_str(delta);
                 block.revision += 1;
@@ -391,6 +392,10 @@ impl RenderCache {
         self.push_terminal_notice(BlockKind::Error, text)
     }
 
+    pub fn push_notice(&mut self, text: &str) -> u64 {
+        self.push_terminal_notice(BlockKind::Notice, text)
+    }
+
     pub fn push_interrupted(&mut self) -> u64 {
         self.push_terminal_notice(BlockKind::Interrupted, "Prompt interrupted")
     }
@@ -402,13 +407,16 @@ impl RenderCache {
     ) {
         let mut has_assistant_content = false;
         let mut last_assistant_idx = None;
+        let mut last_unconsolidated_idx = None;
         for (i, block) in self.blocks.iter_mut().enumerate() {
             if !block.consolidated {
+                last_unconsolidated_idx = Some(i);
                 if matches!(block.kind, BlockKind::Assistant) && !block.content.trim().is_empty() {
                     has_assistant_content = true;
                     last_assistant_idx = Some(i);
                 }
                 block.consolidated = true;
+                block.revision += 1;
                 if !block.code_highlighters.is_empty() {
                     block.code_highlighters.clear();
                     block.code_highlighters.shrink_to_fit();
@@ -446,10 +454,18 @@ impl RenderCache {
                 }
             }
         }
-        if let Some(idx) = last_assistant_idx {
+        if let Some(idx) = last_assistant_idx.filter(|&i| i + 1 == self.blocks.len()) {
             if let Some(block) = self.blocks.get_mut(idx) {
                 block.turn_meta = meta;
-                block.revision += 1;
+            }
+        } else if last_unconsolidated_idx.is_some() {
+            let has_renderable_meta = meta.as_ref().is_some_and(|m| {
+                !m.model.trim().is_empty()
+                    || m.duration_seconds.is_some_and(|d| d.is_finite() && d > 0.0)
+                    || m.output_tokens.is_some_and(|t| t > 0)
+            });
+            if has_renderable_meta {
+                self.push_historical_assistant_message_with_meta("", meta);
             }
         }
     }

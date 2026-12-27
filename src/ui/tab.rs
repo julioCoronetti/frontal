@@ -154,6 +154,15 @@ impl TabState {
         matches!(self.turn_state, TurnState::Submitting { .. })
     }
 
+    pub fn is_turn_active(&self) -> bool {
+        !matches!(self.turn_state, TurnState::Idle)
+    }
+
+    pub fn is_compacting(&self) -> bool {
+        self.pending_spawn_op.is_some()
+            && self.status_text.trim() == "Compacting conversation context..."
+    }
+
     pub fn transition_turn(&mut self, event: TurnEvent) {
         match event {
             TurnEvent::Submit => {
@@ -372,13 +381,28 @@ impl TabState {
                 let consolidated = turn_usage.or(in_flight);
                 if let Some(usage) = consolidated {
                     self.accumulated_usage.accumulate(&usage);
-                    if !self.context_used_in_turn {
+                    if self.context_used_in_turn {
+                        if let Some(last) = self.last_turn_usage.as_mut() {
+                            if last.input_tokens == 0 {
+                                last.input_tokens = usage.input_tokens;
+                            }
+                            if last.output_tokens == 0 {
+                                last.output_tokens = usage.output_tokens;
+                            }
+                            if last.thinking_tokens == 0 {
+                                last.thinking_tokens = usage.thinking_tokens;
+                            }
+                            if last.cache_read_tokens == 0 {
+                                last.cache_read_tokens = usage.cache_read_tokens;
+                            }
+                        } else {
+                            self.last_turn_usage = Some(usage);
+                        }
+                    } else {
                         self.last_turn_usage = Some(usage);
                     }
                 }
-                let tokens = consolidated
-                    .or(self.last_turn_usage)
-                    .map(|u| u.output_tokens);
+                let tokens = consolidated.map(|u| u.output_tokens);
                 self.transition_turn(TurnEvent::TurnCompleted);
                 self.turns_completed = self.turns_completed.saturating_add(1);
                 if let Some(elapsed) = duration {

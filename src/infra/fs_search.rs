@@ -68,7 +68,7 @@ pub fn scan_dir(root: &Path, max_entries: usize) -> Vec<String> {
                 stack.push(path);
             } else if path.is_file() {
                 if let Ok(rel) = path.strip_prefix(root) {
-                    result.push(rel.to_string_lossy().to_string());
+                    result.push(rel.to_string_lossy().replace('\\', "/"));
                 }
                 if result.len() >= max_entries {
                     break;

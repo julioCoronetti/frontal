@@ -140,10 +140,24 @@ impl CliArgs {
 
     pub fn apply_to_config(&self, config: &mut EngineConfig) {
         if let Some(bin) = &self.agy_bin {
-            config.agy_bin = bin.clone();
+            #[cfg(windows)]
+            {
+                config.agy_bin = crate::infra::paths::unwrap_windows_cmd_exe_shim(bin);
+            }
+            #[cfg(not(windows))]
+            {
+                config.agy_bin = bin.clone();
+            }
         }
         if let Some(bin) = &self.opencode_bin {
-            config.opencode_bin = bin.clone();
+            #[cfg(windows)]
+            {
+                config.opencode_bin = crate::infra::paths::unwrap_windows_cmd_exe_shim(bin);
+            }
+            #[cfg(not(windows))]
+            {
+                config.opencode_bin = bin.clone();
+            }
         }
         if self.conversation_id.is_some() {
             config.conversation_id = self.conversation_id.clone();

@@ -12,6 +12,12 @@ pub enum ModelIdFormat {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompactPolicy {
+    ManualRespawn,
+    AutoManaged(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BackendDescriptor {
     pub kind: BackendKind,
     pub id: &'static str,
@@ -25,6 +31,7 @@ pub struct BackendDescriptor {
     pub supports_usage_stats: bool,
     pub stats_title: &'static str,
     pub offline_plan_label: &'static str,
+    pub compact_policy: CompactPolicy,
 }
 
 const STANDARD_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
@@ -53,6 +60,7 @@ const AGY_DESCRIPTOR: BackendDescriptor = BackendDescriptor {
     supports_usage_stats: false,
     stats_title: " Model Quotas:",
     offline_plan_label: "Antigravity Subscriber (Offline)",
+    compact_policy: CompactPolicy::ManualRespawn,
 };
 
 const OPENCODE_DESCRIPTOR: BackendDescriptor = BackendDescriptor {
@@ -68,6 +76,9 @@ const OPENCODE_DESCRIPTOR: BackendDescriptor = BackendDescriptor {
     supports_usage_stats: true,
     stats_title: " OpenCode Global Stats:",
     offline_plan_label: "OpenCode (Offline)",
+    compact_policy: CompactPolicy::AutoManaged(
+        "OpenCode compacts conversation context automatically in its engine loop.",
+    ),
 };
 
 impl BackendDescriptor {

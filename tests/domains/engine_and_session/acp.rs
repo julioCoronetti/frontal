@@ -18,7 +18,8 @@ use frontal::protocol::{
 use frontal::session::{SessionManager, SessionStatus};
 use frontal::transport::EngineConfig;
 
-use crate::common::{TempFileGuard, PGID_TEST_LOCK};
+use crate::common::mock_script::write_mock_python;
+use crate::common::{TempDirGuard, TempFileGuard, PGID_TEST_LOCK};
 
 #[test]
 fn test_acp_base64_rfc4648_vectors() {
@@ -233,18 +234,12 @@ with open(log_path, "w") as log:
 "#,
         wire_log.path().display().to_string()
     );
-    let mock = TempFileGuard::new("mock_acp_server", "py", &script);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(mock.path(), perms).unwrap();
-    }
+    let mock_dir = TempDirGuard::new("mock_acp_server");
+    let mock_bin = write_mock_python(mock_dir.path(), "mock_acp_server", &script);
 
     let mut config = EngineConfig::new_isolated();
     config.backend = BackendKind::Agy;
-    config.agy_bin = mock.path().to_path_buf();
+    config.agy_bin = mock_bin;
     config.model = Some("gemini-3.8-flash-high".to_string());
     config.effort = Some("high".to_string());
     config.mode = Some("auto".to_string());
@@ -368,19 +363,13 @@ with open(log_path, "w") as log:
 "#,
         wire_log.path().display().to_string()
     );
-    let mock = TempFileGuard::new("mock_acp_cancel", "py", &script);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(mock.path(), perms).unwrap();
-    }
+    let mock_dir = TempDirGuard::new("mock_acp_cancel");
+    let mock_bin = write_mock_python(mock_dir.path(), "mock_acp_cancel", &script);
 
     let sid = SessionId::new();
     let (tx, mut rx) = mpsc::channel(32);
     let mut config = EngineConfig::new_isolated();
-    config.agy_bin = mock.path().to_path_buf();
+    config.agy_bin = mock_bin;
     config.conversation_id = Some("missing-conv".to_string());
 
     let mut engine = AcpEngine::spawn(sid, config, tx).await.unwrap();
@@ -460,19 +449,13 @@ with open(log_path, "w") as log:
 "#,
         wire_log.path().display().to_string()
     );
-    let mock = TempFileGuard::new("mock_acp_mode", "py", &script);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(mock.path(), perms).unwrap();
-    }
+    let mock_dir = TempDirGuard::new("mock_acp_mode");
+    let mock_bin = write_mock_python(mock_dir.path(), "mock_acp_mode", &script);
 
     let sid = SessionId::new();
     let (tx, mut rx) = mpsc::channel(16);
     let mut cfg = EngineConfig::new_isolated();
-    cfg.agy_bin = mock.path().to_path_buf();
+    cfg.agy_bin = mock_bin;
     cfg.mode = Some("accept-edits".to_string());
     let mut engine = AcpEngine::spawn(sid, cfg, tx).await.unwrap();
     let _ = timeout(Duration::from_secs(2), rx.recv())

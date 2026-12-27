@@ -19,7 +19,7 @@ Technical reference for Frontal's multi-backend architecture (`Agy` via ACP JSON
 | :--- | :--- | :--- | :--- |
 | **Backend Descriptors** | `BackendKind`, `BackendDescriptor`, `SessionKey` | `src/core/backend.rs` | Pure identifiers, capabilities, mode/effort policies, and composite session keys. |
 | **Backend Registry** | `BackendAdapter`, `BackendRegistry` | `src/infra/backends/{mod.rs,agy.rs,opencode.rs}` | Static dispatch for engine spawn, model discovery, catalog loading, external history/deletion, and usage/stats. |
-| **Engine Dispatcher** | `FrontalEngine` | `src/infra/session/{mod.rs,config.rs,lifecycle.rs}` | Unified session multiplexing (`Acp`, `OpenCode`, `Replay`) and pre-attach envelope buffering. |
+| **Engine Dispatcher** | `FrontalEngine` | `src/infra/engine/mod.rs` & `src/infra/session/{mod.rs,config.rs,lifecycle.rs}` | Unified session multiplexing (`Acp`, `OpenCode`, `Replay`) and pre-attach envelope buffering. |
 | **Agy Engine** | `AcpEngine` | `src/infra/engine/acp/{mod.rs,coordinator.rs,handshake.rs,setup.rs}` | Persistent `agy acp --stdio` JSON-RPC 2.0 client with Base64 `ImageContentBlock` attachments and `usage_update` (`size` + `used`) handling. |
 | **OpenCode Engine** | `OpenCodeEngine` | `src/infra/engine/opencode.rs` | Per-turn `opencode run` supervisor with `--file` attachments and lock-free `AtomicI32` `interrupt()`. |
 | **Stream Parsers** | `AgyStreamParser`, `OpenCodeStreamParser`, `parse_session_update` | `src/core/protocol/{agy.rs,opencode.rs,acp.rs}` | Pure protocol decoders producing canonical `StreamEvent` values (`AgyStreamParser` retained for `FixtureReplayEngine`). |
@@ -46,10 +46,10 @@ Technical reference for Frontal's multi-backend architecture (`Agy` via ACP JSON
 1. **Lazy Instantiation (`OpenCodeEngine::new`):** Spawns no OS process on tab creation; immediately emits `StreamEvent::Init` with any existing `conversation_id` (buffered safely in `SessionManager` if emitted before attach).
 2. **Per-Turn Execution (`send_prompt`):**
    - Builds CLI arguments: `["run", "--format", "json", "--thinking", "--auto", "--model", "<provider>/<model>#<variant>", ...("--file", "<path>"), "--", "<prompt>"]` (or `--agent plan` in `plan` mode).
-   - Maps effort into `#<variant>` (`Low -> low`, `Medium -> high`, `High -> max`; verbatim if `#` is already present).
+   - Maps reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`) into `#<variant>` (`Low -> low`, `Medium -> high`, `High`/`XHigh`/`Max` -> `max`; verbatim if `#` is already present).
    - Appends `["--session", id]` when `conversation_id` starts with `ses_`.
-   - Spawns with `setpgid(0, 0)`, `PR_SET_PDEATHSIG(libc::SIGTERM)`, `stdin = Stdio::null()`, and PGID ownership via `ProcessGroupGuard` (`src/infra/engine/process/{mod.rs,reaper.rs}`).
-   - `interrupt()` reads `active_pgid: AtomicI32` with `SeqCst` `pending_interrupt` pairing and signals `process::signal_pgid(pgid, libc::SIGINT)` without locking any mutex on the UI thread.
+   - Spawns via `spawn_tokio_isolated` (`stdin = Stdio::null()`) with OS isolation (`setpgid(0, 0)` + `PR_SET_PDEATHSIG` on Unix; Win32 Job Objects on Windows) and `ProcessGroupGuard` ownership (`src/infra/process/{mod.rs,reaper.rs,unix.rs,windows.rs}`).
+   - `interrupt()` reads `active_pgid: AtomicI32` with `SeqCst` `pending_interrupt` pairing and calls `process::signal_process_group(pgid, ProcessSignal::Interrupt)` without locking any mutex on the UI thread.
 3. **Turn Termination & Non-Blocking Guarantee:**
    - Clean exit (`0`) emits synthesized `StreamEvent::Result` with accumulated `TokenUsage` and never emits `EngineEvent::ProcessExited`.
    - Non-zero exit without prior `StreamEvent::Error` emits `StreamEvent::Error` containing `stderr` tail.
@@ -68,7 +68,7 @@ Technical reference for Frontal's multi-backend architecture (`Agy` via ACP JSON
 
 ### B. Contextual `/quota` (`UsageModal`)
 - Routed via `BackendRegistry` over an instantiated `UsageService` (`src/infra/usage/`) with UI-owned `RefCell` state fed by `mpsc::try_recv` (zero `Mutex` in `src/ui/**`).
-- **Agy (`BackendKind::Agy`):** Primary path executes `agy -p "/usage" --output-format json` (`src/infra/usage/cli.rs`, `12s` timeout), accepting any non-empty group list (`!groups.is_empty()`), with HTTP fallback (`src/infra/usage/fetch.rs`) that renders only groups actually returned by the API (no fabricated `100%` or static Argon buckets).
+- **Agy (`BackendKind::Agy`):** Executes `agy -p "/usage" --output-format json` (`src/infra/usage/cli.rs`, `12s` timeout), accepting any non-empty group list (`!groups.is_empty()`), without reading local OAuth token files or calling internal HTTP endpoints; returns `UsageState::Unavailable` on CLI error/timeout.
 - **OpenCode (`BackendKind::OpenCode`):** Displays local context/cache telemetry, fetches asynchronous OpenCode Go usage windows (`src/infra/usage/opencode_api.rs`), and provides the `Global Usage & Tool Stats` subpage (`src/infra/usage/stats.rs`, `src/ui/modal/usage/stats_render.rs`).
 - **Offline / Failure State:** Displays an explicit `UsageState::Unavailable` status message rather than synthetic `100%` quota values.
 
@@ -78,5 +78,5 @@ Technical reference for Frontal's multi-backend architecture (`Agy` via ACP JSON
 
 - **Persistence:** Consolidated turn blocks (`user`, `assistant`, `thought`, `tool`) are written atomically to SQLite WAL (`history.db`) via a dedicated worker (`src/infra/history/worker.rs`) with a per-tab `persisted_block_id` watermark and versioned schema migrations (`migrations.rs`, v2 `backend` column backfill).
 - **Live Snapshot Delivery:** The history worker publishes local SQLite sessions before scanning external databases (`conversation_summaries.db`, `opencode.db`), and `src/ui/mod.rs` subscribes to `history.subscribe()` to refresh open `/resume` modals live while preserving search query, selection, and pending delete state.
-- **Hydration (`hydrate_session_blocking`):** Resolves transcripts in three layers via centralized read-only SQLite helpers (`sqlite.rs`): (1) Agy JSONL transcript, (2) OpenCode `opencode.db` `session_message`, and (3) Frontal `history.db` `messages` fallback.
+- **Hydration (`hydrate_session_blocking`):** Resolves transcripts in three layers via centralized read-only SQLite helpers (`sqlite.rs`): (1) Agy JSONL transcript, (2) OpenCode `opencode.db` `session_message` + `session_part` (ordered by `ordinal`/`time_created` with inline `data.content` fallback for legacy sessions), and (3) Frontal `history.db` `messages` fallback.
 - **Titles & Deletion:** Monotonic `TitleSource` precedence preserves `/rename` custom titles across optimistic updates and worker reconciliation; `deleted_sessions` tombstones prevent deleted sessions from reappearing and trigger external cleanup via `BackendRegistry::should_delete_external_session`.

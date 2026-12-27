@@ -1,7 +1,7 @@
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::ui::cache::format::sanitize_terminal_line;
+use crate::ui::cache::format::{sanitize_terminal_line, wrap_text_utf8};
 use crate::ui::cache::LineExtractMeta;
 use crate::ui::theme::{
     ACCENT_HIGHLIGHT, ACCENT_PRIMARY, ACCENT_RUBY, BG_USER_CONTAINER, TEXT_MUTED, TEXT_PRIMARY,
@@ -42,64 +42,137 @@ fn tokenize_user_line(line: &str) -> Vec<(bool, String)> {
     tokens
 }
 
-fn push_wrapped_segment(
-    rows: &mut Vec<Vec<(bool, String)>>,
-    current_row: &mut Vec<(bool, String)>,
-    current_w: &mut usize,
-    is_marker: bool,
-    seg: &str,
+struct UserWrapState {
+    rows: Vec<Vec<(bool, String)>>,
+    current_row: Vec<(bool, String)>,
+    current_w: usize,
+    just_soft_wrapped: bool,
+    pushed_any: bool,
     max_w: usize,
-) {
-    let seg_w = seg.chars().count();
-    if is_marker && seg_w <= max_w {
-        if *current_w > 0 && *current_w + seg_w > max_w {
-            rows.push(std::mem::take(current_row));
-            *current_w = 0;
+}
+
+impl UserWrapState {
+    fn new(max_w: usize) -> Self {
+        Self {
+            rows: Vec::new(),
+            current_row: Vec::new(),
+            current_w: 0,
+            just_soft_wrapped: false,
+            pushed_any: false,
+            max_w,
         }
-        current_row.push((true, seg.to_string()));
-        *current_w += seg_w;
-        return;
     }
-    for ch in seg.chars() {
-        if *current_w + 1 > max_w && *current_w > 0 {
-            rows.push(std::mem::take(current_row));
-            *current_w = 0;
+
+    fn reset_line(&mut self) {
+        self.current_row.clear();
+        self.current_w = 0;
+        self.just_soft_wrapped = false;
+        self.pushed_any = false;
+    }
+
+    fn flush_row(&mut self) {
+        self.rows.push(std::mem::take(&mut self.current_row));
+        self.current_w = 0;
+        self.pushed_any = true;
+    }
+
+    fn push_piece(&mut self, is_marker: bool, text: &str) {
+        if !is_marker {
+            if let Some((false, buf)) = self.current_row.last_mut() {
+                buf.push_str(text);
+                return;
+            }
         }
-        match current_row.last_mut() {
-            Some((last_marker, buf)) if *last_marker == is_marker => buf.push(ch),
-            _ => current_row.push((is_marker, ch.to_string())),
+        self.current_row.push((is_marker, text.to_string()));
+    }
+
+    fn push_word_or_marker(&mut self, is_marker: bool, text: &str) {
+        self.just_soft_wrapped = false;
+        let tok_w = text.chars().count();
+        if self.current_w + tok_w <= self.max_w {
+            self.push_piece(is_marker, text);
+            self.current_w += tok_w;
+            return;
         }
-        *current_w += 1;
+        if self.current_w > 0 {
+            self.flush_row();
+        }
+        if tok_w <= self.max_w {
+            self.push_piece(is_marker, text);
+            self.current_w = tok_w;
+            return;
+        }
+        let mut chunk = String::new();
+        let mut chunk_w = 0usize;
+        for ch in text.chars() {
+            if chunk_w == self.max_w {
+                self.push_piece(is_marker, &chunk);
+                self.flush_row();
+                chunk.clear();
+                chunk_w = 0;
+            }
+            chunk.push(ch);
+            chunk_w += 1;
+        }
+        if !chunk.is_empty() {
+            self.push_piece(is_marker, &chunk);
+            self.current_w = chunk_w;
+        }
+    }
+
+    fn push_segment(&mut self, is_marker: bool, seg: &str) {
+        if is_marker {
+            self.push_word_or_marker(true, seg);
+            return;
+        }
+        let mut word = String::new();
+        for ch in seg.chars() {
+            if ch.is_whitespace() {
+                if !word.is_empty() {
+                    let w = std::mem::take(&mut word);
+                    self.push_word_or_marker(false, &w);
+                }
+                if self.just_soft_wrapped {
+                    continue;
+                }
+                if self.current_w < self.max_w {
+                    let mut buf = [0u8; 4];
+                    self.push_piece(false, ch.encode_utf8(&mut buf));
+                    self.current_w += 1;
+                } else if self.current_w > 0 {
+                    self.flush_row();
+                    self.just_soft_wrapped = true;
+                }
+            } else {
+                word.push(ch);
+            }
+        }
+        if !word.is_empty() {
+            self.push_word_or_marker(false, &word);
+        }
     }
 }
 
 fn wrap_user_body(body: &str, max_width: usize) -> Vec<Vec<(bool, String)>> {
-    let mut rows = Vec::new();
-    let max_w = max_width.max(1);
+    let mut state = UserWrapState::new(max_width.max(1));
     for raw_line in body.split('\n') {
         let clean = sanitize_terminal_line(raw_line);
         if clean.is_empty() {
-            rows.push(Vec::new());
+            state.rows.push(Vec::new());
             continue;
         }
-        let mut current_row = Vec::new();
-        let mut current_w = 0;
+        state.reset_line();
         for (is_marker, seg) in tokenize_user_line(&clean) {
-            push_wrapped_segment(
-                &mut rows,
-                &mut current_row,
-                &mut current_w,
-                is_marker,
-                &seg,
-                max_w,
-            );
+            state.push_segment(is_marker, &seg);
         }
-        rows.push(current_row);
+        if !state.current_row.is_empty() || !state.pushed_any {
+            state.flush_row();
+        }
     }
-    if rows.is_empty() {
-        rows.push(Vec::new());
+    if state.rows.is_empty() {
+        state.rows.push(Vec::new());
     }
-    rows
+    state.rows
 }
 
 fn split_user_attachment_footer(content: &str) -> (&str, Vec<&str>) {
@@ -240,4 +313,61 @@ pub(crate) fn format_user_block_lines(
         text: String::new(),
     });
     (result, meta)
+}
+
+pub(crate) fn format_terminal_banner_lines(
+    content: &str,
+    width: u16,
+    margin: &str,
+    margin_cols: usize,
+    is_error: bool,
+) -> (Vec<Line<'static>>, Vec<LineExtractMeta>) {
+    let (first_prefix, first_cols, prefix_style, text_style) = if is_error {
+        (
+            "● Error: ",
+            9usize,
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            Style::default().fg(Color::LightRed),
+        )
+    } else {
+        (
+            "● Info: ",
+            8usize,
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+            Style::default().fg(TEXT_PRIMARY),
+        )
+    };
+    let mut result = Vec::new();
+    let mut extract_meta = Vec::new();
+    let wrapped = wrap_text_utf8(
+        content,
+        (width as usize).saturating_sub(first_cols + margin_cols),
+    );
+    for (i, row) in wrapped.into_iter().enumerate() {
+        let text = row.trim_end().to_string();
+        let (prefix, extra_cols) = if i == 0 {
+            (first_prefix, first_cols)
+        } else {
+            ("│ ", 2)
+        };
+        let mut spans = Vec::with_capacity(3);
+        if !margin.is_empty() {
+            spans.push(Span::raw(margin.to_string()));
+        }
+        spans.push(Span::styled(prefix.to_string(), prefix_style));
+        spans.push(Span::styled(row, text_style));
+        result.push(Line::from(spans));
+        extract_meta.push(LineExtractMeta::Text {
+            prefix_cols: margin_cols + extra_cols,
+            text,
+        });
+    }
+    result.push(Line::from(""));
+    extract_meta.push(LineExtractMeta::Text {
+        prefix_cols: 0,
+        text: String::new(),
+    });
+    (result, extract_meta)
 }

@@ -13,9 +13,8 @@ use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
 
 use futures_util::StreamExt;
 
-use super::process::{
-    shutdown_isolated_child, spawn_piped_isolated, spawn_stderr_tail_task, ProcessGroupGuard,
-};
+use super::lifecycle::{shutdown_isolated_child, spawn_piped_isolated, spawn_stderr_tail_task};
+use crate::infra::process::ProcessGroupGuard;
 use crate::protocol::acp::{parse_acp_line, AcpIncoming};
 use crate::protocol::{PromptPayload, ProtocolError, SessionEnvelope, SessionId};
 use crate::transport::{EngineConfig, EngineError};
@@ -92,19 +91,19 @@ impl AcpEngine {
         }
 
         let cwd = resolve_cwd_string(config.cwd.as_deref());
-        let ctx = CoordinatorCtx::new(
-            session_id.clone(),
-            Arc::clone(&conversation_id),
-            config.clone(),
+        let ctx = CoordinatorCtx::new(coordinator::CoordinatorInit {
+            session_id: session_id.clone(),
+            conversation_id: Arc::clone(&conversation_id),
+            config: config.clone(),
             cwd,
-            Arc::clone(&child),
-            Arc::clone(&child_pid),
-            Arc::clone(&pgid_guard),
-            Arc::clone(&stderr_tail),
-            Arc::clone(&shutting_down),
+            child: Arc::clone(&child),
+            child_pid: Arc::clone(&child_pid),
+            pgid_guard: Arc::clone(&pgid_guard),
+            stderr_tail: Arc::clone(&stderr_tail),
+            shutting_down: Arc::clone(&shutting_down),
             stdin,
-            sender.clone(),
-        );
+            sender: sender.clone(),
+        });
 
         tokio::spawn(run_coordinator(ctx, cmd_rx, wire_rx));
 
@@ -172,7 +171,7 @@ impl AcpEngine {
         }
         let guard = self.pgid_guard.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref g) = *guard {
-            g.signal(libc::SIGINT);
+            g.interrupt();
             Ok(())
         } else {
             Err(EngineError::ProcessNotRunning)

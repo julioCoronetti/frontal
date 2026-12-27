@@ -11,7 +11,8 @@ use frontal::protocol::{
 };
 use frontal::transport::{build_opencode_payload_args, EngineConfig};
 
-use crate::common::{TempFileGuard, PGID_TEST_LOCK};
+use crate::common::mock_script::write_mock_bash;
+use crate::common::{TempDirGuard, TempFileGuard, PGID_TEST_LOCK};
 
 #[test]
 fn test_format_user_payload_agy_rejects_media_in_stream_json() {
@@ -86,24 +87,19 @@ fn test_build_opencode_payload_args_emits_repeatable_file_flags_and_fallback() {
 async fn test_opencode_engine_send_payload_passes_file_flags_to_mock_cli() {
     let _lock = PGID_TEST_LOCK.lock().await;
     let args_log = TempFileGuard::new("opencode_media_args", "txt", "");
+    let args_log_path = args_log.path().display().to_string().replace('\\', "/");
     let script = format!(
-        "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > {}\necho '{{\"type\":\"step_start\",\"sessionID\":\"ses_media\"}}'\necho '{{\"type\":\"text\",\"sessionID\":\"ses_media\",\"part\":{{\"text\":\"ok\"}}}}'\n",
-        args_log.path().display()
+        "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"{}\"\necho '{{\"type\":\"step_start\",\"sessionID\":\"ses_media\"}}'\necho '{{\"type\":\"text\",\"sessionID\":\"ses_media\",\"part\":{{\"text\":\"ok\"}}}}'\n",
+        args_log_path
     );
-    let mock = TempFileGuard::new("mock_opencode_media", "sh", &script);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(mock.path()).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(mock.path(), perms).unwrap();
-    }
+    let mock_dir = TempDirGuard::new("mock_opencode_media");
+    let mock_bin = write_mock_bash(mock_dir.path(), "mock_opencode_media", &script);
 
     let session_id = SessionId::new();
     let (tx, mut rx) = mpsc::channel(32);
     let mut config = EngineConfig::new_isolated();
     config.backend = BackendKind::OpenCode;
-    config.opencode_bin = mock.path().to_path_buf();
+    config.opencode_bin = mock_bin;
 
     let mut engine = OpenCodeEngine::new(session_id, config, tx);
     let _ = rx.recv().await;
@@ -128,7 +124,9 @@ async fn test_opencode_engine_send_payload_passes_file_flags_to_mock_cli() {
         }
     }
 
-    let captured = std::fs::read_to_string(args_log.path()).unwrap();
+    let captured = std::fs::read_to_string(args_log.path())
+        .unwrap()
+        .replace("\r\n", "\n");
     assert!(captured.contains("--file\n/tmp/mock_shot.png\n"));
     assert!(captured.contains("--\ninspect image"));
     let _ = engine.shutdown(Duration::from_millis(200)).await;

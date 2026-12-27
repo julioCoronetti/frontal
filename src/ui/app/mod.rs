@@ -1,4 +1,5 @@
 mod commands;
+mod compact;
 mod events;
 mod render;
 mod respawn;
@@ -60,6 +61,7 @@ pub enum AppAction {
         effort: Option<String>,
         mode: Option<String>,
     },
+    CompactSession,
 }
 
 pub struct App {
@@ -81,6 +83,9 @@ pub struct App {
     pub(crate) backend_models_discovered: std::collections::BTreeSet<crate::config::BackendKind>,
     pub(crate) model_discovery_retry_pending: bool,
     pub model_catalog: crate::model_catalog::ModelCatalog,
+    pub model_catalog_error: Option<String>,
+    pub(crate) model_catalog_retry_pending: bool,
+    pub(crate) model_catalog_in_flight: bool,
     pub user_config: crate::config::UserConfig,
     pub sidebar_visible: bool,
     pub viewport_bounds: (u16, u16, u16, u16),
@@ -109,7 +114,7 @@ impl App {
     ) -> Self {
         let history = crate::infra::history::default_history_path()
             .and_then(|path| PromptHistory::open(&path).ok())
-            .unwrap_or_else(|| PromptHistory::open_in_memory().unwrap());
+            .unwrap_or_else(PromptHistory::open_in_memory_or_empty);
 
         let search_worker = FileSearchWorker::new();
         if let Ok(cwd) = std::env::current_dir() {
@@ -123,16 +128,7 @@ impl App {
         let mut initial_tab = TabState::new(active_session.clone(), String::from("New session"));
         initial_tab.backend = backend;
         let cwd_path = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let cwd_display = if let Ok(home) = std::env::var("HOME") {
-            let home_path = std::path::PathBuf::from(&home);
-            if let Ok(rel) = cwd_path.strip_prefix(&home_path) {
-                format!("~/{}", rel.display())
-            } else {
-                cwd_path.display().to_string()
-            }
-        } else {
-            cwd_path.display().to_string()
-        };
+        let cwd_display = format_cwd_display(&cwd_path, crate::infra::paths::home_dir().as_deref());
         let backend_models = crate::config::BackendKind::ALL
             .iter()
             .copied()
@@ -162,6 +158,9 @@ impl App {
             backend_models_discovered: std::collections::BTreeSet::new(),
             model_discovery_retry_pending: false,
             model_catalog: crate::model_catalog::ModelCatalog::default(),
+            model_catalog_error: None,
+            model_catalog_retry_pending: false,
+            model_catalog_in_flight: false,
             user_config,
             sidebar_visible: true,
             viewport_bounds: (0, 0, 80, 20),
@@ -175,7 +174,7 @@ impl App {
     }
 
     pub fn new_isolated(session_manager: SessionManager, active_session: SessionId) -> Self {
-        let history = PromptHistory::open_in_memory().unwrap();
+        let history = PromptHistory::open_in_memory_or_empty();
         let search_worker = FileSearchWorker::new();
         let backend = session_manager
             .get_engine_config(&active_session)
@@ -213,6 +212,9 @@ impl App {
             backend_models_discovered: std::collections::BTreeSet::new(),
             model_discovery_retry_pending: false,
             model_catalog: crate::model_catalog::ModelCatalog::default(),
+            model_catalog_error: None,
+            model_catalog_retry_pending: false,
+            model_catalog_in_flight: false,
             user_config: crate::config::UserConfig::new_isolated(),
             sidebar_visible: true,
             viewport_bounds: (0, 0, 80, 20),
@@ -271,9 +273,19 @@ impl App {
     }
 
     pub fn active_model_spec(&self) -> crate::model_spec::ModelSpec {
-        let tab = self.active_tab();
+        self.model_spec_for_tab(self.active_tab_index)
+    }
+
+    pub fn model_spec_for_tab(&self, tab_idx: usize) -> crate::model_spec::ModelSpec {
+        let Some(tab) = self.tabs.get(tab_idx) else {
+            return crate::model_spec::ModelSpec::default();
+        };
         let served = tab.served_model.as_deref().unwrap_or("");
-        let active = self.active_model_name();
+        let active = self
+            .session_manager
+            .get_metadata(&tab.session_id)
+            .and_then(|meta| meta.model.clone())
+            .unwrap_or_else(|| self.user_config.model.clone());
         crate::model_spec::ModelSpec::resolve_with_catalog(
             &[served, active.as_str()],
             tab.context_window_hint,
@@ -283,8 +295,53 @@ impl App {
     }
 
     pub fn set_model_catalog(&mut self, catalog: crate::model_catalog::ModelCatalog) {
+        self.model_catalog_in_flight = false;
         self.model_catalog = catalog;
+        if !self.model_catalog.is_empty() {
+            self.model_catalog_error = None;
+        }
         self.dirty = true;
+    }
+
+    pub fn set_model_catalog_result(
+        &mut self,
+        result: Result<crate::model_catalog::ModelCatalog, String>,
+    ) {
+        self.model_catalog_in_flight = false;
+        match result {
+            Ok(catalog) if !catalog.is_empty() => {
+                self.model_catalog = catalog;
+                self.model_catalog_error = None;
+            }
+            Ok(_) => {}
+            Err(err) => {
+                self.model_catalog_error = Some(err.clone());
+                if self.active_model_spec().usable().is_none() {
+                    self.active_tab_mut().status_text = format!("Catalog unavailable: {err}");
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub fn request_model_catalog_retry_if_needed(&mut self) {
+        if !self.model_catalog.is_empty() || self.model_catalog_in_flight {
+            return;
+        }
+        if (0..self.tabs.len()).any(|idx| self.model_spec_for_tab(idx).usable().is_none()) {
+            self.model_catalog_retry_pending = true;
+        }
+    }
+
+    pub fn take_model_catalog_retry(&mut self) -> bool {
+        if !std::mem::take(&mut self.model_catalog_retry_pending) {
+            return false;
+        }
+        if !self.model_catalog.is_empty() || self.model_catalog_in_flight {
+            return false;
+        }
+        self.model_catalog_in_flight = true;
+        true
     }
 
     pub fn set_backend_models(
@@ -372,4 +429,41 @@ impl App {
             .and_then(|m| m.effort.clone())
             .unwrap_or_else(|| self.user_config.effort.clone())
     }
+}
+
+fn format_cwd_display(cwd_path: &std::path::Path, home_path: Option<&std::path::Path>) -> String {
+    let Some(home) = home_path else {
+        return cwd_path.display().to_string();
+    };
+    if let Ok(rel) = cwd_path.strip_prefix(home) {
+        let rendered = rel.to_string_lossy().replace('\\', "/");
+        return if rendered.is_empty() {
+            String::from("~")
+        } else {
+            format!("~/{}", rendered)
+        };
+    }
+    #[cfg(windows)]
+    {
+        let cwd_norm = cwd_path.to_string_lossy().replace('\\', "/");
+        let home_norm = home.to_string_lossy().replace('\\', "/");
+        let home_trimmed = home_norm.trim_end_matches('/');
+        if cwd_norm.len() >= home_trimmed.len()
+            && cwd_norm.as_bytes()[..home_trimmed.len()]
+                .eq_ignore_ascii_case(home_trimmed.as_bytes())
+        {
+            let rest = &cwd_norm[home_trimmed.len()..];
+            if rest.is_empty() {
+                return String::from("~");
+            }
+            if let Some(after_sep) = rest.strip_prefix('/') {
+                return if after_sep.is_empty() {
+                    String::from("~")
+                } else {
+                    format!("~/{}", after_sep)
+                };
+            }
+        }
+    }
+    cwd_path.display().to_string()
 }

@@ -4,7 +4,7 @@ description: Generates a compact repository, test-domain, and optional Project B
 ---
 
 ## Steps
-1. Capture the local workspace snapshot (version, git/wiki state, hook status, recent commits, `.rs` files `>= 420` lines, and dynamic test counts per domain):
+1. Capture the local workspace snapshot (version, git/wiki state, hook status, recent commits, `.rs` files `>= NEAR_CEILING` lines from `.agents/scripts/constants.sh`, and dynamic test counts per domain):
    `.agents/skills/frontal-context/scripts/bootstrap.sh`
 2. List all tracked `.rs` file line counts before targeting edits near the 500-line ceiling:
    `.agents/skills/frontal-context/scripts/bootstrap.sh --files`

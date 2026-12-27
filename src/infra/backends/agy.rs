@@ -1,21 +1,20 @@
 use std::collections::HashSet;
-use std::future::Future;
 use std::sync::mpsc::Sender as StdSender;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
 
-use super::{BackendAdapter, ExternalHydration, ExternalStoragePaths};
+use super::{
+    agent::{self, query_agent_conversation_title_with_source_at},
+    transcript::{self, load_transcript_blocks_and_usage},
+    BackendAdapter, ExternalHydration, ExternalStoragePaths,
+};
 use crate::core::backend::BackendKind;
+use crate::core::history::{SessionRecord, TelemetrySnapshot, TitleSource};
 use crate::core::model_catalog::ModelCatalog;
 use crate::core::protocol::{SessionEnvelope, SessionId};
 use crate::core::usage::{OpenCodeStats, StatsState, UsageState, UsageSummary};
-use crate::infra::engine::AcpEngine;
-use crate::infra::history::{
-    agent, load_transcript_blocks_and_usage, query_agent_conversation_title_with_source_at,
-    transcript, SessionRecord, TelemetrySnapshot, TitleSource,
-};
-use crate::infra::session::FrontalEngine;
+use crate::infra::engine::{AcpEngine, FrontalEngine};
 use crate::infra::transport::{EngineConfig, EngineError};
 use crate::infra::usage::UsageService;
 
@@ -39,30 +38,37 @@ impl BackendAdapter for AgyAdapter {
         EngineConfig::default_fallback_models()
     }
 
-    #[allow(clippy::manual_async_fn)]
-    fn fetch_models(
-        &self,
-        config: EngineConfig,
-    ) -> impl Future<Output = Vec<(String, String)>> + Send {
-        async move { EngineConfig::fetch_available_models(&config.agy_bin).await }
+    async fn fetch_models(&self, config: EngineConfig) -> Vec<(String, String)> {
+        EngineConfig::fetch_available_models(&config.agy_bin).await
     }
 
     fn load_model_catalog(&self) -> ModelCatalog {
         ModelCatalog::default()
     }
 
-    #[allow(clippy::manual_async_fn)]
-    fn spawn_engine(
+    async fn spawn_engine(
         &self,
         session_id: SessionId,
         config: EngineConfig,
         tx: mpsc::Sender<SessionEnvelope>,
-    ) -> impl Future<Output = Result<FrontalEngine, EngineError>> + Send {
-        async move {
-            Ok(FrontalEngine::Acp(Box::new(
-                AcpEngine::spawn(session_id, config, tx).await?,
-            )))
-        }
+    ) -> Result<FrontalEngine, EngineError> {
+        Ok(FrontalEngine::Acp(Box::new(
+            AcpEngine::spawn(session_id, config, tx).await?,
+        )))
+    }
+
+    async fn compact_session(
+        &self,
+        config: &EngineConfig,
+        conversation_id: &str,
+    ) -> Result<String, String> {
+        super::compact::run_agy_compact(
+            &config.agy_bin,
+            config.cwd.as_deref(),
+            conversation_id,
+            super::compact::DEFAULT_COMPACT_TIMEOUT,
+        )
+        .await
     }
 
     fn external_title(&self, conv_id: &str) -> Option<(String, TitleSource)> {
@@ -132,16 +138,28 @@ impl BackendAdapter for AgyAdapter {
     ) -> Option<TelemetrySnapshot> {
         match (local, fallback) {
             (Some(mut l), Some(f)) => {
-                if f.steps > l.steps {
+                let external_newer = f.turns > l.turns || (l.turns == 0 && f.steps > l.steps);
+                if external_newer {
+                    let same_model = match (&l.model, &f.model) {
+                        (Some(lm), Some(fm)) if !fm.trim().is_empty() => {
+                            lm.trim().eq_ignore_ascii_case(fm.trim())
+                        }
+                        _ => true,
+                    };
                     return Some(TelemetrySnapshot {
                         last: f.last,
                         accumulated: f.accumulated,
                         steps: f.steps,
                         turns: f.turns,
-                        duration_millis: l.duration_millis,
-                        context_window: l.context_window,
+                        duration_millis: f.duration_millis,
+                        context_window: same_model.then_some(l.context_window).flatten(),
                         model: f.model.or(l.model),
                     });
+                }
+                backfill_usage(&mut l.last, f.last);
+                backfill_usage(&mut l.accumulated, f.accumulated);
+                if l.duration_millis.is_none() {
+                    l.duration_millis = f.duration_millis;
                 }
                 if l.model
                     .as_deref()
@@ -234,5 +252,24 @@ impl BackendAdapter for AgyAdapter {
         tx: StdSender<(u64, StatsState)>,
     ) {
         let _ = tx.send((req_id, StatsState::Unavailable("Unsupported".to_string())));
+    }
+}
+
+fn backfill_usage(target: &mut crate::protocol::TokenUsage, fallback: crate::protocol::TokenUsage) {
+    if target.effective_total() == 0 && fallback.effective_total() > 0 {
+        *target = fallback;
+        return;
+    }
+    if target.input_tokens == 0 {
+        target.input_tokens = fallback.input_tokens;
+    }
+    if target.output_tokens == 0 {
+        target.output_tokens = fallback.output_tokens;
+    }
+    if target.thinking_tokens == 0 {
+        target.thinking_tokens = fallback.thinking_tokens;
+    }
+    if target.cache_read_tokens == 0 {
+        target.cache_read_tokens = fallback.cache_read_tokens;
     }
 }

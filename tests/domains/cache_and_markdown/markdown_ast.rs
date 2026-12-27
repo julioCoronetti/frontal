@@ -438,3 +438,49 @@ fn test_table_expanded_width_closed_grid_and_header_styling() {
     assert_eq!(id_span.style.fg, Some(ACCENT_HIGHLIGHT));
     assert!(id_span.style.add_modifier.contains(Modifier::BOLD));
 }
+
+#[test]
+fn test_live_stream_text_tool_text_invalidates_pre_tool_l2_and_avoids_double_blank() {
+    use frontal::protocol::StepState;
+    use frontal::ui::cache::TurnMeta;
+
+    let meta = TurnMeta {
+        mode: String::from("auto"),
+        model: String::from("gemini-4-neon"),
+        duration_seconds: Some(2.0),
+        output_tokens: Some(100),
+    };
+    let render_all = |c: &mut RenderCache| -> Vec<String> {
+        let total = c.ensure_visual_lines(80);
+        c.visible_slice(0, total)
+            .into_iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    };
+
+    let mut cache = RenderCache::new();
+    cache.append_streaming_delta(BlockKind::Assistant, "Intro\n```rust\nlet x = 1;");
+    assert!(render_all(&mut cache)
+        .iter()
+        .any(|l| l.contains("[streaming...]")));
+    cache.upsert_tool_call(Some(1), "read", StepState::Done, Some("a.rs"), Some("ok"));
+    cache.ensure_visual_lines(80);
+    cache.append_streaming_delta(BlockKind::Assistant, "Final answer");
+    cache.ensure_visual_lines(80);
+    cache.consolidate_active_turn_with_meta(None, Some(meta.clone()));
+    let consolidated = render_all(&mut cache);
+    assert!(!consolidated.iter().any(|l| l.contains("[streaming...]")));
+    assert!(cache.blocks()[0].markdown_ast.is_some());
+
+    let mut tool_end = RenderCache::new();
+    tool_end.append_streaming_delta(BlockKind::Assistant, "Checking files");
+    tool_end.ensure_visual_lines(80);
+    tool_end.upsert_tool_call(Some(2), "bash", StepState::Done, Some("ls"), Some("ok"));
+    tool_end.ensure_visual_lines(80);
+    tool_end.consolidate_active_turn_with_meta(None, Some(meta));
+    let lines2 = render_all(&mut tool_end);
+    assert!(tool_end.blocks()[0].markdown_ast.is_some());
+    assert!(!lines2
+        .windows(2)
+        .any(|w| w[0].trim().is_empty() && w[1].trim().is_empty()));
+}

@@ -6,6 +6,8 @@ Thumbs.db
 .venv/
 env/
 venv/
+__pycache__/
+*.py[cod]
 target/
 node_modules/
 dist/
@@ -19,5 +21,15 @@ build/
 .sessions.json*
 .test_sessions.json
 
-# Local wiki clone
+# Local wiki clone & CI scratch
 .wiki/
+.wiki-publish/
+pr.diff
+
+# Verification tool outputs
+mutants.out*/
+proptest-regressions/
+tests/fuzz/target/
+tests/fuzz/artifacts/
+tests/fuzz/corpus/
+tests/fuzz/Cargo.lock

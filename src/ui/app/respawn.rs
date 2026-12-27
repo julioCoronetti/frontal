@@ -87,10 +87,11 @@ impl App {
             _ => false,
         };
         let should_hydrate = is_different_conv || self.tabs[tab_idx].cache.is_empty();
-        let model_changed = model
-            .as_ref()
-            .map(|requested| prev_model.as_ref() != Some(requested))
-            .unwrap_or(false);
+        let model_changed = !is_different_conv
+            && model
+                .as_ref()
+                .map(|requested| prev_model.as_ref() != Some(requested))
+                .unwrap_or(false);
         let inherited_prev_model = (!is_different_conv && !backend_changed)
             .then_some(prev_model)
             .flatten()
@@ -185,6 +186,7 @@ impl App {
         if is_different_conv {
             self.tabs[tab_idx].queued_prompts.clear();
         }
+        self.request_model_catalog_retry_if_needed();
         self.tabs[tab_idx].pending_spawn_op = Some(token);
         let plan = RespawnPlan {
             token,
@@ -216,6 +218,7 @@ impl App {
             inherited_prev_effort,
             user_fallback_model,
             user_config_effort: self.user_config.effort.clone(),
+            pre_spawn_compact: None,
         };
         (plan, io_input)
     }
@@ -290,6 +293,19 @@ impl App {
                             all_warnings.join("; ")
                         )
                     };
+                    if let Some(compact_res) = outcome.compact_result {
+                        match compact_res {
+                            Ok(summary) => {
+                                self.tabs[tab_idx].cache.push_notice(&summary);
+                            }
+                            Err(compact_err) => {
+                                self.tabs[tab_idx].cache.push_error(&compact_err);
+                            }
+                        }
+                        self.tabs[tab_idx]
+                            .cache
+                            .push_error(&format!("Failed to respawn session: {}", err));
+                    }
                     self.dirty = true;
                     return Err(err);
                 }
@@ -357,17 +373,10 @@ impl App {
             plan.is_different_conv,
             plan.model_changed,
         );
+        self.request_model_catalog_retry_if_needed();
 
         self.sync_session_to_history(&new_id);
-        self.tabs[tab_idx].status_text = if all_warnings.is_empty() {
-            format!("Respawned session: {}", new_id)
-        } else {
-            format!(
-                "Respawned session: {} ({})",
-                new_id,
-                all_warnings.join("; ")
-            )
-        };
+        self.apply_compact_result(tab_idx, outcome.compact_result, &new_id, &all_warnings);
         self.dirty = true;
         Ok(Some(new_id))
     }
@@ -425,44 +434,44 @@ impl App {
                     .duration_millis
                     .map(|millis| millis as f64 / 1000.0);
                 if !model_changed {
-                    if let Some(window) = snapshot.context_window {
-                        self.tabs[tab_idx].context_window_hint = Some(window);
-                    }
-                    if let Some(model) = snapshot.model.filter(|model| !model.trim().is_empty()) {
-                        self.tabs[tab_idx].served_model = Some(model);
-                    }
-                }
-                let has_meta = self.tabs[tab_idx]
-                    .cache
-                    .blocks()
-                    .iter()
-                    .rev()
-                    .find(|block| matches!(block.kind, crate::ui::cache::BlockKind::Assistant))
-                    .map(|block| block.turn_meta.is_some())
-                    .unwrap_or(false);
-                if !has_meta && (snapshot.turns > 0 || snapshot.last.output_tokens > 0) {
-                    let tab_meta = self
-                        .session_manager
-                        .get_metadata(&self.tabs[tab_idx].session_id);
-                    let mode = tab_meta
-                        .and_then(|m| m.mode.clone())
-                        .unwrap_or_else(|| self.user_config.mode.clone());
-                    let model = fallback_model.unwrap_or_else(|| {
-                        tab_meta
-                            .and_then(|m| m.model.clone())
-                            .unwrap_or_else(|| self.user_config.model.clone())
+                    let resumed_model = snapshot
+                        .model
+                        .as_deref()
+                        .filter(|model| !model.trim().is_empty());
+                    let has_config_override = resumed_model.is_some_and(|model| {
+                        crate::model_spec::ModelSpec::resolve(
+                            &[model],
+                            None,
+                            &self.user_config.context_windows,
+                        )
+                        .context_window
+                        .is_some_and(|w| w.source == crate::model_spec::ContextWindowSource::Config)
                     });
-                    let meta = crate::ui::cache::TurnMeta {
-                        mode,
-                        model,
-                        duration_seconds: snapshot
-                            .duration_millis
-                            .map(|millis| millis as f64 / 1000.0),
-                        output_tokens: (snapshot.last.output_tokens > 0)
-                            .then_some(snapshot.last.output_tokens),
-                    };
-                    self.tabs[tab_idx].cache.set_last_assistant_turn_meta(meta);
+                    if !has_config_override {
+                        if let Some(window) = snapshot.context_window {
+                            self.tabs[tab_idx].context_window_hint = Some(window);
+                        }
+                    }
+                    if let Some(model) = resumed_model {
+                        self.tabs[tab_idx].served_model = Some(model.to_string());
+                    }
                 }
+                let tab_meta = self
+                    .session_manager
+                    .get_metadata(&self.tabs[tab_idx].session_id);
+                let mode = tab_meta
+                    .and_then(|m| m.mode.clone())
+                    .unwrap_or_else(|| self.user_config.mode.clone());
+                let default_model = tab_meta
+                    .and_then(|m| m.model.clone())
+                    .unwrap_or_else(|| self.user_config.model.clone());
+                crate::ui::history::backfill_last_assistant_turn_meta(
+                    &mut self.tabs[tab_idx].cache,
+                    &snapshot,
+                    fallback_model,
+                    &mode,
+                    &default_model,
+                );
             }
         } else if is_different_conv {
             self.tabs[tab_idx].cache.clear();

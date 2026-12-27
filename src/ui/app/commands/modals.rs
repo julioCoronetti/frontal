@@ -48,6 +48,14 @@ impl App {
                 Some(Some(AppAction::Interrupt))
             }
             ModalAction::SelectModelEffort { model, effort } => {
+                if self.active_tab().is_compacting() {
+                    self.modals.pop();
+                    let msg = "Session operation already in progress.";
+                    let tab = self.active_tab_mut();
+                    tab.cache.push_notice(msg);
+                    self.dirty = true;
+                    return Some(None);
+                }
                 let backend = match self.modals.top() {
                     Some(Modal::ModelEffort(modal)) => modal.backend,
                     _ => self.user_config.backend,
@@ -84,6 +92,12 @@ impl App {
                 mode,
             } => {
                 self.modals.pop();
+                if self.active_tab().is_compacting() {
+                    let msg = "Session operation already in progress.";
+                    self.active_tab_mut().cache.push_notice(msg);
+                    self.dirty = true;
+                    return Some(None);
+                }
                 if conversation_id.is_none() {
                     if let Some(ref m) = mode {
                         let tab = self.active_tab_mut();

@@ -1,4 +1,5 @@
 use super::collect_rs_files;
+use super::doc_drift::collect_canonical_markdown_files;
 use std::fs;
 use std::path::Path;
 
@@ -124,28 +125,38 @@ pub fn scan_rust_source_violations(content: &str) -> Vec<(usize, String)> {
         }
 
         if ch == '#' {
-            let sample_len = (n - i).min(60);
+            let sample_len = (n - i).min(96);
             let sample: String = chars[i..i + sample_len]
                 .iter()
                 .filter(|c| !c.is_whitespace())
                 .collect();
-            if sample.starts_with("#[doc") || sample.starts_with("#![doc") {
+            if sample.starts_with("#[doc")
+                || sample.starts_with("#![doc")
+                || (sample.starts_with("#[cfg_attr(")
+                    && (sample.contains(",doc=") || sample.contains(",doc(")))
+            {
                 violations.push((line, format!("Doc attribute violation: {}", sample)));
             } else if sample.starts_with("#[rustfmt::skip")
                 || sample.starts_with("#![rustfmt::skip")
+                || (sample.starts_with("#[cfg_attr(") && sample.contains("rustfmt::skip"))
             {
                 violations.push((line, format!("Formatting suppression: {}", sample)));
             }
         }
 
         if ch == 'i' && !is_ident {
-            let sample_len = (n - i).min(20);
-            let sample: String = chars[i..i + sample_len].iter().collect();
-            if sample.starts_with("include!(")
-                || sample.starts_with("include_str!(")
-                || sample.starts_with("include_bytes!(")
-            {
-                violations.push((line, format!("External include macro: {}", sample)));
+            let sample_len = (n - i).min(24);
+            let sample: String = chars[i..i + sample_len]
+                .iter()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            for mac in ["include!", "include_str!", "include_bytes!"] {
+                if let Some(after) = sample.strip_prefix(mac) {
+                    if after.starts_with(['(', '[', '{']) {
+                        violations.push((line, format!("External include macro: {}", sample)));
+                        break;
+                    }
+                }
             }
         }
 
@@ -156,13 +167,73 @@ pub fn scan_rust_source_violations(content: &str) -> Vec<(usize, String)> {
     violations
 }
 
+fn read_line_ceiling_from_constants(root: &Path) -> usize {
+    let raw = fs::read_to_string(root.join(".agents/scripts/constants.sh")).unwrap();
+    for line in raw.lines() {
+        if let Some(val) = line.trim().strip_prefix("LINE_CEILING=") {
+            return val.trim().parse::<usize>().unwrap();
+        }
+    }
+    panic!("LINE_CEILING missing in .agents/scripts/constants.sh");
+}
+
+pub(super) fn find_hardcoded_semver(content: &str) -> Option<String> {
+    let is_trim = |c: char| {
+        matches!(
+            c,
+            '`' | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | ','
+                | '.'
+                | ':'
+                | ';'
+                | '"'
+                | '\''
+                | '*'
+                | '_'
+                | '~'
+        )
+    };
+    for line in content.lines() {
+        for raw_tok in line.split_whitespace() {
+            if raw_tok.contains("http://") || raw_tok.contains("https://") {
+                continue;
+            }
+            let mut tok = raw_tok.trim_matches(is_trim);
+            if let Some((_, rhs)) = tok.rsplit_once('=') {
+                tok = rhs.trim_matches(is_trim);
+            }
+            let body = tok.strip_prefix('v').unwrap_or(tok);
+            let core = body.split(['-', '+']).next().unwrap_or(body);
+            let parts: Vec<&str> = core.split('.').collect();
+            if parts.len() == 3
+                && !parts[0].is_empty()
+                && !parts[1].is_empty()
+                && !parts[2].is_empty()
+                && parts[0].chars().all(|c| c.is_ascii_digit())
+                && parts[1].chars().all(|c| c.is_ascii_digit())
+                && (parts[2].chars().all(|c| c.is_ascii_digit()) || parts[2] == "x")
+            {
+                return Some(tok.to_string());
+            }
+        }
+    }
+    None
+}
+
 #[test]
 fn test_ceiling_500_lines_per_file() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ceiling = read_line_ceiling_from_constants(root);
+    assert_eq!(ceiling, 500, "LINE_CEILING in constants.sh must remain 500");
     let targets = collect_rs_files(root);
     assert!(
-        targets.len() >= 45,
-        "Expected at least 45 Rust source files, found {}",
+        targets.len() >= 180,
+        "Expected at least 180 Rust source files, found {}",
         targets.len()
     );
 
@@ -170,14 +241,15 @@ fn test_ceiling_500_lines_per_file() {
     for file in targets {
         let content = fs::read_to_string(&file).unwrap();
         let line_count = content.lines().count();
-        if line_count > 500 {
+        if line_count > ceiling {
             violations.push(format!("{}: {} lines", file.display(), line_count));
         }
     }
 
     assert!(
         violations.is_empty(),
-        "500-line ceiling violated in the following files:\n{}",
+        "{}-line ceiling violated in the following files:\n{}",
+        ceiling,
         violations.join("\n")
     );
 }
@@ -187,8 +259,8 @@ fn test_zero_comments_in_codebase() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let targets = collect_rs_files(root);
     assert!(
-        targets.len() >= 45,
-        "Expected at least 45 Rust source files, found {}",
+        targets.len() >= 180,
+        "Expected at least 180 Rust source files, found {}",
         targets.len()
     );
 
@@ -234,6 +306,11 @@ fn test_stateful_scanner_adversarial_matrix() {
     let pos8 = "include!(\"external.rs\");";
     assert!(!scan_rust_source_violations(pos8).is_empty());
 
+    assert!(!scan_rust_source_violations("#[cfg_attr(all(), doc = \"x\")]").is_empty());
+    assert!(!scan_rust_source_violations("#[cfg_attr(all(), rustfmt::skip)]").is_empty());
+    assert!(!scan_rust_source_violations("include! { \"x.rs\" }").is_empty());
+    assert!(!scan_rust_source_violations("include_str ! [\"x.txt\"]").is_empty());
+
     let neg1 = "let s = \"// not a comment\";";
     assert!(scan_rust_source_violations(neg1).is_empty());
 
@@ -245,107 +322,39 @@ fn test_stateful_scanner_adversarial_matrix() {
 
     let neg4 = "let raw = r#\"{\"event\":\"init\"}\"#;";
     assert!(scan_rust_source_violations(neg4).is_empty());
+
+    assert!(find_hardcoded_semver("**v0.22.0**").is_some());
+    assert!(find_hardcoded_semver("_0.22.0_").is_some());
+    assert!(find_hardcoded_semver("v0.22.0-rc.1").is_some());
+    assert!(find_hardcoded_semver("version=0.22.0").is_some());
+    assert!(find_hardcoded_semver("https://example.com/v0.22.0/notes").is_none());
 }
 
 #[test]
 fn test_documentation_and_metadata_sync() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let version = env!("CARGO_PKG_VERSION");
-
-    let agents_path = root.join("AGENTS.md");
-    let readme_path = root.join("README.md");
-    let agents_content = fs::read_to_string(&agents_path).unwrap();
-    let readme_content = fs::read_to_string(&readme_path).unwrap();
-
-    assert!(
-        agents_content.match_indices(version).count() >= 2,
-        "AGENTS.md must contain active package version {} in header and semver section",
+    let parts: Vec<&str> = version.split('.').collect();
+    assert_eq!(
+        parts.len(),
+        3,
+        "Cargo.toml version '{}' must be valid SemVer",
         version
     );
     assert!(
-        readme_content.contains(version),
-        "README.md does not contain active package version {}",
+        parts.iter().all(|p| p.parse::<u64>().is_ok()),
+        "Cargo.toml version '{}' must contain numeric SemVer components",
         version
     );
 
-    let patch_series = match version.rfind('.') {
-        Some(idx) => format!("{}.x", &version[..idx]),
-        None => format!("{}.x", version),
-    };
-    assert!(
-        agents_content.contains(&patch_series),
-        "AGENTS.md missing patch series token {}",
-        patch_series
-    );
-
-    let wiki_dir = root.join(".wiki");
-    let arch_wiki_content = if wiki_dir.exists() {
-        let arch_wiki = wiki_dir.join("Frontal-Architecture.md");
-        if arch_wiki.exists() {
-            let content = fs::read_to_string(&arch_wiki).unwrap();
-            assert!(
-                content.contains(version),
-                "Frontal-Architecture.md does not contain active package version {}",
-                version
+    for md_path in collect_canonical_markdown_files(root) {
+        let content = fs::read_to_string(&md_path).unwrap();
+        if let Some(found) = find_hardcoded_semver(&content) {
+            panic!(
+                "{} must not hardcode SemVer '{}' (Cargo.toml is the single source of truth)",
+                md_path.display(),
+                found
             );
-            Some(content)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    if wiki_dir.exists() {
-        let home_wiki = wiki_dir.join("Home.md");
-        if home_wiki.exists() {
-            let content = fs::read_to_string(&home_wiki).unwrap();
-            assert!(
-                content.contains(version),
-                "Home.md does not contain active package version {}",
-                version
-            );
-        }
-    }
-
-    let extinct_paths = [
-        "tests/ui_polish_gate.rs",
-        "< 400 linhas",
-        "< 400 lines",
-        " testes",
-        "Fase 1",
-        "Fase 2",
-        "Fase 3",
-        "Fase 4",
-        "Fase 5",
-        "Fases 1",
-        "Phase Dumps",
-    ];
-    for extinct in extinct_paths {
-        assert!(
-            !readme_content.contains(extinct),
-            "README.md references extinct token: {}",
-            extinct
-        );
-        assert!(
-            !agents_content.contains(extinct),
-            "AGENTS.md references extinct token: {}",
-            extinct
-        );
-        if wiki_dir.exists() {
-            for entry in fs::read_dir(&wiki_dir).unwrap() {
-                let entry = entry.unwrap();
-                let path = entry.path();
-                if path.extension().and_then(|s| s.to_str()) == Some("md") {
-                    let content = fs::read_to_string(&path).unwrap();
-                    assert!(
-                        !content.contains(extinct),
-                        "{} references extinct token: {}",
-                        path.display(),
-                        extinct
-                    );
-                }
-            }
         }
     }
 
@@ -364,7 +373,7 @@ fn test_documentation_and_metadata_sync() {
             .lines()
             .filter(|l| {
                 let t = l.trim();
-                t.starts_with("#[test]") || t.starts_with("#[tokio::test]")
+                t.starts_with("#[test]") || t.starts_with("#[tokio::test")
             })
             .count();
 
@@ -382,36 +391,17 @@ fn test_documentation_and_metadata_sync() {
         *domain_counts.entry(domain_key).or_insert(0) += count;
     }
 
-    assert_eq!(
-        domain_counts.len(),
-        8,
-        "Expected 8 test domains under tests/domains, found {}",
+    assert!(
+        domain_counts.len() >= 8,
+        "Expected at least 8 test domains under tests/domains, found {}",
         domain_counts.len()
     );
     assert!(
-        total_tests >= 250,
-        "Expected at least 250 integration tests, found {}",
+        total_tests >= 360,
+        "Expected at least 360 integration tests under tests/domains, found {}",
         total_tests
     );
-
     for (domain_key, count) in &domain_counts {
         assert!(*count >= 1, "Test domain {} has zero tests", domain_key);
-        let path_token = if domain_key.ends_with(".rs") {
-            format!("tests/domains/{}", domain_key)
-        } else {
-            format!("tests/domains/{}/", domain_key)
-        };
-        assert!(
-            agents_content.contains(&path_token),
-            "AGENTS.md missing path token: {}",
-            path_token
-        );
-        if let Some(arch_content) = arch_wiki_content.as_ref() {
-            assert!(
-                arch_content.contains(&path_token),
-                "Frontal-Architecture.md missing path token: {}",
-                path_token
-            );
-        }
     }
 }

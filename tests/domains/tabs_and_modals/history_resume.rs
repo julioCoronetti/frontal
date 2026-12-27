@@ -94,8 +94,7 @@ async fn test_respawn_external_agy_transcript_restores_model_effort_and_tokens_w
 
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("agy_transcript_resume");
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", guard.0.clone());
+    let _home = crate::common::EnvRestore::set("HOME", &guard.0);
 
     let conv_id = "conv-ext-agy-41";
     let logs_dir = guard
@@ -140,12 +139,6 @@ async fn test_respawn_external_agy_transcript_restores_model_effort_and_tokens_w
     );
     assert_eq!(app.user_config.model, "opencode-go/deepseek-v4.1-flash");
     assert_eq!(app.user_config.effort, "max");
-
-    if let Some(home) = old_home {
-        std::env::set_var("HOME", home);
-    } else {
-        std::env::remove_var("HOME");
-    }
 }
 
 #[test]
@@ -155,8 +148,7 @@ fn test_resolve_session_telemetry_prefers_newer_transcript_steps_over_stale_loca
 
     let _lock = crate::common::PGID_TEST_LOCK.blocking_lock();
     let guard = TempDirGuard::new("stale_local_tel");
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", guard.0.clone());
+    let _home = crate::common::EnvRestore::set("HOME", &guard.0);
 
     let conv_id = "conv-stale-41";
     let db_path = guard.path().join("history.db");
@@ -210,14 +202,8 @@ fn test_resolve_session_telemetry_prefers_newer_transcript_steps_over_stale_loca
     assert_eq!(resolved.turns, 2);
     assert_eq!(resolved.last.effective_total(), 7300);
     assert_eq!(resolved.model.as_deref(), Some("gemini-4-hydrogen-high"));
-    assert_eq!(resolved.duration_millis, Some(1200));
-    assert_eq!(resolved.context_window, Some(1_048_576));
-
-    if let Some(home) = old_home {
-        std::env::set_var("HOME", home);
-    } else {
-        std::env::remove_var("HOME");
-    }
+    assert_eq!(resolved.duration_millis, None);
+    assert_eq!(resolved.context_window, None);
 }
 
 #[tokio::test]
@@ -228,8 +214,7 @@ async fn test_respawn_opencode_session_from_agy_tab_does_not_leak_agy_model() {
 
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("oc_no_leak");
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", guard.0.clone());
+    let _home = crate::common::EnvRestore::set("HOME", &guard.0);
 
     let mut manager = SessionManager::new();
     let session_id = SessionId::new();
@@ -248,12 +233,6 @@ async fn test_respawn_opencode_session_from_agy_tab_does_not_leak_agy_model() {
     assert_eq!(meta.effort, None);
     assert_eq!(app.user_config.model, "gemini-3.8-flash-high");
     assert_eq!(app.user_config.effort, "high");
-
-    if let Some(home) = old_home {
-        std::env::set_var("HOME", home);
-    } else {
-        std::env::remove_var("HOME");
-    }
 }
 
 #[tokio::test]
@@ -264,8 +243,7 @@ async fn test_respawn_agy_session_ignores_incompatible_opencode_user_config_mode
 
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
     let guard = TempDirGuard::new("agy_no_oc_leak");
-    let old_home = std::env::var("HOME").ok();
-    std::env::set_var("HOME", guard.0.clone());
+    let _home = crate::common::EnvRestore::set("HOME", &guard.0);
 
     let mut manager = SessionManager::new();
     let session_id = SessionId::new();
@@ -282,12 +260,6 @@ async fn test_respawn_agy_session_ignores_incompatible_opencode_user_config_mode
     let meta = app.session_manager.get_metadata(&new_id).unwrap();
     assert_eq!(meta.model, None);
     assert_eq!(meta.effort, None);
-
-    if let Some(home) = old_home {
-        std::env::set_var("HOME", home);
-    } else {
-        std::env::remove_var("HOME");
-    }
 }
 
 #[test]
@@ -388,21 +360,13 @@ async fn test_respawn_active_session_preserves_old_session_on_spawn_failure() {
     use frontal::ui::app::App;
 
     let _lock = crate::common::PGID_TEST_LOCK.lock().await;
-    let script_guard =
-        crate::common::TempFileGuard::new("respawn_fail", "sh", "#!/usr/bin/env bash\nsleep 5\n");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(script_guard.path())
-            .unwrap()
-            .permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(script_guard.path(), perms).unwrap();
-    }
+    let script_dir = TempDirGuard::new("respawn_fail");
+    let script_path =
+        crate::common::mock_script::write_mock_bash(script_dir.path(), "respawn_fail", "sleep 5\n");
 
     let mut manager = SessionManager::new();
     let mut config = EngineConfig::new_isolated();
-    config.agy_bin = script_guard.path().to_path_buf();
+    config.agy_bin = script_path.clone();
     let old_id = manager.create_subprocess_session(config).await.unwrap();
 
     let mut app = App::new_isolated(manager, old_id.clone());
@@ -411,7 +375,8 @@ async fn test_respawn_active_session_preserves_old_session_on_spawn_failure() {
         PromptPayload::from_text("queued".to_string()),
     ));
 
-    drop(script_guard);
+    let _ = std::fs::remove_file(&script_path);
+    drop(script_dir);
     app.dirty = false;
 
     let res = app

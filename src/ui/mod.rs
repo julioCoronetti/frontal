@@ -1,5 +1,6 @@
 pub mod app;
 pub mod autocomplete;
+mod bg_events;
 pub mod cache;
 pub mod commands_registry;
 pub mod editor;
@@ -23,6 +24,7 @@ use tokio::time::{interval, MissedTickBehavior};
 
 use crate::infra::backends::BackendRegistry;
 use crate::ui::app::{App, AppAction};
+use crate::ui::bg_events::{discard_bg_event, send_bg_or_discard, BgEvent};
 use crate::ui::terminal::TerminalGuard;
 
 pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
@@ -39,14 +41,8 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
     BackendRegistry::spawn_model_discovery(engine_config, backend_models_tx.clone());
 
     let (catalog_tx, mut catalog_rx) = tokio::sync::mpsc::channel(1);
-    tokio::spawn(async move {
-        let catalog = tokio::task::spawn_blocking(
-            crate::infra::backends::BackendRegistry::load_combined_model_catalog,
-        )
-        .await
-        .unwrap_or_default();
-        let _ = catalog_tx.send(catalog).await;
-    });
+    app.model_catalog_in_flight = true;
+    BackendRegistry::spawn_model_catalog_load(catalog_tx.clone());
 
     let (paste_tx, mut paste_rx) = tokio::sync::mpsc::channel(8);
     let (bg_tx, mut bg_rx) = tokio::sync::mpsc::channel::<BgEvent>(16);
@@ -56,19 +52,16 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
     let mut applied_osc52_seq: u64 = 0;
     let mut pending_osc52: Option<(u64, String)> = None;
 
-    let mut run_result: Result<(), Box<dyn std::error::Error>> = guard
-        .terminal_mut()
-        .draw(|f| app.render(f))
-        .map(|_| ())
-        .map_err(Into::into);
+    let mut run_result: Result<(), Box<dyn std::error::Error>> =
+        guard.draw_frame(|f| app.render(f)).map_err(Into::into);
 
     while run_result.is_ok() && !app.should_quit {
         tokio::select! {
             Some((backend, models)) = backend_models_rx.recv() => {
                 app.set_backend_models(backend, models);
             }
-            Some(catalog) = catalog_rx.recv() => {
-                app.set_model_catalog(catalog);
+            Some(catalog_res) = catalog_rx.recv() => {
+                app.set_model_catalog_result(catalog_res);
             }
             Some((token, paste_res)) = paste_rx.recv() => {
                 app.apply_paste_outcome(token, paste_res);
@@ -76,6 +69,9 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
             Some(bg_event) = bg_rx.recv() => {
                 while bg_tasks.try_join_next().is_some() {}
                 handle_bg_event(&mut app, bg_event);
+                if app.take_model_catalog_retry() {
+                    BackendRegistry::spawn_model_catalog_load(catalog_tx.clone());
+                }
             }
             Ok(()) = osc52_rx.changed() => {
                 sync_osc52_watch(&mut osc52_rx, &mut applied_osc52_seq, &mut pending_osc52, &app.clipboard);
@@ -248,6 +244,23 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                                     .await;
                                 });
                             }
+                            AppAction::CompactSession => {
+                                if let Some((plan, io_input)) = app.prepare_compact() {
+                                    let tx = bg_tx.clone();
+                                    bg_tasks.spawn(async move {
+                                        let outcome = Box::new(app::run_respawn_io(io_input).await);
+                                        send_bg_or_discard(
+                                            &tx,
+                                            BgEvent::RespawnFinished {
+                                                plan: Box::new(plan),
+                                                outcome,
+                                                follow_up_prompt: None,
+                                            },
+                                        )
+                                        .await;
+                                    });
+                                }
+                            }
                             AppAction::Quit => {
                                 break;
                             }
@@ -260,12 +273,18 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                         let tx = backend_models_tx.clone();
                         BackendRegistry::spawn_model_discovery_for(&retry, cfg, tx);
                     }
+                    if app.take_model_catalog_retry() {
+                        BackendRegistry::spawn_model_catalog_load(catalog_tx.clone());
+                    }
                 }
             }
             maybe_envelope = app.session_manager.recv() => {
                 if let Some(envelope) = maybe_envelope {
                     app.handle_engine_envelope(envelope);
                     app.flush_pending_engine_prompts();
+                    if app.take_model_catalog_retry() {
+                        BackendRegistry::spawn_model_catalog_load(catalog_tx.clone());
+                    }
                 }
             }
             _ = ticker.tick() => {
@@ -275,9 +294,12 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                 if timers_expired || titles_updated {
                     app.dirty = true;
                 }
-                let spinner_active = app.active_tab().is_waiting_for_response()
+                let spinner_active = app.active_tab().is_turn_active()
+                    || app.active_tab().is_compacting()
                     || app.tabs.iter().any(|t| {
-                        t.is_waiting_for_response() || t.cache.has_unconsolidated_blocks()
+                        t.is_turn_active()
+                            || t.is_compacting()
+                            || t.cache.has_unconsolidated_blocks()
                     });
                 if (spinner_active && app.spinner_tick.is_multiple_of(4))
                     || app.modals.is_top_loading()
@@ -285,7 +307,7 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                     app.dirty = true;
                 }
                 if app.dirty {
-                    if let Err(err) = guard.terminal_mut().draw(|f| app.render(f)) {
+                    if let Err(err) = guard.draw_frame(|f| app.render(f)) {
                         run_result = Err(err.into());
                         break;
                     }
@@ -344,33 +366,6 @@ async fn drain_bg_tasks(bg_tasks: &mut tokio::task::JoinSet<()>, wait: Duration)
         bg_tasks.abort_all();
         while bg_tasks.join_next().await.is_some() {}
     }
-}
-
-enum BgEvent {
-    NewTabSpawned {
-        res: Result<
-            (
-                crate::protocol::SessionId,
-                crate::infra::session::SessionHandle,
-            ),
-            crate::transport::EngineError,
-        >,
-    },
-    TabResetSpawned {
-        pending: Box<app::PendingTabReset>,
-        res: Result<
-            (
-                crate::protocol::SessionId,
-                crate::infra::session::SessionHandle,
-            ),
-            crate::transport::EngineError,
-        >,
-    },
-    RespawnFinished {
-        plan: Box<app::RespawnPlan>,
-        outcome: Box<app::RespawnIoResult>,
-        follow_up_prompt: Option<crate::protocol::PromptPayload>,
-    },
 }
 
 fn handle_bg_event(app: &mut App, event: BgEvent) {
@@ -451,33 +446,6 @@ fn take_pending_osc52_bytes(
     let (seq, text) = pending.take()?;
     (seq >= clipboard.last_applied_seq())
         .then(|| clipboard::SystemClipboard::format_osc52(&text).into_bytes())
-}
-
-async fn send_bg_or_discard(tx: &tokio::sync::mpsc::Sender<BgEvent>, event: BgEvent) {
-    if let Err(err) = tx.send(event).await {
-        discard_bg_event(err.0).await;
-    }
-}
-
-async fn discard_bg_event(event: BgEvent) {
-    let maybe_handle = match event {
-        BgEvent::NewTabSpawned { res: Ok((_, h)) } => Some(h),
-        BgEvent::TabResetSpawned {
-            res: Ok((_, h)), ..
-        } => Some(h),
-        BgEvent::RespawnFinished { outcome, .. } => match outcome.spawned {
-            Some(Ok((_, h))) => Some(h),
-            _ => None,
-        },
-        _ => None,
-    };
-    if let Some(handle) = maybe_handle {
-        let _ = crate::infra::session::SessionManager::shutdown_handle(
-            handle,
-            Duration::from_millis(500),
-        )
-        .await;
-    }
 }
 
 fn resolve_clipboard_paste(

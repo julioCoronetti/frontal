@@ -112,6 +112,17 @@ pub const COMMANDS: &[CommandDef] = &[
         allows_args: false,
     },
     CommandDef {
+        id: "compact_session",
+        slash: Some("/compact"),
+        alias: None,
+        title: "Compact Conversation Context",
+        description: "Compact active conversation context",
+        shortcut: "/compact",
+        in_palette: true,
+        autocomplete_order: Some(8),
+        allows_args: false,
+    },
+    CommandDef {
         id: "quit",
         slash: Some("/quit"),
         alias: Some("/exit"),
@@ -119,7 +130,7 @@ pub const COMMANDS: &[CommandDef] = &[
         description: "Quit Frontal",
         shortcut: "Ctrl+Q",
         in_palette: true,
-        autocomplete_order: Some(8),
+        autocomplete_order: Some(9),
         allows_args: false,
     },
     CommandDef {

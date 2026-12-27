@@ -1,15 +1,11 @@
-use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
 
 use rusqlite::{params, Connection};
 
-use super::{
-    messages, sqlite, telemetry, transcript, StoredMessage, TelemetrySnapshot, TitleSource,
-    TranscriptBlock,
-};
+use super::{messages, telemetry, StoredMessage, TelemetrySnapshot, TitleSource, TranscriptBlock};
 use crate::core::backend::BackendKind;
 use crate::infra::backends::BackendRegistry;
+use crate::infra::sqlite;
 
 pub struct HydrationData {
     pub blocks: Vec<TranscriptBlock>,
@@ -63,18 +59,6 @@ pub fn conversation_title(conv_id: &str, db_path: Option<&Path>) -> Option<Strin
     })
 }
 
-pub fn load_transcript_blocks_and_usage(
-    conv_id: &str,
-) -> (Vec<TranscriptBlock>, Option<TelemetrySnapshot>) {
-    let Some(path) = super::transcript_path_for_conversation(conv_id) else {
-        return (Vec::new(), None);
-    };
-    let Ok(file) = File::open(&path) else {
-        return (Vec::new(), None);
-    };
-    transcript::parse_transcript_all(BufReader::new(file))
-}
-
 pub fn load_hydration_data(conv_id: &str, db_path: Option<&Path>) -> HydrationData {
     let conn = db_path.and_then(sqlite::open_readonly);
     load_hydration_data_with_conn(conn.as_ref(), conv_id)
@@ -87,17 +71,13 @@ pub(super) fn load_hydration_data_with_conn(
     let backend = resolve_backend_from_conn(conn, conv_id);
     let ext = BackendRegistry::load_external_hydration(backend, conv_id, true);
 
+    let local_messages = conn
+        .and_then(|c| messages::conversation_messages_from_conn(c, conv_id).ok())
+        .unwrap_or_default();
     let stored_messages = if ext.blocks.is_empty() {
-        let local_messages = conn
-            .and_then(|c| messages::conversation_messages_from_conn(c, conv_id).ok())
-            .unwrap_or_default();
-        if ext.messages.len() > local_messages.len() {
-            ext.messages
-        } else {
-            local_messages
-        }
+        select_stored_messages(ext.messages, local_messages)
     } else {
-        Vec::new()
+        local_messages
     };
 
     let is_custom_title = conn
@@ -151,5 +131,44 @@ pub(super) fn load_hydration_data_with_conn(
         title_source,
         effort: ext.effort,
         telemetry,
+    }
+}
+
+fn completeness_tier(messages: &[StoredMessage]) -> u8 {
+    if messages.is_empty() {
+        return 0;
+    }
+    let mut tier = 1;
+    for msg in messages {
+        match msg.role.as_str() {
+            "assistant" if !msg.content.trim().is_empty() => return 3,
+            "thought" | "tool" => tier = 2,
+            _ => {}
+        }
+    }
+    tier
+}
+
+fn substantive_count(messages: &[StoredMessage]) -> usize {
+    messages
+        .iter()
+        .filter(|msg| !(msg.role == "assistant" && msg.content.trim().is_empty()))
+        .count()
+}
+
+fn select_stored_messages(
+    ext_messages: Vec<StoredMessage>,
+    local_messages: Vec<StoredMessage>,
+) -> Vec<StoredMessage> {
+    let ext_tier = completeness_tier(&ext_messages);
+    let local_tier = completeness_tier(&local_messages);
+    if ext_tier > local_tier {
+        ext_messages
+    } else if local_tier > ext_tier {
+        local_messages
+    } else if substantive_count(&ext_messages) > substantive_count(&local_messages) {
+        ext_messages
+    } else {
+        local_messages
     }
 }

@@ -10,6 +10,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -19,33 +22,116 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Agent Hooks, Workflow & Script Syntax Check
         run: |
-          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh
-          python3 -c '
-          import json, sys
+          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh .githooks/*
+          python3 -B -c '
+          import json
           json.load(open(".agents/hooks.json", encoding="utf-8"))
+          json.load(open(".agents/feature_map.json", encoding="utf-8"))
+          st = ".agents/hooks/_state.py"
+          with open(st, encoding="utf-8") as f:
+              compile(f.read(), st, "exec")
           wf = ".agents/skills/frontal-quality-gate/scripts/audit_workflow.py"
           with open(wf, encoding="utf-8") as f:
               compile("async def _wf():\n" + "".join("    " + l for l in f), wf, "exec")
           '
 
-      - name: Validate HEAD Commit Contract
-        if: github.event_name == 'push'
+      - name: Validate Commit Contract
         run: |
-          if [[ "$(git cat-file -p HEAD | grep -c '^parent ')" -le 1 ]]; then
-            msg=$(git log -1 --pretty=format:"%B")
+          source .agents/scripts/constants.sh
+          validate_sha() {
+            local sha="$1"
+            local msg header tmp_file
+            msg=$(git log -1 --pretty=format:"%B" "$sha" | tr -d '\r')
             header=$(printf '%s\n' "$msg" | head -n 1)
-            if ! [[ "$header" =~ ^(feat|fix|refactor|test|docs|chore|perf)(\([a-z0-9_/-]+\))?:\ .{1,72}$ ]]; then
-              echo "Error: Commit header must follow Conventional Commits (<type>(<scope>): <summary>, max 72 chars)." >&2
+            if ! [[ "$header" =~ $COMMIT_HEADER_REGEX ]]; then
+              echo "Error: Commit $sha header must follow Conventional Commits (<type>(<scope>): <summary>, max 72 chars)." >&2
               echo "Header: '$header'" >&2
               exit 1
             fi
             if printf '%s\n' "$msg" | grep -qE "^(Refs|Card-Status): "; then
-              .agents/skills/frontal-card-lifecycle/scripts/card_lifecycle.sh validate-commit --head
+              tmp_file="$(mktemp)"
+              printf '%s\n' "$msg" > "$tmp_file"
+              .agents/skills/frontal-card-lifecycle/scripts/card_lifecycle.sh validate-commit "$tmp_file"
+              rm -f "$tmp_file"
             fi
+          }
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            while IFS= read -r sha; do
+              [[ -z "$sha" ]] && continue
+              validate_sha "$sha"
+            done < <(git rev-list --no-merges "origin/${{ github.base_ref }}..HEAD")
+          elif [[ "$(git cat-file -p HEAD | grep -c '^parent ')" -le 1 ]]; then
+            validate_sha HEAD
           fi
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Cache Quint Evaluator
+        uses: actions/cache@v4
+        with:
+          path: ~/.quint
+          key: quint-evaluator-${{ runner.os }}-0.35.0-v1
+
+      - name: Install Quint
+        run: npm install -g @informalsystems/quint@0.35.0
+
+      - name: Cache Cargo Build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify Generated Metadata & Locked Dependency Graph
+        run: |
+          .agents/scripts/sync_generated.sh --check
+          cargo check --locked --all-targets --quiet
+
+      - name: Verify Markdown Links & Anchors
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8
+        with:
+          args: --offline --include-fragments --no-progress *.md docs .agents/docs .agents/skills
+
+      - name: Canonical Quality Gate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ATOMIC_OVERRIDE=1 .agents/skills/frontal-quality-gate/scripts/quality_gate.sh --full
+
+  verify-windows:
+    name: Windows Verification Pipeline
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify Scripts, Hooks, JSON & Wiki Invariants
+        shell: bash
+        run: |
+          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh .githooks/*
+          PYTHON_BIN="${PYTHON_BIN:-python3}"
+          if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
+            PYTHON_BIN="python"
+          fi
+          "$PYTHON_BIN" -B -c '
+          import json
+          json.load(open(".agents/hooks.json", encoding="utf-8"))
+          json.load(open(".agents/feature_map.json", encoding="utf-8"))
+          st = ".agents/hooks/_state.py"
+          with open(st, encoding="utf-8") as f:
+              compile(f.read(), st, "exec")
+          wf = ".agents/skills/frontal-quality-gate/scripts/audit_workflow.py"
+          with open(wf, encoding="utf-8") as f:
+              compile("async def _wf():\n" + "".join("    " + l for l in f), wf, "exec")
+          '
+          .agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh check-invariants
 
       - name: Install Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -54,6 +140,94 @@ jobs:
 
       - name: Cache Cargo Build
         uses: Swatinem/rust-cache@v2
+        with:
+          key: windows
 
-      - name: Canonical Quality Gate
-        run: ATOMIC_OVERRIDE=1 .agents/skills/frontal-quality-gate/scripts/quality_gate.sh --full
+      - name: Format Check
+        run: cargo fmt --check
+
+      - name: Verify Generated Metadata
+        shell: bash
+        run: .agents/scripts/sync_generated.sh --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test Suite
+        run: cargo test --locked --quiet -- --test-threads=2
+
+  kani:
+    name: Kani Formal Proofs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo & Kani
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: kani-0.69.0
+
+      - name: Cache Kani Setup
+        uses: actions/cache@v4
+        with:
+          path: ~/.kani
+          key: kani-setup-${{ runner.os }}-0.69.0-v1
+
+      - name: Install Kani Verifier
+        run: |
+          if ! command -v cargo-kani >/dev/null 2>&1; then
+            cargo install --locked kani-verifier --version 0.69.0
+          fi
+          if [ ! -d "$HOME/.kani" ]; then
+            cargo kani setup
+          fi
+
+      - name: Run Kani Proofs
+        run: cargo kani
+
+  fuzz:
+    name: Fuzz Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check Fuzz Diff Scope
+        id: fuzz-diff
+        run: |
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "has_fuzz=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- src/core/ src/infra/transport/ src/ui/markdown/ tests/fuzz/ Cargo.toml Cargo.lock)" ]]; then
+            echo "has_fuzz=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_fuzz=false" >> "$GITHUB_OUTPUT"
+            echo "No fuzzed surfaces changed in PR diff; skipping fuzz smoke."
+          fi
+
+      - name: Install Rust Nightly Toolchain
+        if: steps.fuzz-diff.outputs.has_fuzz == 'true'
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Install cargo-fuzz
+        if: steps.fuzz-diff.outputs.has_fuzz == 'true'
+        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
+        with:
+          tool: cargo-fuzz@0.13.2
+
+      - name: Cache Fuzz Build
+        if: steps.fuzz-diff.outputs.has_fuzz == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tests/fuzz
+          key: fuzz-smoke-dev
+
+      - name: Run Fuzz Smoke Targets (20s each)
+        if: steps.fuzz-diff.outputs.has_fuzz == 'true'
+        run: |
+          for target in fuzz_acp_parser fuzz_opencode_parser fuzz_agy_parser fuzz_markdown_cache; do
+            cargo +nightly fuzz run --dev --target x86_64-unknown-linux-gnu --fuzz-dir tests/fuzz "$target" -- -max_total_time=20
+          done

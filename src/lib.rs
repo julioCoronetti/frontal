@@ -1,6 +1,8 @@
 pub mod cli;
 pub mod core;
 pub mod infra;
+#[cfg(kani)]
+mod kani_proofs;
 pub mod ui;
 
 pub use crate::core::backend;

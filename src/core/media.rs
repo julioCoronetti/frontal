@@ -49,15 +49,28 @@ pub fn extract_pasted_image_path(raw: &str) -> Option<(PathBuf, &'static str)> {
     } else {
         trimmed
     };
-    let normalized = if unquoted.starts_with("file://") {
-        media_uri_to_path(unquoted)
-    } else {
-        unescape_shell_path(unquoted)
-    };
-    let path = PathBuf::from(normalized);
-    let mime = image_mime_for_path(&path)?;
-    if path.is_file() {
-        Some((path, mime))
+    if unquoted
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
+    {
+        let path = PathBuf::from(media_uri_to_path(unquoted));
+        let mime = image_mime_for_path(&path)?;
+        return if path.is_file() {
+            Some((path, mime))
+        } else {
+            None
+        };
+    }
+    let literal = PathBuf::from(unquoted);
+    if let Some(mime) = image_mime_for_path(&literal) {
+        if literal.is_file() {
+            return Some((literal, mime));
+        }
+    }
+    let unescaped = PathBuf::from(unescape_shell_path(unquoted));
+    let mime = image_mime_for_path(&unescaped)?;
+    if unescaped.is_file() {
+        Some((unescaped, mime))
     } else {
         None
     }
