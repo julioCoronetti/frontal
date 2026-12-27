@@ -18,7 +18,7 @@ pub use image_codec::{
 pub use media_cache::{
     enforce_media_cache_quota, sha256, sha256_hex, MEDIA_CACHE_MAX_BYTES, MEDIA_CACHE_MAX_FILES,
 };
-pub use platform::windows_path_to_wsl;
+pub use platform::{windows_path_to_wsl, WINDOWS_FILE_DROP_PS_SCRIPT, WSL_POWERSHELL_MEDIA_SCRIPT};
 
 static TMP_MEDIA_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -332,8 +332,5 @@ pub fn read_system_clipboard_media_or_text(
     let dir = cache_dir
         .or_else(default_media_cache_dir)
         .ok_or_else(|| "unable to resolve media cache directory".to_string())?;
-    if let Some(saved) = platform::read_system_clipboard_image(&dir)? {
-        return Ok((Some(saved), None));
-    }
-    Ok((None, platform::read_system_clipboard_text()))
+    platform::read_system_clipboard_media_or_text_in(&dir)
 }

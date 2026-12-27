@@ -53,43 +53,65 @@ pub(crate) fn backfill_last_assistant_turn_meta(
     default_mode: &str,
     default_model: &str,
 ) {
-    let existing = cache
-        .blocks()
+    let blocks = cache.blocks();
+    let last_turn_start = blocks
         .iter()
-        .rev()
-        .find(|block| matches!(block.kind, crate::ui::cache::BlockKind::Assistant))
-        .and_then(|block| block.turn_meta.clone());
+        .rposition(|block| matches!(block.kind, crate::ui::cache::BlockKind::User))
+        .map(|idx| idx + 1)
+        .unwrap_or(0);
+    let last_turn_blocks = &blocks[last_turn_start..];
+    let last_block_is_assistant = last_turn_blocks
+        .last()
+        .is_some_and(|block| matches!(block.kind, crate::ui::cache::BlockKind::Assistant));
     let snap_duration = snapshot
         .duration_millis
         .map(|millis| millis as f64 / 1000.0);
     let snap_output = (snapshot.last.output_tokens > 0).then_some(snapshot.last.output_tokens);
-    if let Some(mut meta) = existing {
-        let mut updated = false;
-        if meta.duration_seconds.is_none() && snap_duration.is_some() {
-            meta.duration_seconds = snap_duration;
-            updated = true;
-        }
-        if meta.output_tokens.unwrap_or(0) == 0 && snap_output.is_some() {
-            meta.output_tokens = snap_output;
-            updated = true;
-        }
-        if meta.model.trim().is_empty() {
-            if let Some(model) = fallback_model {
-                meta.model = model;
+    if last_block_is_assistant {
+        if let Some(mut meta) = last_turn_blocks
+            .last()
+            .and_then(|block| block.turn_meta.clone())
+        {
+            let mut updated = false;
+            if meta.duration_seconds.is_none() && snap_duration.is_some() {
+                meta.duration_seconds = snap_duration;
                 updated = true;
             }
+            if meta.output_tokens.unwrap_or(0) == 0 && snap_output.is_some() {
+                meta.output_tokens = snap_output;
+                updated = true;
+            }
+            if meta.model.trim().is_empty() {
+                if let Some(model) = fallback_model {
+                    meta.model = model;
+                    updated = true;
+                }
+            }
+            if updated {
+                cache.set_last_assistant_turn_meta(meta);
+            }
+        } else if snapshot.turns > 0 || snapshot.last.output_tokens > 0 {
+            let model = fallback_model.unwrap_or_else(|| default_model.to_string());
+            cache.set_last_assistant_turn_meta(TurnMeta {
+                mode: default_mode.to_string(),
+                model,
+                duration_seconds: snap_duration,
+                output_tokens: snap_output,
+            });
         }
-        if updated {
-            cache.set_last_assistant_turn_meta(meta);
-        }
-    } else if snapshot.turns > 0 || snapshot.last.output_tokens > 0 {
+    } else if !last_turn_blocks.is_empty()
+        && (snapshot.turns > 0 || snapshot.last.output_tokens > 0)
+    {
         let model = fallback_model.unwrap_or_else(|| default_model.to_string());
-        cache.set_last_assistant_turn_meta(TurnMeta {
-            mode: default_mode.to_string(),
-            model,
-            duration_seconds: snap_duration,
-            output_tokens: snap_output,
-        });
+        cache.push_historical_assistant_message_with_meta(
+            "",
+            Some(TurnMeta {
+                mode: default_mode.to_string(),
+                model,
+                duration_seconds: snap_duration,
+                output_tokens: snap_output,
+            }),
+        );
     }
 }
 
@@ -97,24 +119,29 @@ fn extract_local_turn_metas(messages: &[StoredMessage]) -> Vec<Option<TurnMeta>>
     let mut turns = Vec::new();
     let mut current_meta: Option<TurnMeta> = None;
     let mut seen_any = false;
+    let mut pending_slash_only = false;
     for msg in messages {
         if msg.role == "user" {
-            if seen_any {
+            if seen_any && !pending_slash_only {
                 turns.push(current_meta.take());
             }
             seen_any = true;
-        } else if msg.role == "assistant" {
+            pending_slash_only = msg.content.trim().starts_with('/');
+        } else {
             seen_any = true;
-            if let Some(parsed) = msg
-                .turn_meta
-                .as_deref()
-                .and_then(|raw| serde_json::from_str::<TurnMeta>(raw).ok())
-            {
-                current_meta = Some(parsed);
+            pending_slash_only = false;
+            if msg.role == "assistant" {
+                if let Some(parsed) = msg
+                    .turn_meta
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<TurnMeta>(raw).ok())
+                {
+                    current_meta = Some(parsed);
+                }
             }
         }
     }
-    if seen_any {
+    if seen_any && !pending_slash_only {
         turns.push(current_meta);
     }
     turns
@@ -152,6 +179,8 @@ fn push_transcript_blocks(
     if let Some(a_idx) = last_assistant_in_turn {
         final_assistant_by_turn.push((a_idx, turn_idx));
     }
+    let total_turns = turn_idx + usize::from(seen_turn);
+    let local_offset = total_turns.saturating_sub(local_metas.len());
 
     let mut turn_cursor = 0;
     for (idx, block) in blocks.into_iter().enumerate() {
@@ -186,7 +215,10 @@ fn push_transcript_blocks(
                     .filter(|(a_idx, _)| *a_idx == idx);
                 let resolved_meta = if let Some((_, t_idx)) = is_turn_final {
                     turn_cursor += 1;
-                    let local = local_metas.get(t_idx).and_then(|m| m.clone());
+                    let local = t_idx
+                        .checked_sub(local_offset)
+                        .and_then(|i| local_metas.get(i))
+                        .and_then(|m| m.clone());
                     let tok = output_tokens.filter(|&t| t > 0);
                     match local {
                         Some(mut meta) => {

@@ -325,10 +325,10 @@ impl App {
     }
 
     pub fn request_model_catalog_retry_if_needed(&mut self) {
-        if self.model_catalog.is_empty()
-            && !self.model_catalog_in_flight
-            && self.active_model_spec().usable().is_none()
-        {
+        if !self.model_catalog.is_empty() || self.model_catalog_in_flight {
+            return;
+        }
+        if (0..self.tabs.len()).any(|idx| self.model_spec_for_tab(idx).usable().is_none()) {
             self.model_catalog_retry_pending = true;
         }
     }

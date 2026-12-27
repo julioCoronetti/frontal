@@ -363,3 +363,98 @@ async fn test_agy_external_resume_without_duration_renders_output_tokens() {
         "rendered:\n{text}"
     );
 }
+
+#[test]
+fn test_result_without_usage_does_not_reuse_prior_turn_output_tokens() {
+    use frontal::protocol::{EngineEvent, ResultData, ResultEvent, SessionEnvelope, StreamEvent};
+    use frontal::session::SessionManager;
+    use frontal::ui::app::App;
+
+    let mut manager = SessionManager::new();
+    let sid = SessionId::new();
+    manager.register_mock_session(sid.clone());
+    let mut app = App::new_isolated(manager, sid.clone());
+    let emit = |app: &mut App, text: &str, dur: f64, usage: Option<TokenUsage>| {
+        app.handle_engine_envelope(SessionEnvelope {
+            session_id: sid.clone(),
+            event: EngineEvent::Stream(Box::new(StreamEvent::Result(ResultEvent {
+                conversation_id: None,
+                result: Some(ResultData {
+                    response: Some(text.to_string()),
+                    duration_seconds: Some(dur),
+                    usage,
+                    ..Default::default()
+                }),
+            }))),
+        });
+    };
+    emit(
+        &mut app,
+        "first",
+        1.0,
+        Some(TokenUsage {
+            output_tokens: 250,
+            total_tokens: 1_000,
+            ..Default::default()
+        }),
+    );
+    emit(&mut app, "second without usage", 2.0, None);
+    let blocks = app.active_tab().cache.blocks();
+    assert_eq!(
+        blocks[0].turn_meta.as_ref().unwrap().output_tokens,
+        Some(250)
+    );
+    assert_eq!(blocks[1].turn_meta.as_ref().unwrap().output_tokens, None);
+}
+
+#[test]
+fn test_agy_merge_telemetry_preserves_acp_context_and_avoids_stale_duration() {
+    use frontal::config::BackendKind;
+    use frontal::infra::backends::BackendRegistry;
+
+    let local = TelemetrySnapshot {
+        last: TokenUsage {
+            total_tokens: 18_000,
+            ..Default::default()
+        },
+        steps: 0,
+        turns: 1,
+        duration_millis: Some(3_000),
+        context_window: Some(1_000_000),
+        model: Some("gemini-4-neon".to_string()),
+        ..Default::default()
+    };
+    let same = TelemetrySnapshot {
+        last: TokenUsage {
+            input_tokens: 10_000,
+            output_tokens: 300,
+            ..Default::default()
+        },
+        steps: 2,
+        turns: 1,
+        model: Some("gemini-4-neon".to_string()),
+        ..Default::default()
+    };
+    let merged =
+        BackendRegistry::merge_telemetry(BackendKind::Agy, Some(local.clone()), Some(same))
+            .unwrap();
+    assert_eq!(merged.last.total_tokens, 18_000);
+    assert_eq!(merged.last.output_tokens, 300);
+    assert_eq!(merged.duration_millis, Some(3_000));
+
+    let newer = TelemetrySnapshot {
+        last: TokenUsage {
+            input_tokens: 20_000,
+            output_tokens: 600,
+            ..Default::default()
+        },
+        steps: 4,
+        turns: 2,
+        model: Some("claude-sonnet-5-5".to_string()),
+        ..Default::default()
+    };
+    let m2 = BackendRegistry::merge_telemetry(BackendKind::Agy, Some(local), Some(newer)).unwrap();
+    assert_eq!(m2.last.output_tokens, 600);
+    assert_eq!(m2.duration_millis, None);
+    assert_eq!(m2.context_window, None);
+}

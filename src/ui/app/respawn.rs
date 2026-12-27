@@ -293,6 +293,19 @@ impl App {
                             all_warnings.join("; ")
                         )
                     };
+                    if let Some(compact_res) = outcome.compact_result {
+                        match compact_res {
+                            Ok(summary) => {
+                                self.tabs[tab_idx].cache.push_notice(&summary);
+                            }
+                            Err(compact_err) => {
+                                self.tabs[tab_idx].cache.push_error(&compact_err);
+                            }
+                        }
+                        self.tabs[tab_idx]
+                            .cache
+                            .push_error(&format!("Failed to respawn session: {}", err));
+                    }
                     self.dirty = true;
                     return Err(err);
                 }
@@ -360,6 +373,7 @@ impl App {
             plan.is_different_conv,
             plan.model_changed,
         );
+        self.request_model_catalog_retry_if_needed();
 
         self.sync_session_to_history(&new_id);
         self.apply_compact_result(tab_idx, outcome.compact_result, &new_id, &all_warnings);
@@ -420,14 +434,25 @@ impl App {
                     .duration_millis
                     .map(|millis| millis as f64 / 1000.0);
                 if !model_changed {
-                    if let Some(window) = snapshot.context_window {
-                        self.tabs[tab_idx].context_window_hint = Some(window);
-                    }
-                    if let Some(model) = snapshot
+                    let resumed_model = snapshot
                         .model
                         .as_deref()
-                        .filter(|model| !model.trim().is_empty())
-                    {
+                        .filter(|model| !model.trim().is_empty());
+                    let has_config_override = resumed_model.is_some_and(|model| {
+                        crate::model_spec::ModelSpec::resolve(
+                            &[model],
+                            None,
+                            &self.user_config.context_windows,
+                        )
+                        .context_window
+                        .is_some_and(|w| w.source == crate::model_spec::ContextWindowSource::Config)
+                    });
+                    if !has_config_override {
+                        if let Some(window) = snapshot.context_window {
+                            self.tabs[tab_idx].context_window_hint = Some(window);
+                        }
+                    }
+                    if let Some(model) = resumed_model {
                         self.tabs[tab_idx].served_model = Some(model.to_string());
                     }
                 }

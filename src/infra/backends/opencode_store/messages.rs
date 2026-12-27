@@ -57,6 +57,7 @@ pub(super) fn load_opencode_messages_from_conn(
         Err(_) => return Vec::new(),
     };
     let mut messages = Vec::new();
+    let mut pending_trailing_meta: Option<String> = None;
     if let Ok(mut rows) = stmt.query(params![session_id]) {
         while let Ok(Some(row)) = rows.next() {
             let Ok(message_id) = row.get::<_, String>(0) else {
@@ -71,6 +72,9 @@ pub(super) fn load_opencode_messages_from_conn(
             let external_parts = parts_by_message.get(&message_id).map(Vec::as_slice);
             match kind.as_str() {
                 "user" => {
+                    if let Some(meta) = pending_trailing_meta.take() {
+                        messages.push(meta_only_assistant(meta));
+                    }
                     if let Some(text) = extract_user_text(&raw_data)
                         .or_else(|| extract_user_parts_text(external_parts))
                     {
@@ -78,13 +82,32 @@ pub(super) fn load_opencode_messages_from_conn(
                     }
                 }
                 "assistant" => {
-                    append_assistant_messages(&raw_data, external_parts, &mut messages);
+                    append_assistant_messages(
+                        &raw_data,
+                        external_parts,
+                        &mut messages,
+                        &mut pending_trailing_meta,
+                    );
                 }
                 _ => {}
             }
         }
     }
+    if let Some(meta) = pending_trailing_meta.take() {
+        messages.push(meta_only_assistant(meta));
+    }
     messages
+}
+
+fn meta_only_assistant(turn_meta: String) -> StoredMessage {
+    StoredMessage {
+        role: "assistant".to_string(),
+        content: String::new(),
+        tool_name: None,
+        tool_args: None,
+        step_index: None,
+        turn_meta: Some(turn_meta),
+    }
 }
 
 fn load_session_parts(conn: &Connection, session_id: &str) -> HashMap<String, Vec<RawSessionPart>> {
@@ -103,9 +126,11 @@ fn load_session_parts(conn: &Connection, session_id: &str) -> HashMap<String, Ve
             let Ok(message_id) = row.get::<_, String>(0) else {
                 continue;
             };
-            let Ok(part_type) = row.get::<_, String>(1) else {
-                continue;
-            };
+            let part_type = row
+                .get::<_, Option<String>>(1)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
             let call_id: Option<String> = row.get(2).ok().flatten();
             let Ok(data) = row.get::<_, String>(3) else {
                 continue;
@@ -138,6 +163,17 @@ fn extract_user_text(raw: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
+fn is_synthetic_or_ignored(value: &Value) -> bool {
+    value
+        .get("synthetic")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || value
+            .get("ignored")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+}
+
 fn extract_user_parts_text(parts: Option<&[RawSessionPart]>) -> Option<String> {
     let parts = parts?;
     let mut texts = Vec::new();
@@ -145,6 +181,9 @@ fn extract_user_parts_text(parts: Option<&[RawSessionPart]>) -> Option<String> {
         let Ok(value) = serde_json::from_str::<Value>(&raw_part.data) else {
             continue;
         };
+        if is_synthetic_or_ignored(&value) {
+            continue;
+        }
         if resolved_part_type(Some(raw_part.part_type.as_str()), &value) == "text" {
             if let Some(text) = non_empty_str(value.get("text").and_then(Value::as_str)) {
                 texts.push(text.to_string());
@@ -158,6 +197,7 @@ fn append_assistant_messages(
     raw: &str,
     external_parts: Option<&[RawSessionPart]>,
     out: &mut Vec<StoredMessage>,
+    pending_trailing_meta: &mut Option<String>,
 ) {
     let payload = serde_json::from_str::<AssistantPayload>(raw).unwrap_or_default();
     let model = payload
@@ -181,6 +221,7 @@ fn append_assistant_messages(
         .to_string()
     });
 
+    let start_len = out.len();
     let mut last_assistant_idx: Option<usize> = None;
     let mut produced_from_parts = 0usize;
     if let Some(parts) = external_parts {
@@ -208,8 +249,15 @@ fn append_assistant_messages(
         }
     }
 
-    if let (Some(idx), Some(meta)) = (last_assistant_idx, turn_meta_json) {
-        out[idx].turn_meta = Some(meta);
+    if out.len() > start_len {
+        *pending_trailing_meta = None;
+        if let Some(meta) = turn_meta_json {
+            if let Some(idx) = last_assistant_idx.filter(|&i| i + 1 == out.len()) {
+                out[idx].turn_meta = Some(meta);
+            } else {
+                *pending_trailing_meta = Some(meta);
+            }
+        }
     }
 }
 
@@ -220,6 +268,9 @@ fn append_part(
     out: &mut Vec<StoredMessage>,
     last_assistant_idx: &mut Option<usize>,
 ) -> bool {
+    if is_synthetic_or_ignored(part) {
+        return false;
+    }
     match part_type {
         "reasoning" | "thought" => {
             let text = part

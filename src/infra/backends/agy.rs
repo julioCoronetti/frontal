@@ -138,14 +138,21 @@ impl BackendAdapter for AgyAdapter {
     ) -> Option<TelemetrySnapshot> {
         match (local, fallback) {
             (Some(mut l), Some(f)) => {
-                if f.steps > l.steps {
+                let external_newer = f.turns > l.turns || (l.turns == 0 && f.steps > l.steps);
+                if external_newer {
+                    let same_model = match (&l.model, &f.model) {
+                        (Some(lm), Some(fm)) if !fm.trim().is_empty() => {
+                            lm.trim().eq_ignore_ascii_case(fm.trim())
+                        }
+                        _ => true,
+                    };
                     return Some(TelemetrySnapshot {
                         last: f.last,
                         accumulated: f.accumulated,
                         steps: f.steps,
                         turns: f.turns,
-                        duration_millis: f.duration_millis.or(l.duration_millis),
-                        context_window: l.context_window,
+                        duration_millis: f.duration_millis,
+                        context_window: same_model.then_some(l.context_window).flatten(),
                         model: f.model.or(l.model),
                     });
                 }

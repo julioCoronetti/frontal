@@ -76,7 +76,9 @@ impl App {
             .filter(|id| !id.is_empty())
             .map(str::to_string)?;
 
-        let (plan, mut io_input) = self.prepare_respawn(Some(conv_id.clone()), None, None, None);
+        let (mut plan, mut io_input) =
+            self.prepare_respawn(Some(conv_id.clone()), None, None, None);
+        plan.requested_backend = None;
         io_input.pre_spawn_compact = Some(conv_id);
         io_input.should_hydrate = false;
         self.active_tab_mut().status_text = String::from("Compacting conversation context...");

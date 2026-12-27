@@ -118,6 +118,12 @@ impl App {
                     return Some(None);
                 }
                 let backend = self.active_tab().backend;
+                if self.active_tab().is_compacting() {
+                    let msg = "Session operation already in progress.";
+                    self.active_tab_mut().cache.push_notice(msg);
+                    self.dirty = true;
+                    return Some(None);
+                }
                 if let Some(canonical) = crate::config::BackendKind::normalize_mode(raw_arg)
                     .filter(|mode| backend.supports_mode(mode))
                 {

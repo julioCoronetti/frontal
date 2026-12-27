@@ -158,6 +158,11 @@ impl TabState {
         !matches!(self.turn_state, TurnState::Idle)
     }
 
+    pub fn is_compacting(&self) -> bool {
+        self.pending_spawn_op.is_some()
+            && self.status_text.trim() == "Compacting conversation context..."
+    }
+
     pub fn transition_turn(&mut self, event: TurnEvent) {
         match event {
             TurnEvent::Submit => {
@@ -397,9 +402,7 @@ impl TabState {
                         self.last_turn_usage = Some(usage);
                     }
                 }
-                let tokens = consolidated
-                    .or(self.last_turn_usage)
-                    .map(|u| u.output_tokens);
+                let tokens = consolidated.map(|u| u.output_tokens);
                 self.transition_turn(TurnEvent::TurnCompleted);
                 self.turns_completed = self.turns_completed.saturating_add(1);
                 if let Some(elapsed) = duration {

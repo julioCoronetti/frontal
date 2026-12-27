@@ -2,12 +2,16 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
+use crate::infra::paths::resolve_windows_command;
 use crate::infra::process::spawn_tokio_isolated;
 
 pub const DEFAULT_COMPACT_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SUMMARY_CHARS: usize = 200;
+const COMPACT_TIMEOUT_GRACE: Duration = Duration::from_millis(50);
+const COMPACT_REAP_GRACE: Duration = Duration::from_millis(200);
 
 pub fn build_agy_compact_args(conversation_id: &str) -> Vec<String> {
     vec![
@@ -45,39 +49,79 @@ pub async fn run_agy_compact(
     }
 
     let args = build_agy_compact_args(trimmed);
-    let mut cmd = Command::new(bin);
-    cmd.args(&args)
+    let resolved = resolve_windows_command(bin);
+    let mut cmd = Command::new(&resolved.program);
+    cmd.args(&resolved.prefix_args)
+        .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
 
-    let (child, mut guard) = spawn_tokio_isolated(&mut cmd)
+    let (mut child, mut guard) = spawn_tokio_isolated(&mut cmd)
         .map_err(|err| format!("Failed to spawn compact process: {}", err))?;
 
-    let wait_result = tokio::time::timeout(timeout, async move {
-        let res = child.wait_with_output().await;
-        guard.disarm();
-        res
-    })
-    .await;
-
-    match wait_result {
-        Ok(Ok(output)) if output.status.success() => Ok(summarize_output(
-            &output.stdout,
-            "Conversation context compacted.",
-        )),
-        Ok(Ok(output)) => {
-            let detail = if output.stderr.iter().any(|b| !b.is_ascii_whitespace()) {
-                summarize_output(&output.stderr, "unknown error")
-            } else {
-                summarize_output(&output.stdout, "unknown error")
-            };
-            Err(format!("Compaction failed ({}): {}", output.status, detail))
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    let stdout_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut stream) = stdout.take() {
+            let _ = stream.read_to_end(&mut buf).await;
         }
-        Ok(Err(err)) => Err(format!("Compaction I/O error: {}", err)),
-        Err(_) => Err(format!("Compaction timed out after {}s", timeout.as_secs())),
+        buf
+    });
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut stream) = stderr.take() {
+            let _ = stream.read_to_end(&mut buf).await;
+        }
+        buf
+    });
+
+    match tokio::time::timeout(timeout, child.wait()).await {
+        Ok(Ok(status)) => {
+            guard.terminate();
+            guard.disarm();
+            let stdout_bytes = stdout_task.await.unwrap_or_default();
+            let stderr_bytes = stderr_task.await.unwrap_or_default();
+            if status.success() {
+                Ok(summarize_output(
+                    &stdout_bytes,
+                    "Conversation context compacted.",
+                ))
+            } else {
+                let detail = if stderr_bytes.iter().any(|b| !b.is_ascii_whitespace()) {
+                    summarize_output(&stderr_bytes, "unknown error")
+                } else {
+                    summarize_output(&stdout_bytes, "unknown error")
+                };
+                Err(format!("Compaction failed ({}): {}", status, detail))
+            }
+        }
+        Ok(Err(err)) => {
+            guard.kill_sigkill_and_disarm();
+            let _ = tokio::time::timeout(COMPACT_REAP_GRACE, child.wait()).await;
+            stdout_task.abort();
+            stderr_task.abort();
+            Err(format!("Compaction I/O error: {}", err))
+        }
+        Err(_) => {
+            guard.terminate();
+            if tokio::time::timeout(COMPACT_TIMEOUT_GRACE, child.wait())
+                .await
+                .is_err()
+            {
+                guard.kill_sigkill_and_disarm();
+                let _ = tokio::time::timeout(COMPACT_REAP_GRACE, child.wait()).await;
+            } else {
+                guard.disarm();
+            }
+            stdout_task.abort();
+            stderr_task.abort();
+            Err(format!("Compaction timed out after {}s", timeout.as_secs()))
+        }
     }
 }

@@ -260,3 +260,82 @@ fn test_run_bounded_command_drains_large_output_without_deadlock() {
     assert!(output.stdout.len() >= 32768);
     assert!(output.stderr.len() >= 16384);
 }
+
+#[test]
+fn test_windows_and_wsl_clipboard_powershell_scripts_force_utf8_output() {
+    use frontal::infra::clipboard::{WINDOWS_FILE_DROP_PS_SCRIPT, WSL_POWERSHELL_MEDIA_SCRIPT};
+    let utf8_decl = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;";
+    assert!(WINDOWS_FILE_DROP_PS_SCRIPT.starts_with(utf8_decl));
+    assert!(WSL_POWERSHELL_MEDIA_SCRIPT.starts_with(utf8_decl));
+}
+
+#[test]
+fn test_resolve_windows_command_unwraps_npm_and_scoop_shims() {
+    use frontal::infra::paths::{resolve_env_binary, resolve_windows_command};
+
+    let _lock = PGID_TEST_LOCK.blocking_lock();
+    let dir = TempDirGuard::new("npm_scoop_shims");
+
+    let node_exe = dir.path().join("node.exe");
+    let script = dir
+        .path()
+        .join("node_modules")
+        .join("opencode-ai")
+        .join("bin")
+        .join("opencode");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&node_exe, b"MZ").unwrap();
+    std::fs::write(&script, b"console.log('ok');\n").unwrap();
+
+    let npm_cmd = dir.path().join("opencode.cmd");
+    let npm_body = concat!(
+        "@ECHO off\r\n",
+        "GOTO start\r\n",
+        ":find_dp0\r\n",
+        "SET dp0=%~dp0\r\n",
+        "EXIT /b\r\n",
+        ":start\r\n",
+        "SETLOCAL\r\n",
+        "CALL :find_dp0\r\n",
+        "IF EXIST \"%dp0%\\node.exe\" (\r\n",
+        "  SET \"_prog=%dp0%\\node.exe\"\r\n",
+        ") ELSE (\r\n",
+        "  SET \"_prog=node\"\r\n",
+        ")\r\n",
+        "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\opencode-ai\\bin\\opencode\" %*\r\n",
+    );
+    std::fs::write(&npm_cmd, npm_body).unwrap();
+    let resolved = resolve_windows_command(&npm_cmd);
+    assert_eq!(resolved.program, node_exe);
+    assert_eq!(resolved.prefix_args, vec![script.clone().into_os_string()]);
+
+    let scoop_exe = dir.path().join("bin").join("agy.exe");
+    std::fs::create_dir_all(scoop_exe.parent().unwrap()).unwrap();
+    std::fs::write(&scoop_exe, b"MZ").unwrap();
+    let scoop_cmd = dir.path().join("agy.cmd");
+    std::fs::write(&scoop_cmd, "@\"%~dp0\\bin\\agy.exe\" %*\r\n").unwrap();
+    let scoop_resolved = resolve_windows_command(&scoop_cmd);
+    assert_eq!(scoop_resolved.program, scoop_exe);
+    assert!(scoop_resolved.prefix_args.is_empty());
+
+    let posix_shim = dir.path().join("opencode");
+    std::fs::write(&posix_shim, "#!/bin/sh\nexec node \"$@\"\n").unwrap();
+    let _env = EnvRestore::set("FRONTAL_TEST_SHIM_BIN", &posix_shim);
+    let env_resolved = resolve_env_binary("FRONTAL_TEST_SHIM_BIN").unwrap();
+    #[cfg(windows)]
+    assert_eq!(env_resolved, npm_cmd);
+    #[cfg(not(windows))]
+    assert_eq!(env_resolved, posix_shim);
+
+    let cli = frontal::cli::CliArgs {
+        agy_bin: Some(scoop_cmd.clone()),
+        opencode_bin: Some(npm_cmd.clone()),
+        ..Default::default()
+    };
+    let mut cfg = frontal::transport::EngineConfig::new_isolated();
+    cli.apply_to_config(&mut cfg);
+    #[cfg(windows)]
+    assert_eq!(cfg.agy_bin, scoop_exe);
+    #[cfg(not(windows))]
+    assert_eq!(cfg.agy_bin, scoop_cmd);
+}

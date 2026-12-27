@@ -69,6 +69,9 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
             Some(bg_event) = bg_rx.recv() => {
                 while bg_tasks.try_join_next().is_some() {}
                 handle_bg_event(&mut app, bg_event);
+                if app.take_model_catalog_retry() {
+                    BackendRegistry::spawn_model_catalog_load(catalog_tx.clone());
+                }
             }
             Ok(()) = osc52_rx.changed() => {
                 sync_osc52_watch(&mut osc52_rx, &mut applied_osc52_seq, &mut pending_osc52, &app.clipboard);
@@ -292,8 +295,11 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                     app.dirty = true;
                 }
                 let spinner_active = app.active_tab().is_turn_active()
+                    || app.active_tab().is_compacting()
                     || app.tabs.iter().any(|t| {
-                        t.is_turn_active() || t.cache.has_unconsolidated_blocks()
+                        t.is_turn_active()
+                            || t.is_compacting()
+                            || t.cache.has_unconsolidated_blocks()
                     });
                 if (spinner_active && app.spinner_tick.is_multiple_of(4))
                     || app.modals.is_top_loading()

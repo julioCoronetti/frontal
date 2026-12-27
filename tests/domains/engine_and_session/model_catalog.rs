@@ -161,6 +161,7 @@ fn test_catalog_failure_diagnostic_retry_and_indicator_recovery() {
 
     let (_, failed_sidebar) = crate::common::render_app(&mut app, 120, 30);
     assert!(failed_sidebar.contains("window unknown"));
+    assert!(failed_sidebar.contains("catalog unavailable"));
     assert!(!failed_sidebar.contains("Run /compact"));
 
     app.request_model_catalog_retry_if_needed();
@@ -180,6 +181,7 @@ fn test_catalog_failure_diagnostic_retry_and_indicator_recovery() {
 
     let (_, recovered_sidebar) = crate::common::render_app(&mut app, 120, 30);
     assert!(recovered_sidebar.contains("93% used"));
+    assert!(!recovered_sidebar.contains("catalog unavailable"));
     assert!(recovered_sidebar.contains("Run /compact"));
 
     app.sidebar_visible = false;
@@ -240,4 +242,47 @@ fn test_persist_completed_turn_records_catalog_resolved_context_window() {
     let snapshot: frontal::infra::history::TelemetrySnapshot =
         serde_json::from_str(&payload).expect("valid telemetry json");
     assert_eq!(snapshot.context_window, Some(1_000_000));
+}
+
+#[tokio::test]
+async fn test_catalog_retry_fires_after_respawn_from_heuristic_model_and_config_override_wins() {
+    let (mut app, _) = crate::common::test_app();
+    app.user_config.model = "gemini-3.8-flash-high".to_string();
+    app.set_model_catalog_result(Err(String::from("db locked at startup")));
+    app.request_model_catalog_retry_if_needed();
+    assert!(!app.take_model_catalog_retry());
+
+    let _ = app
+        .respawn_active_session(
+            None,
+            Some("opencode-go/deepseek-v4.1-flash".to_string()),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(app.take_model_catalog_retry());
+
+    app.user_config
+        .context_windows
+        .push(("opencode-go/deepseek-v4.1-flash".to_string(), 256_000));
+    app.history.record_telemetry(
+        "ses_override_win",
+        frontal::infra::history::TelemetrySnapshot {
+            last: TokenUsage {
+                total_tokens: 100_000,
+                ..Default::default()
+            },
+            context_window: Some(1_000_000),
+            model: Some("opencode-go/deepseek-v4.1-flash".to_string()),
+            ..Default::default()
+        },
+    );
+    app.history.flush();
+    let _ = app
+        .respawn_active_session(Some("ses_override_win".to_string()), None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(app.active_tab().context_window_hint, None);
+    assert_eq!(app.active_model_spec().usable(), Some(256_000));
 }
