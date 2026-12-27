@@ -162,3 +162,71 @@ async fn test_resume_with_different_model_preserves_context_window_and_served_mo
     assert_eq!(app.active_tab().context_window_hint, None);
     assert_eq!(app.active_tab().served_model, None);
 }
+
+#[tokio::test]
+async fn test_resume_tool_only_final_turn_does_not_overwrite_prior_turn_meta() {
+    use frontal::infra::history::{StoredMessage, TelemetrySnapshot};
+    use frontal::protocol::TokenUsage;
+    use frontal::session::SessionManager;
+    use frontal::ui::app::App;
+    use frontal::ui::cache::{BlockKind, TurnMeta};
+
+    let _lock = crate::common::PGID_TEST_LOCK.lock().await;
+    let guard = crate::common::TempDirGuard::new("tool_only_final_turn_meta");
+    let _home = crate::common::EnvRestore::set("HOME", &guard.0);
+    let mut manager = SessionManager::new();
+    let sid = SessionId::new();
+    manager.register_mock_session(sid.clone());
+    let mut app = App::new(manager, sid);
+    let conv_id = "conv-tool-only-final";
+    let meta1 = serde_json::to_string(&TurnMeta {
+        mode: "auto".to_string(),
+        model: "gemini-4-neon".to_string(),
+        duration_seconds: Some(1.5),
+        output_tokens: Some(90),
+    })
+    .unwrap();
+    let row = |role: &str, content: &str, tool: Option<&str>, tm: Option<String>| StoredMessage {
+        role: role.to_string(),
+        content: content.to_string(),
+        tool_name: tool.map(str::to_string),
+        tool_args: None,
+        step_index: None,
+        turn_meta: tm,
+    };
+    app.history.append_messages(
+        conv_id.to_string(),
+        vec![
+            row("user", "turn 1", None, None),
+            row("assistant", "reply 1", None, Some(meta1)),
+            row("user", "turn 2", None, None),
+            row("tool", "ok", Some("bash"), None),
+        ],
+    );
+    app.history.record_telemetry(
+        conv_id,
+        TelemetrySnapshot {
+            last: TokenUsage {
+                output_tokens: 45,
+                total_tokens: 900,
+                ..Default::default()
+            },
+            turns: 2,
+            duration_millis: Some(5_000),
+            model: Some("gemini-4-neon".to_string()),
+            ..Default::default()
+        },
+    );
+    app.history.flush();
+    app.respawn_active_session(Some(conv_id.to_string()), None, None, None)
+        .await
+        .unwrap();
+    let blocks = app.active_tab().cache.blocks();
+    assert_eq!(
+        blocks[1].turn_meta.as_ref().unwrap().output_tokens,
+        Some(90)
+    );
+    let last = blocks.last().unwrap();
+    assert!(matches!(last.kind, BlockKind::Assistant) && last.content.is_empty());
+    assert_eq!(last.turn_meta.as_ref().unwrap().output_tokens, Some(45));
+}
