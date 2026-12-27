@@ -81,16 +81,52 @@ jobs:
       - name: Run Kani Proofs
         run: cargo kani
 
-  mutants-full:
-    name: Full Core Mutation Testing (Shard ${{ matrix.shard }}/8)
+  mutants-pr-diff:
+    name: Core Mutation Testing (PR Diff)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-mutants & cargo-nextest
+        uses: taiki-e/install-action@b5943e8627bedc09bc7c26251a67519251c8f857
+        with:
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.154
+
+      - name: Cache Cargo Build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: mutants-full
+
+      - name: Run Diff-Scoped cargo-mutants Suite
+        run: |
+          git diff "origin/${{ github.base_ref }}...HEAD" > /tmp/pr.diff
+          cargo mutants \
+            --config tests/mutants.toml \
+            --in-diff /tmp/pr.diff \
+            --test-tool nextest \
+            --jobs 2 \
+            -- -E 'not test(domains::architecture::)'
+
+  mutants-full:
+    name: Full Core Mutation Testing (Shard ${{ matrix.shard }}/16)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: 1
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@v4
 
@@ -112,7 +148,7 @@ jobs:
           cargo mutants \
             --config tests/mutants.toml \
             --test-tool nextest \
-            --shard "${{ matrix.shard }}/8" \
+            --shard "${{ matrix.shard }}/16" \
             --sharding round-robin \
             --jobs 2 \
-            -- -E 'not test(domains::architecture::) & not test(domains::tui_integration::) & not test(domains::cache_and_markdown::) & not test(domains::viewport_and_clipboard::) & not test(pgid_runtime) & not test(loom_concurrency) & not test(compact) & not test(acp_lifecycle)'
+            -- -E 'not test(domains::architecture::)'
