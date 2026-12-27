@@ -239,7 +239,7 @@ impl HuffmanTable {
     fn decode(&self, reader: &mut BitReader<'_>) -> Result<u16, String> {
         let mut code = 0u32;
         for bits in 1..=MAX_HUFFMAN_BITS {
-            code = (code << 1) | reader.read_bit()?;
+            code = (code << 1) + reader.read_bit()?;
             let count = u32::from(self.counts[bits]);
             let first = self.first_code[bits];
             if code >= first && code - first < count {
