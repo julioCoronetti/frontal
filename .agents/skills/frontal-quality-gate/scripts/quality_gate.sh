@@ -201,17 +201,17 @@ fi
 
 case "$MODE" in
   fast)
-    cargo check --all-targets --quiet
+    cargo check --workspace --all-targets --quiet
     echo "Quality gate (--fast) passed: hooks, ${LINE_CEILING}-line ceiling, fmt, and cargo check verified."
     ;;
   domain)
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets -- -D warnings
     cargo test --test suite "domains::${DOMAIN}" --quiet ${TEST_EXTRA_ARGS[@]+"${TEST_EXTRA_ARGS[@]}"}
     echo "Quality gate (--domain ${DOMAIN}) passed: hooks, ${LINE_CEILING}-line ceiling, fmt, clippy, and domain tests verified."
     ;;
   full)
-    cargo clippy --all-targets -- -D warnings
-    cargo test --quiet ${TEST_EXTRA_ARGS[@]+"${TEST_EXTRA_ARGS[@]}"}
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo test --workspace --quiet ${TEST_EXTRA_ARGS[@]+"${TEST_EXTRA_ARGS[@]}"}
     if command -v cargo-deny >/dev/null 2>&1; then
       cargo deny check --hide-inclusion-graph
     elif [[ "${CI:-}" == "true" ]]; then
