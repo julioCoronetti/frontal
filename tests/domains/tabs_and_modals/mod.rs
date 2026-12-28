@@ -14,5 +14,6 @@ mod tab_bar_mouse;
 mod tabs;
 mod unified_resume;
 mod usage;
+mod usage_parse;
 mod usage_stats;
 mod usage_telemetry;
