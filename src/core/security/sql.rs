@@ -64,46 +64,44 @@ fn tokenize_sql(raw: &str) -> Vec<String> {
     let mut current = String::new();
     let (mut in_single, mut in_line_comment, mut in_block_comment) = (false, false, false);
     let chars: Vec<char> = raw.chars().collect();
-    let len = chars.len();
-    let mut i = 0;
+    let mut rem: &[char] = &chars;
 
-    while i < len {
-        let ch = chars[i];
+    while let Some((&ch, rest)) = rem.split_first() {
         if in_line_comment {
             if ch == '\n' {
                 in_line_comment = false;
             }
-            i += 1;
+            rem = rest;
             continue;
         }
         if in_block_comment {
-            if ch == '*' && i + 1 < len && chars[i + 1] == '/' {
+            if ch == '*' && rest.first() == Some(&'/') {
                 in_block_comment = false;
-                i += 2;
+                rem = &rest[1..];
             } else {
-                i += 1;
+                rem = rest;
             }
             continue;
         }
-        if !in_single && ch == '/' && i + 1 < len && chars[i + 1] == '*' {
+        if !in_single && ch == '/' && rest.first() == Some(&'*') {
             if !current.is_empty() {
                 tokens.push(std::mem::take(&mut current));
             }
             in_block_comment = true;
-            i += 2;
+            rem = &rest[1..];
             continue;
         }
-        if !in_single && ((ch == '-' && i + 1 < len && chars[i + 1] == '-') || ch == '#') {
+        if !in_single && ((ch == '-' && rest.first() == Some(&'-')) || ch == '#') {
             if !current.is_empty() {
                 tokens.push(std::mem::take(&mut current));
             }
             in_line_comment = true;
-            i += if ch == '-' { 2 } else { 1 };
+            rem = if ch == '-' { &rest[1..] } else { rest };
             continue;
         }
         if ch == '\'' {
             in_single = !in_single;
-            i += 1;
+            rem = rest;
             continue;
         }
         if !in_single {
@@ -113,7 +111,7 @@ fn tokenize_sql(raw: &str) -> Vec<String> {
                 tokens.push(std::mem::take(&mut current));
             }
         }
-        i += 1;
+        rem = rest;
     }
     if !current.is_empty() {
         tokens.push(current);
