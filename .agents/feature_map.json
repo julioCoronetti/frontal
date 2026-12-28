@@ -251,6 +251,7 @@
     "editor_and_history/",
     "engine_and_session/",
     "protocol_and_cli.rs",
+    "security/",
     "tabs_and_modals/",
     "tui_integration/",
     "viewport_and_clipboard.rs"
