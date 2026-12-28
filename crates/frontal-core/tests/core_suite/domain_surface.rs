@@ -66,6 +66,7 @@ fn usage_opencode_summary_sanitization_variants_and_parse_boundaries() {
     assert_eq!(stats.tools[1].duration_p50_ms, None);
 
     assert!(parse_iso_ymd_hms("2026-05T12:00:00Z").is_none());
+    assert!(parse_iso_ymd_hms("2026-05-01T12:30:00:00Z").is_none());
 
     let models_payload = json!({
         "models": [
