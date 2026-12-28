@@ -1,3 +1,4 @@
+mod shell_eval;
 mod shell_parsing;
 mod sql;
 
