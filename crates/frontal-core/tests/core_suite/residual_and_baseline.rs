@@ -211,7 +211,7 @@ fn residual_security_config_catalog_usage_and_protocol_mutants() {
     let mut picked = None;
     'outer: for dh in 2..=6 {
         for dm in 10..=25 {
-            for ds in 20..=40 {
+            for ds in 15..=50 {
                 if dm == ds {
                     continue;
                 }
