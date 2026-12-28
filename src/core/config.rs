@@ -113,7 +113,7 @@ impl UserConfig {
                 continue;
             }
             match k {
-                "model" if !v.is_empty() => {
+                "model" => {
                     let sanitized = sanitize_model_id(v);
                     if !sanitized.is_empty() {
                         if sanitized != v {

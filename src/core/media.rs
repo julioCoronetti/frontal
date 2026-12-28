@@ -39,7 +39,7 @@ fn unescape_shell_path(input: &str) -> String {
 
 pub fn extract_pasted_image_path(raw: &str) -> Option<(PathBuf, &'static str)> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
+    if trimmed.contains(['\n', '\r']) {
         return None;
     }
     let unquoted = if (trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2)

@@ -1,9 +1,9 @@
 use frontal::core::backend::BackendKind;
-use frontal::core::config::{UserConfig, DEFAULT_MODE, DEFAULT_MODEL};
+use frontal::core::config::{sanitize_model_id, UserConfig, DEFAULT_MODE, DEFAULT_MODEL};
 use frontal::core::gzip::{decode_base64, inflate_gzip};
 use frontal::core::media::extract_pasted_image_path;
 use frontal::core::model_catalog::ModelCatalog;
-use frontal::core::model_spec::{ContextWindowSource, ModelSpec};
+use frontal::core::model_spec::{ContextWindow, ContextWindowSource, ModelSpec};
 use frontal::core::protocol::{media_uri_to_path, percent_decode_utf8, PromptPayload};
 
 const STORED_WITH_ALL_HEADERS_B64: &str = "H4sIHgAAAAAAAwQARVgxMnRlc3QuYmluAGNvbW1lbnQhAJmpASAA3/9TdG9yZWQgYmxvY2sgcGF5bG9hZCAwMTIzNDU2Nzg5IUC8RDUgAAAA";
@@ -202,5 +202,92 @@ fn extract_pasted_image_path_handles_single_double_and_unmatched_quotes() {
     let unmatched_double = format!("\"{}", img_path.display());
     assert_eq!(extract_pasted_image_path(&unmatched_double), None);
 
+    let unmatched_single_padded = format!("'{}x", img_path.display());
+    assert_eq!(extract_pasted_image_path(&unmatched_single_padded), None);
+
+    let unmatched_double_padded = format!("\"{}x", img_path.display());
+    assert_eq!(extract_pasted_image_path(&unmatched_double_padded), None);
+
+    assert_eq!(extract_pasted_image_path("'"), None);
+    assert_eq!(extract_pasted_image_path("\""), None);
+    assert_eq!(extract_pasted_image_path(""), None);
+    assert_eq!(extract_pasted_image_path("a\nb.png"), None);
+    assert_eq!(extract_pasted_image_path("a\rb.png"), None);
+
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn config_sanitize_unclosed_section_mode_repair_and_empty_backend_guard() {
+    assert_eq!(sanitize_model_id("#high"), "");
+
+    let mut unclosed = UserConfig::new_isolated();
+    unclosed.parse_content("[unclosed\nmodel = \"claude-sonnet\"\n");
+    assert_eq!(unclosed.model, "claude-sonnet");
+
+    let mut clean_mode = UserConfig::new_isolated();
+    clean_mode.parse_content("mode = \"auto\"\n");
+    assert_eq!(clean_mode.mode, "auto");
+    assert!(!clean_mode.needs_repair);
+
+    let mut dirty_mode = UserConfig::new_isolated();
+    dirty_mode.parse_content("mode = \"AUTO!\"\n");
+    assert_eq!(dirty_mode.mode, "auto");
+    assert!(dirty_mode.needs_repair);
+
+    let mut keep_backend = UserConfig::new_isolated();
+    keep_backend.parse_content("backend = \"opencode\"\nbackend = \"\"\n");
+    assert_eq!(keep_backend.backend, BackendKind::OpenCode);
+}
+
+#[test]
+fn model_catalog_merge_and_provider_id_override_handling() {
+    let mut base =
+        ModelCatalog::parse_catalog(r#"{"p1":{"models":{"m1":{"limit":{"context":100000}}}}}"#)
+            .unwrap();
+    let extra = ModelCatalog::parse_catalog(
+        r#"{"p1":{"models":{"m1":{"limit":{"context":200000}},"m2":{"limit":{"context":300000}}}}}"#,
+    )
+    .unwrap();
+    base.merge(extra);
+    assert_eq!(base.get("m2"), Some(300_000));
+    assert_eq!(base.get("m1"), Some(100_000));
+
+    let raw = r#"{
+        "default_prov": {
+            "models": [
+                {"providerID": "custom_prov", "id": "m1", "limit": {"context": 128000}},
+                {"providerID": "", "id": "m2", "limit": {"context": 64000}}
+            ]
+        }
+    }"#;
+    let catalog = ModelCatalog::parse_catalog(raw).unwrap();
+    assert_eq!(catalog.get("custom_prov/m1"), Some(128_000));
+    assert_eq!(catalog.get("default_prov/m2"), Some(64_000));
+}
+
+#[test]
+fn model_spec_usable_zero_empty_candidate_and_strip_effort_catalog_resolution() {
+    let zero = ModelSpec {
+        context_window: Some(ContextWindow {
+            tokens: 0,
+            source: ContextWindowSource::Protocol,
+        }),
+    };
+    assert_eq!(zero.usable(), None);
+
+    let empty_candidate =
+        ModelSpec::resolve(&["a/-high"], None, &[("b/-low".to_string(), 123_456)]);
+    assert_eq!(empty_candidate.context_window, None);
+
+    let unrelated = ModelSpec::resolve(&["gpt-5"], None, &[("llama-3".to_string(), 128_000)]);
+    assert_eq!(unrelated.context_window, None);
+
+    let catalog = ModelCatalog::parse_catalog(
+        r#"{"other":{"models":{"gpt-5":{"limit":{"context":400000}}}}}"#,
+    )
+    .unwrap();
+    let resolved =
+        ModelSpec::resolve_with_catalog(&["openai/gpt-5-high"], None, &[], Some(&catalog));
+    assert_eq!(resolved.usable(), Some(400_000));
 }
