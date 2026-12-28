@@ -3,6 +3,7 @@ pub mod acp_lifecycle;
 pub mod compact;
 pub mod core_mutants;
 pub mod cross_platform;
+pub mod gzip_mutants;
 pub mod init_race;
 pub mod lifecycle;
 pub mod loom_concurrency;
