@@ -82,12 +82,17 @@ pub fn normalize_title_source(title: &Option<String>, source: TitleSource) -> Ti
     }
 }
 
-impl SessionRecord {
-    pub fn relative_time(&self) -> String {
+pub trait SessionRecordExt {
+    fn relative_time(&self) -> String;
+    fn effective_backend(&self) -> BackendKind;
+}
+
+impl SessionRecordExt for SessionRecord {
+    fn relative_time(&self) -> String {
         format_relative_time(self.created_at)
     }
 
-    pub fn effective_backend(&self) -> BackendKind {
+    fn effective_backend(&self) -> BackendKind {
         infer_backend(self.conversation_id.as_deref(), self.backend)
     }
 }

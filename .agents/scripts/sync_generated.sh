@@ -159,7 +159,9 @@ def parse_dependencies():
             in_deps = line in ("[dependencies]", "[target.'cfg(unix)'.dependencies]")
             continue
         if in_deps and line and not line.startswith("#") and "=" in line:
-            deps.append(line.split("=", 1)[0].strip())
+            dep_name = line.split("=", 1)[0].strip()
+            if dep_name != "frontal-core":
+                deps.append(dep_name)
     return sorted(deps)
 
 
@@ -207,7 +209,7 @@ def build_feature_map():
     ]
     backends = [
         {"variant": v, "adapter": resolve_backend_adapter(v)}
-        for v in parse_enum_variants("src/core/backend.rs", "BackendKind")
+        for v in parse_enum_variants("crates/frontal-core/src/backend.rs", "BackendKind")
     ]
     return {
         "generated_by": ".agents/scripts/sync_generated.sh",
@@ -268,7 +270,7 @@ def build_structure_md():
         "",
         "> Auto-generated from the live filesystem by `.agents/scripts/sync_generated.sh`. Do not edit manually.",
         "",
-        format_layer_section("Core Domain", "src/core"),
+        format_layer_section("Core Domain", "crates/frontal-core/src"),
         "",
         format_layer_section("Infrastructure & IPC", "src/infra"),
         "",
@@ -312,6 +314,8 @@ def format_dependencies_line():
             continue
         if line and not line.startswith("#") and "=" in line:
             name = line.split("=", 1)[0].strip()
+            if name == "frontal-core":
+                continue
             if section == "[dependencies]":
                 deps.append((name, f"`{name}`"))
             elif section == "[target.'cfg(unix)'.dependencies]":

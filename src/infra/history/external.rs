@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use rusqlite::{params, Connection};
 
 use super::sessions::is_deleted_key;
-use super::{infer_backend, SessionRecord, TitleSource};
+use super::{infer_backend, SessionRecord, SessionRecordExt, TitleSource};
 use crate::infra::backends::{BackendRegistry, ExternalStoragePaths};
 
 pub(super) fn apply_pinned_titles(

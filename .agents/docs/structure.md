@@ -2,18 +2,18 @@
 
 > Auto-generated from the live filesystem by `.agents/scripts/sync_generated.sh`. Do not edit manually.
 
-## Core Domain (`src/core/`)
-- `src/core/backend.rs`
-- `src/core/config.rs`
-- `src/core/gzip.rs`
-- `src/core/history.rs`
-- `src/core/media.rs`
-- `src/core/mod.rs`
-- `src/core/model_catalog.rs`
-- `src/core/model_spec.rs`
-- `src/core/protocol/`: `acp.rs`, `agy.rs`, `events.rs`, `mod.rs`, `opencode.rs`
-- `src/core/security/`: `mod.rs`, `shell.rs`, `sql.rs`, `windows_shell.rs`
-- `src/core/usage/`: `mod.rs`, `opencode_parse.rs`, `parse.rs`
+## Core Domain (`crates/frontal-core/src/`)
+- `crates/frontal-core/src/backend.rs`
+- `crates/frontal-core/src/config.rs`
+- `crates/frontal-core/src/gzip.rs`
+- `crates/frontal-core/src/history.rs`
+- `crates/frontal-core/src/lib.rs`
+- `crates/frontal-core/src/media.rs`
+- `crates/frontal-core/src/model_catalog.rs`
+- `crates/frontal-core/src/model_spec.rs`
+- `crates/frontal-core/src/protocol/`: `acp.rs`, `agy.rs`, `events.rs`, `mod.rs`, `opencode.rs`
+- `crates/frontal-core/src/security/`: `mod.rs`, `shell.rs`, `sql.rs`, `windows_shell.rs`
+- `crates/frontal-core/src/usage/`: `mod.rs`, `opencode_parse.rs`, `parse.rs`
 
 ## Infrastructure & IPC (`src/infra/`)
 - `src/infra/config_store.rs`

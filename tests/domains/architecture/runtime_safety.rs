@@ -147,7 +147,9 @@ fn test_runtime_safety_anti_pattern_ratchets() {
     let mut violations = Vec::new();
     let mut observed_infra_sleeps = BTreeSet::new();
 
-    for file in collect_rs_files(&root.join("src")) {
+    let mut files = collect_rs_files(&root.join("src"));
+    files.extend(collect_rs_files(&root.join("crates/frontal-core/src")));
+    for file in files {
         let rel = file
             .strip_prefix(root)
             .unwrap()

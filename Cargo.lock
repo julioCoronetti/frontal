@@ -437,6 +437,7 @@ dependencies = [
  "arboard",
  "bytes",
  "crossterm",
+ "frontal-core",
  "futures-util",
  "libc",
  "loom",
@@ -450,6 +451,14 @@ dependencies = [
  "syntect",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "frontal-core"
+version = "0.23.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

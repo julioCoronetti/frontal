@@ -243,7 +243,7 @@ fn backend_kind_variants() -> &'static BTreeSet<String> {
     static VARIANTS: OnceLock<BTreeSet<String>> = OnceLock::new();
     VARIANTS.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let src = fs::read_to_string(root.join("src/core/backend.rs")).unwrap();
+        let src = fs::read_to_string(root.join("crates/frontal-core/src/backend.rs")).unwrap();
         extract_enum_variants(&src, "BackendKind")
     })
 }

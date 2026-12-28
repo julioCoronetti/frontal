@@ -300,7 +300,10 @@ impl BackendRegistry {
         record: &mut SessionRecord,
         probed_empty: &mut HashSet<String>,
     ) -> bool {
-        match record.effective_backend() {
+        match Self::infer_backend_for_conversation(
+            record.conversation_id.as_deref(),
+            record.backend,
+        ) {
             BackendKind::Agy => agy::AgyAdapter.enrich_external_session(record, probed_empty),
             BackendKind::OpenCode => {
                 opencode::OpenCodeAdapter.enrich_external_session(record, probed_empty)

@@ -87,7 +87,8 @@ pub fn count_extern_ffi_blocks(content: &str) -> usize {
 }
 
 fn verify_test_files_are_cfg_test_mounted(root: &Path) {
-    let all_src = collect_rs_files(&root.join("src"));
+    let mut all_src = collect_rs_files(&root.join("src"));
+    all_src.extend(collect_rs_files(&root.join("crates/frontal-core/src")));
     let mut all_contents: Vec<(String, String)> = Vec::new();
     for file in &all_src {
         let rel = file
@@ -176,8 +177,17 @@ fn test_anti_bypass_lint_suppressions_and_unsafe_ratchet() {
     let mut unsafe_counts = BTreeMap::new();
     let mut ffi_counts = BTreeMap::new();
 
-    for dir in ["src", "tests"] {
-        for file in collect_rs_files(&root.join(dir)) {
+    for dir in [
+        "src",
+        "tests",
+        "crates/frontal-core/src",
+        "crates/frontal-core/tests",
+    ] {
+        let dir_path = root.join(dir);
+        if !dir_path.is_dir() {
+            continue;
+        }
+        for file in collect_rs_files(&dir_path) {
             let rel = file
                 .strip_prefix(root)
                 .unwrap()
@@ -190,7 +200,7 @@ fn test_anti_bypass_lint_suppressions_and_unsafe_ratchet() {
                 allow_counts.insert(rel.clone(), sup);
             }
 
-            if dir == "src" && !rel.ends_with("_tests.rs") {
+            if (dir == "src" || dir == "crates/frontal-core/src") && !rel.ends_with("_tests.rs") {
                 let u = count_unsafe_tokens(&content);
                 if u > 0 {
                     unsafe_counts.insert(rel.clone(), u);

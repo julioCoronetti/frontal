@@ -44,13 +44,13 @@ All engines implement the `FrontalEngine` dispatch contract in `src/infra/engine
 
 | Engine | Module | Process Model | Wire Protocol & Media Handling |
 | :--- | :--- | :--- | :--- |
-| **`AcpEngine`** | `src/infra/engine/acp/` | Persistent `agy acp --stdio` process | JSON-RPC 2.0 (`src/core/protocol/acp.rs`) with non-blocking `stdin` writer, async permission auto-approval, and RFC 4648 Base64 `ImageContentBlock` payloads. |
-| **`OpenCodeEngine`** | `src/infra/engine/opencode.rs` | Lazy-spawned per-turn ephemeral supervisor | `opencode run --format json --thinking` (`--auto` in `auto` mode, `--agent plan` in `plan` mode) with `--file` media flags; `OpenCodeStreamParser` (`src/core/protocol/opencode.rs`) maps `step_start`, `text`, `reasoning`, `tool_use` (64-bit FNV-1a `callID` hash), and `step_finish` (step usage summed at engine level into terminal `StreamEvent::Result`). Clean exit (`0`) ends the turn without emitting `ProcessExited`. |
+| **`AcpEngine`** | `src/infra/engine/acp/` | Persistent `agy acp --stdio` process | JSON-RPC 2.0 (`crates/frontal-core/src/protocol/acp.rs`) with non-blocking `stdin` writer, async permission auto-approval, and RFC 4648 Base64 `ImageContentBlock` payloads. |
+| **`OpenCodeEngine`** | `src/infra/engine/opencode.rs` | Lazy-spawned per-turn ephemeral supervisor | `opencode run --format json --thinking` (`--auto` in `auto` mode, `--agent plan` in `plan` mode) with `--file` media flags; `OpenCodeStreamParser` (`crates/frontal-core/src/protocol/opencode.rs`) maps `step_start`, `text`, `reasoning`, `tool_use` (64-bit FNV-1a `callID` hash), and `step_finish` (step usage summed at engine level into terminal `StreamEvent::Result`). Clean exit (`0`) ends the turn without emitting `ProcessExited`. |
 | **`FixtureReplayEngine`** | `src/infra/transport/replay.rs` | In-process replay | Deterministic `.ndjson` event replay via `AgyStreamParser` / `OpenCodeStreamParser` for hermetic integration tests. |
 
 ### 2.2 Cross-Engine Isolation & Model Discovery
 
-- **Backend Selection (`BackendKind` & `BackendDescriptor`)**: `Agy` is the default (`src/core/backend.rs`, re-exported by `src/core/config.rs`). Backend-specific I/O, session compatibility, engine spawning, external history hydration, and usage fetching are isolated behind `BackendAdapter` and `BackendRegistry` (`src/infra/backends/{mod.rs,agy.rs,opencode.rs}`). Switching backend on an active tab clears incompatible `conversation_id` values (`UUID` for Agy vs `ses_*` for OpenCode).
+- **Backend Selection (`BackendKind` & `BackendDescriptor`)**: `Agy` is the default (`crates/frontal-core/src/backend.rs`, re-exported by `crates/frontal-core/src/config.rs`). Backend-specific I/O, session compatibility, engine spawning, external history hydration, and usage fetching are isolated behind `BackendAdapter` and `BackendRegistry` (`src/infra/backends/{mod.rs,agy.rs,opencode.rs}`). Switching backend on an active tab clears incompatible `conversation_id` values (`UUID` for Agy vs `ses_*` for OpenCode).
 - **Dynamic Model Discovery**: Both `agy models` (`src/infra/transport/mod.rs`) and `opencode models` (`src/infra/transport/opencode.rs`) run asynchronously off the UI thread (`10s` timeout) via `BackendRegistry::spawn_model_discovery`, pushing live updates into any open `/model` modal and selectively retrying only undiscovered backends when `/model` opens.
 - **Effort Mapping**: Supports 5 reasoning effort levels (`low`, `medium`, `high`, `xhigh`, `max`). `AcpEngine` negotiates effort over ACP JSON-RPC (`session/set_model` with `-<effort>` suffix or `session/set_config_option` `thought_level`, rather than passing `--effort` to `agy` argv), whereas `OpenCodeEngine` encodes reasoning effort as the `#variant` suffix on `--model` (`Low -> low`, `Medium -> high`, `High`/`XHigh`/`Max` -> `max`).
 
@@ -58,7 +58,7 @@ All engines implement the `FrontalEngine` dispatch contract in `src/infra/engine
 
 ## 3. Repository Layers & Subsystems
 
-### 3.1 Core Domain (`src/core/`)
+### 3.1 Core Domain (`crates/frontal-core/src/`)
 - **`protocol/`**: Canonical `StreamEvent`, `EngineEvent`, `PromptPayload` (`text` + `media: Vec<MediaItem>`), `AgyStreamParser`, `OpenCodeStreamParser`, and ACP JSON-RPC 2.0 wire types.
 - **`security/`**: Deterministic `DangerAssessment` containment matrix (`shell.rs`, `sql.rs`) intercepting destructive shell (`rm -rf`, `git reset --hard`, `git clean -fd`, `dd`) and SQL (`DROP`, `TRUNCATE`) tool calls, suspending stream processing in `suspended_events` until operator approval via `DangerConfirmationModal`.
 - **`usage/`**: Pure quota, subscription plan, and OpenCode stats domain types and parsers (`mod.rs`, `parse.rs`, `opencode_parse.rs`).

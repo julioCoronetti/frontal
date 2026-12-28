@@ -142,7 +142,8 @@ fn test_canonical_feature_map_completeness() {
     assert_eq!(map.generated_by, ".agents/scripts/sync_generated.sh");
 
     let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    let cargo_deps = parse_cargo_prod_dependencies(&manifest);
+    let mut cargo_deps = parse_cargo_prod_dependencies(&manifest);
+    cargo_deps.remove("frontal-core");
     let mapped_deps: BTreeSet<String> = map.dependencies.iter().cloned().collect();
     assert_eq!(
         mapped_deps, cargo_deps,
@@ -214,7 +215,7 @@ fn test_canonical_feature_map_completeness() {
         assert!(root.join(&modal.source).is_file());
     }
 
-    let backend_src = fs::read_to_string(root.join("src/core/backend.rs")).unwrap();
+    let backend_src = fs::read_to_string(root.join("crates/frontal-core/src/backend.rs")).unwrap();
     let code_backends = extract_enum_variants(&backend_src, "BackendKind");
     let mapped_backends: BTreeSet<String> =
         map.backends.iter().map(|b| b.variant.clone()).collect();
@@ -247,7 +248,12 @@ fn test_canonical_feature_map_completeness() {
     );
 
     let structure_md = fs::read_to_string(root.join(".agents/docs/structure.md")).unwrap();
-    for dir in ["src", "tests/common", "tests/domains"] {
+    for dir in [
+        "crates/frontal-core/src",
+        "src",
+        "tests/common",
+        "tests/domains",
+    ] {
         for file in collect_rs_files(&root.join(dir)) {
             let rel = file
                 .strip_prefix(root)
@@ -255,7 +261,7 @@ fn test_canonical_feature_map_completeness() {
                 .to_string_lossy()
                 .replace('\\', "/");
             let expected_entry = if let Some(rest) = rel
-                .strip_prefix("src/core/")
+                .strip_prefix("crates/frontal-core/src/")
                 .or_else(|| rel.strip_prefix("src/infra/"))
                 .or_else(|| rel.strip_prefix("src/ui/"))
                 .or_else(|| rel.strip_prefix("tests/domains/"))

@@ -228,7 +228,11 @@ pub fn find_cycle_nodes(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<Strin
 const KNOWN_INTRA_LAYER_BACK_EDGES: &[(&str, &str, &str)] = &[];
 
 fn check_layer_dag(root: &Path, layer: &str, root_reexports: &BTreeMap<String, (String, String)>) {
-    let layer_dir = root.join("src").join(layer);
+    let layer_dir = if layer == "core" {
+        root.join("crates/frontal-core/src")
+    } else {
+        root.join("src").join(layer)
+    };
     let layer_prefix = format!("src/{}/", layer);
     let files = collect_rs_files(&layer_dir);
 

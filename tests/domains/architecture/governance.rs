@@ -18,10 +18,11 @@ const ADR_ENFORCEMENT_MAP: &[(&str, &str)] = &[
         "ADR-009",
         "tests/domains/engine_and_session/pgid_runtime.rs",
     ),
+    ("ADR-010", "tests/domains/architecture/dependencies.rs"),
 ];
 
 const REQUIRED_AUDIT_SURFACES: &[&str] = &[
-    "src/core",
+    "crates/frontal-core/src",
     "src/infra",
     "src/ui/app",
     "src/ui",

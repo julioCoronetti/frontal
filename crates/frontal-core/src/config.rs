@@ -1,4 +1,4 @@
-pub use crate::core::backend::{BackendDescriptor, BackendKind, SessionKey};
+pub use crate::backend::{BackendDescriptor, BackendKind, SessionKey};
 
 pub const DEFAULT_MODEL: &str = "gemini-3.8-flash-high";
 pub const DEFAULT_EFFORT: &str = "high";
