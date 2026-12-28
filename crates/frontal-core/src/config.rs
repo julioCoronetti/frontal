@@ -220,7 +220,7 @@ fn parse_token_count(value: &str) -> Option<u64> {
         .chars()
         .filter(|ch| *ch != '_' && *ch != ',')
         .collect();
-    cleaned.parse::<u64>().ok().filter(|tokens| *tokens > 0)
+    cleaned.parse::<u64>().ok()
 }
 
 #[cfg(test)]

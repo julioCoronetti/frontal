@@ -1,6 +1,7 @@
 mod core_suite {
     pub mod backend_and_config;
     pub mod core_mutants;
+    pub mod domain_surface;
     pub mod gzip_mutants;
     pub mod opencode_parse;
     pub mod protocol_mutants;
