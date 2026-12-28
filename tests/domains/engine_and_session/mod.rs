@@ -12,4 +12,5 @@ pub mod model_catalog;
 pub mod model_identity;
 pub mod opencode;
 pub mod pgid_runtime;
+pub mod protocol_mutants;
 pub mod turn_meta;
