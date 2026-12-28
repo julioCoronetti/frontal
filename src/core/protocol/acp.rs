@@ -12,29 +12,26 @@ const BASE64_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 pub fn encode_base64(input: &[u8]) -> String {
-    if input.is_empty() {
-        return String::new();
-    }
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    let mut i = 0;
-    while i < input.len() {
-        let b0 = input[i];
-        let b1 = if i + 1 < input.len() { input[i + 1] } else { 0 };
-        let b2 = if i + 2 < input.len() { input[i + 2] } else { 0 };
-        let triple = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
+    for chunk in input.chunks(3) {
+        let triple = u32::from_be_bytes([
+            0,
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ]);
         out.push(BASE64_ALPHABET[((triple >> 18) & 0x3f) as usize] as char);
         out.push(BASE64_ALPHABET[((triple >> 12) & 0x3f) as usize] as char);
-        if i + 1 < input.len() {
-            out.push(BASE64_ALPHABET[((triple >> 6) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            BASE64_ALPHABET[((triple >> 6) & 0x3f) as usize] as char
         } else {
-            out.push('=');
-        }
-        if i + 2 < input.len() {
-            out.push(BASE64_ALPHABET[(triple & 0x3f) as usize] as char);
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            BASE64_ALPHABET[(triple & 0x3f) as usize] as char
         } else {
-            out.push('=');
-        }
-        i += 3;
+            '='
+        });
     }
     out
 }
