@@ -1,10 +1,10 @@
-use frontal::core::backend::BackendKind;
-use frontal::core::config::{sanitize_model_id, UserConfig, DEFAULT_MODE, DEFAULT_MODEL};
-use frontal::core::gzip::{decode_base64, inflate_gzip};
-use frontal::core::media::extract_pasted_image_path;
-use frontal::core::model_catalog::ModelCatalog;
-use frontal::core::model_spec::{ContextWindow, ContextWindowSource, ModelSpec};
-use frontal::core::protocol::{media_uri_to_path, percent_decode_utf8, PromptPayload};
+use frontal_core::backend::BackendKind;
+use frontal_core::config::{sanitize_model_id, UserConfig, DEFAULT_MODE, DEFAULT_MODEL};
+use frontal_core::gzip::{decode_base64, inflate_gzip};
+use frontal_core::media::extract_pasted_image_path;
+use frontal_core::model_catalog::ModelCatalog;
+use frontal_core::model_spec::{ContextWindow, ContextWindowSource, ModelSpec};
+use frontal_core::protocol::{media_uri_to_path, percent_decode_utf8, PromptPayload};
 
 const STORED_WITH_ALL_HEADERS_B64: &str = "H4sIHgAAAAAAAwQARVgxMnRlc3QuYmluAGNvbW1lbnQhAJmpASAA3/9TdG9yZWQgYmxvY2sgcGF5bG9hZCAwMTIzNDU2Nzg5IUC8RDUgAAAA";
 

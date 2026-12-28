@@ -1,7 +1,7 @@
-use frontal::core::protocol::acp::{
+use frontal_core::protocol::acp::{
     encode_base64, parse_prompt_result, parse_session_update, AcpRpcError, AcpStreamState,
 };
-use frontal::core::protocol::{
+use frontal_core::protocol::{
     fnv1a_64, media_source_label, media_uri_to_path, percent_decode_utf8, InitEvent, MediaItem,
     OpenCodeStreamParser, PromptPayload, ProtocolError, ResultData, ResultEvent, ResultStatus,
     StepState, StepType, StreamEvent, ToolInfo,

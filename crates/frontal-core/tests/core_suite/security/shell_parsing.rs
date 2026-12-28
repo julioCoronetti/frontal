@@ -1,4 +1,4 @@
-use frontal::core::security::{split_shell_segments, tokenize_words};
+use frontal_core::security::{split_shell_segments, tokenize_words};
 
 #[test]
 fn split_shell_segments_handles_escapes_and_quotes() {

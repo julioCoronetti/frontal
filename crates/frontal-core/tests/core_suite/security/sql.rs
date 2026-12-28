@@ -1,4 +1,4 @@
-use frontal::core::security::{check_sql_statement, is_likely_sql, RiskCategory};
+use frontal_core::security::{check_sql_statement, is_likely_sql, RiskCategory};
 
 #[test]
 fn check_sql_drop_variants_if_exists_and_target_extraction() {

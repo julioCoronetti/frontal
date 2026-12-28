@@ -2,7 +2,7 @@ mod shell_eval;
 mod shell_parsing;
 mod sql;
 
-use frontal::core::security::{evaluate_command, evaluate_tool_call, RiskCategory};
+use frontal_core::security::{evaluate_command, evaluate_tool_call, RiskCategory};
 use serde_json::json;
 
 #[test]

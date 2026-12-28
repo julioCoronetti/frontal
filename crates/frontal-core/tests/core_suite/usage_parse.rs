@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use frontal::core::usage::parse::{
+use frontal_core::usage::parse::{
     civil_to_days, format_reset_time, is_valid_calendar, parse_available_models, parse_iso_ymd_hms,
     parse_quota_summary_groups,
 };

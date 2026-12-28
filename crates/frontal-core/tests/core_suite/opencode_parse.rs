@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use frontal::core::usage::opencode_parse::{format_reset_epoch, parse_iso_ms, strip_ansi};
+use frontal_core::usage::opencode_parse::{format_reset_epoch, parse_iso_ms, strip_ansi};
 
 #[test]
 fn strip_ansi_handles_csi_osc_bel_osc_st_and_unknown_escapes() {

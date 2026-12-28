@@ -1,4 +1,4 @@
-use frontal::core::gzip::inflate_gzip;
+use frontal_core::gzip::inflate_gzip;
 
 struct BitWriter {
     bytes: Vec<u8>,

@@ -52,7 +52,7 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
             b'/' => 63,
             _ => return Err(String::from("invalid base64 character")),
         };
-        buf = (buf << 6) | u32::from(val);
+        buf = (buf << 6) + u32::from(val);
         bits += 6;
         if bits >= 8 {
             bits -= 8;

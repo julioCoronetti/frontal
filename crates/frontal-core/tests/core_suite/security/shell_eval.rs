@@ -1,4 +1,4 @@
-use frontal::core::security::{evaluate_command, evaluate_shell_segment, RiskCategory};
+use frontal_core::security::{evaluate_command, evaluate_shell_segment, RiskCategory};
 
 #[test]
 fn evaluate_shell_segment_direct_and_subshell_flag_parsing() {

@@ -1,0 +1,9 @@
+mod core_suite {
+    pub mod core_mutants;
+    pub mod gzip_mutants;
+    pub mod opencode_parse;
+    pub mod protocol_mutants;
+    pub mod residual_and_baseline;
+    pub mod security;
+    pub mod usage_parse;
+}
