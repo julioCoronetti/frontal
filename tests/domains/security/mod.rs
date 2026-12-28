@@ -1,3 +1,4 @@
+mod shell_parsing;
 mod sql;
 
 use frontal::core::security::{evaluate_command, evaluate_tool_call, RiskCategory};
