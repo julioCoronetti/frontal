@@ -4,6 +4,7 @@ mod modals;
 mod mode_commands;
 mod model_discovery;
 mod model_effort;
+mod opencode_parse;
 mod respawn_regression;
 mod resume;
 mod resume_delete;
