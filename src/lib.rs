@@ -1,5 +1,5 @@
 pub mod cli;
-pub mod core;
+pub use frontal_core as core;
 pub mod infra;
 #[cfg(kani)]
 mod kani_proofs;

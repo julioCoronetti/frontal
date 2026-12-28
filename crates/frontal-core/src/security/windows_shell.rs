@@ -4,12 +4,10 @@ pub(super) enum PowerShellAction {
     None,
 }
 
-pub(super) fn extract_cmd_subshell(args: &[String]) -> Option<String> {
-    let mut i = 0;
-    while i < args.len() {
-        let lower = args[i].to_ascii_lowercase();
+pub(super) fn extract_cmd_subshell(mut args: &[String]) -> Option<String> {
+    while let Some((arg, rest)) = args.split_first() {
+        let lower = arg.to_ascii_lowercase();
         if lower == "/c" || lower == "/k" {
-            let rest = &args[i + 1..];
             return if rest.is_empty() {
                 None
             } else {
@@ -17,7 +15,7 @@ pub(super) fn extract_cmd_subshell(args: &[String]) -> Option<String> {
             };
         }
         if lower.starts_with('/') {
-            i += 1;
+            args = rest;
             continue;
         }
         break;
@@ -33,17 +31,14 @@ pub(super) fn is_ps_flag_prefix(arg: &str, full: &str, min_len: usize) -> bool {
     lower.len() >= min_len && full.starts_with(&lower)
 }
 
-pub(super) fn extract_powershell_action(args: &[String]) -> PowerShellAction {
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
+pub(super) fn extract_powershell_action(mut args: &[String]) -> PowerShellAction {
+    while let Some((arg, rest)) = args.split_first() {
         if is_ps_flag_prefix(arg, "encodedcommand", 1)
             && !is_ps_flag_prefix(arg, "executionpolicy", 2)
         {
             return PowerShellAction::Encoded;
         }
         if is_ps_flag_prefix(arg, "command", 1) {
-            let rest = &args[i + 1..];
             return if rest.is_empty() {
                 PowerShellAction::None
             } else {
@@ -60,14 +55,14 @@ pub(super) fn extract_powershell_action(args: &[String]) -> PowerShellAction {
             || is_ps_flag_prefix(arg, "outputformat", 2)
             || is_ps_flag_prefix(arg, "workingdirectory", 2)
         {
-            i += 2;
+            args = rest.get(1..).unwrap_or(&[]);
             continue;
         }
         if arg.starts_with('-') || arg.starts_with('/') {
-            i += 1;
+            args = rest;
             continue;
         }
-        return PowerShellAction::Command(args[i..].join(" "));
+        return PowerShellAction::Command(args.join(" "));
     }
     PowerShellAction::None
 }

@@ -1,6 +1,6 @@
 phase("Audit Scope")
 targets = args.get("targets") or [
-    "src/core",
+    "crates/frontal-core/src",
     "src/infra",
     "src/ui/app",
     "src/ui",

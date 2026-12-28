@@ -34,26 +34,18 @@ fn evaluate_command_with_depth(raw: &str, depth: usize) -> Option<DangerAssessme
         .find_map(|seg| evaluate_shell_segment_with_depth(seg, trimmed, depth))
 }
 
-fn is_posix_escape_target(next: char) -> bool {
-    matches!(next, '\'' | '"' | ';' | '|' | '&' | '\n')
-}
-
 pub fn split_shell_segments(cmd: &str) -> Vec<&str> {
     let mut segments = Vec::new();
     let (mut in_single, mut in_double) = (false, false);
     let mut start = 0;
     let chars: Vec<(usize, char)> = cmd.char_indices().collect();
-    let n = chars.len();
-    let mut idx = 0;
+    let mut rem: &[(usize, char)] = &chars;
+    let mut prev: Option<char> = None;
 
-    while idx < n {
-        let (byte_pos, ch) = chars[idx];
-        if ch == '\\'
-            && !in_single
-            && idx + 1 < n
-            && (is_posix_escape_target(chars[idx + 1].1) || chars[idx + 1].1 == '\\')
-        {
-            idx += 2;
+    while let Some((&(byte_pos, ch), rest)) = rem.split_first() {
+        if ch == '\\' && !in_single {
+            prev = None;
+            rem = rest.get(1..).unwrap_or(&[]);
             continue;
         }
         if ch == '\'' && !in_double {
@@ -61,25 +53,29 @@ pub fn split_shell_segments(cmd: &str) -> Vec<&str> {
         } else if ch == '"' && !in_single {
             in_double = !in_double;
         } else if !in_single && !in_double {
-            let is_and_or = (ch == '&' || ch == '|') && idx + 1 < n && chars[idx + 1].1 == ch;
+            let is_double_amp = ch == '&' && rest.first().is_some_and(|&(_, next)| next == '&');
             let is_redirection_amp = ch == '&'
-                && ((idx > 0 && matches!(chars[idx - 1].1, '>' | '<'))
-                    || (idx + 1 < n && matches!(chars[idx + 1].1, '>' | '<')));
-            let is_single_amp = ch == '&' && !is_and_or && !is_redirection_amp;
-            if is_and_or || is_single_amp || ch == ';' || ch == '\n' || ch == '|' {
+                && (matches!(prev, Some('>' | '<'))
+                    || rest
+                        .first()
+                        .is_some_and(|&(_, next)| matches!(next, '>' | '<')));
+            let is_single_amp = ch == '&' && !is_double_amp && !is_redirection_amp;
+            if is_double_amp || is_single_amp || ch == ';' || ch == '\n' || ch == '|' {
                 let seg = cmd[start..byte_pos].trim();
                 if !seg.is_empty() {
                     segments.push(seg);
                 }
-                if is_and_or {
-                    start = chars[idx + 1].0 + chars[idx + 1].1.len_utf8();
-                    idx += 2;
+                if is_double_amp {
+                    start = byte_pos + 2;
+                    prev = Some('&');
+                    rem = &rest[1..];
                     continue;
                 }
                 start = byte_pos + ch.len_utf8();
             }
         }
-        idx += 1;
+        prev = Some(ch);
+        rem = rest;
     }
     let tail = cmd[start..].trim();
     if !tail.is_empty() {
@@ -93,22 +89,21 @@ pub fn tokenize_words(segment: &str) -> Vec<String> {
     let mut current = String::new();
     let (mut in_single, mut in_double) = (false, false);
     let chars: Vec<char> = segment.chars().collect();
-    let n = chars.len();
-    let mut i = 0;
+    let mut rem: &[char] = &chars;
 
-    while i < n {
-        let ch = chars[i];
-        if ch == '\\' && !in_single && i + 1 < n {
-            let next = chars[i + 1];
-            let escapes_quote_or_ws = if in_double {
-                next == '"'
-            } else {
-                matches!(next, ' ' | '\t' | '\'' | '"' | ';' | '|' | '&')
-            };
-            if escapes_quote_or_ws {
-                current.push(next);
-                i += 2;
-                continue;
+    while let Some((&ch, rest)) = rem.split_first() {
+        if ch == '\\' && !in_single {
+            if let Some(&next) = rest.first() {
+                let escapes_quote_or_ws = if in_double {
+                    next == '"'
+                } else {
+                    matches!(next, ' ' | '\t' | '\'' | '"' | ';' | '|' | '&')
+                };
+                if escapes_quote_or_ws {
+                    current.push(next);
+                    rem = &rest[1..];
+                    continue;
+                }
             }
         }
         if ch == '\'' && !in_double {
@@ -122,7 +117,7 @@ pub fn tokenize_words(segment: &str) -> Vec<String> {
         } else {
             current.push(ch);
         }
-        i += 1;
+        rem = rest;
     }
     if !current.is_empty() {
         words.push(current);
@@ -134,24 +129,22 @@ pub fn evaluate_shell_segment(seg: &str, full_cmd: &str) -> Option<DangerAssessm
     evaluate_shell_segment_with_depth(seg, full_cmd, 0)
 }
 
-fn extract_subshell_command(args: &[String]) -> Option<&str> {
-    let mut i = 0;
+fn extract_subshell_command(mut args: &[String]) -> Option<&str> {
     let mut saw_c = false;
-    while i < args.len() {
-        let arg = &args[i];
+    while let Some((arg, rest)) = args.split_first() {
         if arg == "--" {
             return if saw_c {
-                args.get(i + 1).map(String::as_str)
+                rest.first().map(String::as_str)
             } else {
                 None
             };
         }
         if matches!(arg.as_str(), "--rcfile" | "--init-file") {
-            i += 2;
+            args = rest.get(1..).unwrap_or(&[]);
             continue;
         }
         if arg.starts_with("--") {
-            i += 1;
+            args = rest;
             continue;
         }
         if (arg.starts_with('-') || arg.starts_with('+')) && arg.len() > 1 {
@@ -160,10 +153,10 @@ fn extract_subshell_command(args: &[String]) -> Option<&str> {
                 saw_c = true;
             }
             if flags.contains('o') || flags.contains('O') {
-                i += 2;
+                args = rest.get(1..).unwrap_or(&[]);
                 continue;
             }
-            i += 1;
+            args = rest;
             continue;
         }
         return if saw_c { Some(arg.as_str()) } else { None };
@@ -177,39 +170,31 @@ fn evaluate_shell_segment_with_depth(
     depth: usize,
 ) -> Option<DangerAssessment> {
     let raw_words = tokenize_words(seg);
-    if raw_words.is_empty() {
-        return None;
-    }
+    let mut words: &[String] = &raw_words;
 
-    let mut idx = 0;
-    while idx < raw_words.len() && raw_words[idx].contains('=') && !raw_words[idx].starts_with('-')
-    {
-        idx += 1;
+    while let Some(first) = words.first() {
+        if first.contains('=') && !first.starts_with('-') {
+            words = &words[1..];
+        } else {
+            break;
+        }
     }
-    while idx < raw_words.len() {
-        let base = extract_basename(&raw_words[idx]);
+    while let Some(first) = words.first() {
+        let base = extract_basename(first);
         if !matches!(
             base.as_str(),
             "sudo" | "env" | "nohup" | "time" | "command" | "exec"
         ) {
             break;
         }
-        idx += 1;
-        while idx < raw_words.len() && raw_words[idx].starts_with('-') {
-            idx += 1;
+        words = &words[1..];
+        while words.first().is_some_and(|w| w.starts_with('-')) {
+            words = &words[1..];
         }
     }
-    if idx >= raw_words.len() {
-        return None;
-    }
+    let (raw_exe, args) = words.split_first()?;
 
-    let raw_exe = &raw_words[idx];
     let exe = extract_basename(raw_exe);
-    let args = &raw_words[idx + 1..];
-
-    if is_safe_read_command(&exe) {
-        return None;
-    }
     if matches!(exe.as_str(), "sh" | "bash" | "zsh" | "dash") {
         if let Some(inner) = extract_subshell_command(args) {
             return evaluate_command_with_depth(inner, depth + 1);
@@ -324,21 +309,21 @@ fn evaluate_shell_segment_with_depth(
 }
 
 fn evaluate_git_command(args: &[String], full_cmd: &str) -> Option<DangerAssessment> {
-    let mut i = 0;
-    while i < args.len() && args[i].starts_with('-') {
-        i += if matches!(
-            args[i].as_str(),
+    let mut rest = args;
+    while let Some((flag, after)) = rest.split_first() {
+        if !flag.starts_with('-') {
+            break;
+        }
+        rest = if matches!(
+            flag.as_str(),
             "-C" | "-c" | "--work-tree" | "--git-dir" | "--namespace"
         ) {
-            2
+            after.get(1..).unwrap_or(&[])
         } else {
-            1
+            after
         };
     }
-    if i >= args.len() {
-        return None;
-    }
-    let (sub, sub_args) = (&args[i], &args[i + 1..]);
+    let (sub, sub_args) = rest.split_first()?;
     if sub == "reset" && sub_args.iter().any(|a| a == "--hard") {
         return Some(danger_assessment(
             RiskCategory::DestructiveVcs,
@@ -401,23 +386,4 @@ fn extract_basename(path_str: &str) -> String {
         }
     }
     lower
-}
-
-fn is_safe_read_command(exe: &str) -> bool {
-    matches!(
-        exe,
-        "cat"
-            | "ls"
-            | "grep"
-            | "rg"
-            | "echo"
-            | "printf"
-            | "head"
-            | "tail"
-            | "less"
-            | "more"
-            | "wc"
-            | "stat"
-            | "find"
-    )
 }

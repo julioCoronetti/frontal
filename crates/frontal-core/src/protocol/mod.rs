@@ -113,19 +113,20 @@ impl From<&String> for PromptPayload {
 }
 
 pub fn percent_decode_utf8(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
-                out.push((hi << 4) | lo);
-                i += 3;
-                continue;
+    let mut rest = input.as_bytes();
+    let mut out = Vec::with_capacity(rest.len());
+    while let Some((&b, tail)) = rest.split_first() {
+        if b == b'%' {
+            if let [hi, lo, after @ ..] = tail {
+                if let (Some(h), Some(l)) = (hex_nibble(*hi), hex_nibble(*lo)) {
+                    out.push(h * 16 + l);
+                    rest = after;
+                    continue;
+                }
             }
         }
-        out.push(bytes[i]);
-        i += 1;
+        out.push(b);
+        rest = tail;
     }
     String::from_utf8_lossy(&out).into_owned()
 }
@@ -172,10 +173,6 @@ pub fn media_uri_to_path(uri: &str) -> String {
     }
     if rest.starts_with('/') {
         return strip_windows_uri_leading_slash(percent_decode_utf8(rest));
-    }
-    let bytes = rest.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        return percent_decode_utf8(rest);
     }
     if let Some((host, share)) = rest.split_once('/') {
         if !host.is_empty() && !host.contains(':') && !share.is_empty() {

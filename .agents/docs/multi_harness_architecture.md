@@ -17,19 +17,19 @@ Technical reference for Frontal's multi-backend architecture (`Agy` via ACP JSON
 
 | Component | Symbol | Location | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **Backend Descriptors** | `BackendKind`, `BackendDescriptor`, `SessionKey` | `src/core/backend.rs` | Pure identifiers, capabilities, mode/effort policies, and composite session keys. |
+| **Backend Descriptors** | `BackendKind`, `BackendDescriptor`, `SessionKey` | `crates/frontal-core/src/backend.rs` | Pure identifiers, capabilities, mode/effort policies, and composite session keys. |
 | **Backend Registry** | `BackendAdapter`, `BackendRegistry` | `src/infra/backends/{mod.rs,agy.rs,opencode.rs}` | Static dispatch for engine spawn, model discovery, catalog loading, external history/deletion, and usage/stats. |
 | **Engine Dispatcher** | `FrontalEngine` | `src/infra/engine/mod.rs` & `src/infra/session/{mod.rs,config.rs,lifecycle.rs}` | Unified session multiplexing (`Acp`, `OpenCode`, `Replay`) and pre-attach envelope buffering. |
 | **Agy Engine** | `AcpEngine` | `src/infra/engine/acp/{mod.rs,coordinator.rs,handshake.rs,setup.rs}` | Persistent `agy acp --stdio` JSON-RPC 2.0 client with Base64 `ImageContentBlock` attachments and `usage_update` (`size` + `used`) handling. |
 | **OpenCode Engine** | `OpenCodeEngine` | `src/infra/engine/opencode.rs` | Per-turn `opencode run` supervisor with `--file` attachments and lock-free `AtomicI32` `interrupt()`. |
-| **Stream Parsers** | `AgyStreamParser`, `OpenCodeStreamParser`, `parse_session_update` | `src/core/protocol/{agy.rs,opencode.rs,acp.rs}` | Pure protocol decoders producing canonical `StreamEvent` values (`AgyStreamParser` retained for `FixtureReplayEngine`). |
+| **Stream Parsers** | `AgyStreamParser`, `OpenCodeStreamParser`, `parse_session_update` | `crates/frontal-core/src/protocol/{agy.rs,opencode.rs,acp.rs}` | Pure protocol decoders producing canonical `StreamEvent` values (`AgyStreamParser` retained for `FixtureReplayEngine`). |
 | **Model Discovery** | `fetch_available_models`, `fetch_opencode_models` | `src/infra/transport/{mod.rs,opencode.rs}` | Async CLI discovery (`agy models`, `opencode models`, 10s timeout) with ANSI stripping and fallback normalization. |
 
 ---
 
 ## 3. OpenCode Stream Translator (`OpenCodeStreamParser`)
 
-`opencode run --format json --thinking` emits one NDJSON event per line on `stdout`, translated into `StreamEvent` (`src/core/protocol/events.rs`):
+`opencode run --format json --thinking` emits one NDJSON event per line on `stdout`, translated into `StreamEvent` (`crates/frontal-core/src/protocol/events.rs`):
 
 1. **`type: "step_start"`:** Extracts `sessionID` (e.g. `ses_...`) into `StreamEvent::Init` so `SessionManager` and `TabState` record the conversation ID on turn 1.
 2. **`type: "text"`:** Extracts `part.text` into `StreamEvent::StepUpdate` (`StepType::AgentResponse`, `text_delta`). Empty text returns `Ok(None)`.

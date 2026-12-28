@@ -307,3 +307,14 @@ pub struct SessionEnvelope {
     pub session_id: SessionId,
     pub event: EngineEvent,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ResultEvent, StreamEvent};
+
+    #[test]
+    fn stream_event_is_result_fast_fail_guard() {
+        assert!(!StreamEvent::Unknown.is_result());
+        assert!(StreamEvent::Result(ResultEvent::default()).is_result());
+    }
+}

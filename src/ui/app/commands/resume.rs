@@ -1,5 +1,5 @@
 use crate::config::BackendKind;
-use crate::infra::history::TitleSource;
+use crate::infra::history::{SessionRecordExt, TitleSource};
 use crate::ui::app::App;
 use crate::ui::modal::{Modal, ModalAction};
 

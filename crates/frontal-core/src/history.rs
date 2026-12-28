@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::backend::BackendKind;
-use crate::core::protocol::TokenUsage;
+use crate::backend::BackendKind;
+use crate::protocol::TokenUsage;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TitleSource {

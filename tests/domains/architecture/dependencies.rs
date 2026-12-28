@@ -6,6 +6,7 @@ const ALLOWED_DEPENDENCIES: &[&str] = &[
     "arboard",
     "bytes",
     "crossterm",
+    "frontal-core",
     "futures-util",
     "pulldown-cmark",
     "ratatui",
@@ -18,15 +19,22 @@ const ALLOWED_DEPENDENCIES: &[&str] = &[
     "tokio-util",
 ];
 
+const ALLOWED_CORE_DEPENDENCIES: &[&str] = &["serde", "serde_json"];
+
 const ALLOWED_UNIX_DEPENDENCIES: &[&str] = &["libc"];
 
 const ALLOWED_DEV_DEPENDENCIES: &[&str] = &["loom", "proptest"];
 
 const ALLOWED_CARGO_SECTIONS: &[&str] = &[
+    "workspace",
+    "workspace.package",
+    "workspace.lints.rust",
+    "workspace.lints.clippy",
     "package",
     "dependencies",
     "target.'cfg(unix)'.dependencies",
     "dev-dependencies",
+    "lints",
     "lints.rust",
     "lints.clippy",
     "profile.dev",
@@ -170,23 +178,74 @@ fn validate_cargo_manifest_policy(manifest: &str) -> Result<(), String> {
     }
 
     let rust_lints = sections
-        .get("lints.rust")
-        .ok_or_else(|| "Cargo.toml must declare [lints.rust]".to_string())?;
+        .get("workspace.lints.rust")
+        .or_else(|| sections.get("lints.rust"))
+        .ok_or_else(|| {
+            "Cargo.toml must declare [workspace.lints.rust] or [lints.rust]".to_string()
+        })?;
     for lint in REQUIRED_RUST_DENY_LINTS {
         if rust_lints.get(*lint).map(String::as_str) != Some("\"deny\"") {
-            return Err(format!("Cargo.toml [lints.rust] must deny {}", lint));
+            return Err(format!("Cargo.toml rust lints must deny {}", lint));
         }
     }
 
     let clippy_lints = sections
-        .get("lints.clippy")
-        .ok_or_else(|| "Cargo.toml must declare [lints.clippy]".to_string())?;
+        .get("workspace.lints.clippy")
+        .or_else(|| sections.get("lints.clippy"))
+        .ok_or_else(|| {
+            "Cargo.toml must declare [workspace.lints.clippy] or [lints.clippy]".to_string()
+        })?;
     for lint in REQUIRED_CLIPPY_DENY_LINTS {
         if clippy_lints.get(*lint).map(String::as_str) != Some("\"deny\"") {
-            return Err(format!("Cargo.toml [lints.clippy] must deny {}", lint));
+            return Err(format!("Cargo.toml clippy lints must deny {}", lint));
         }
     }
 
+    Ok(())
+}
+
+fn validate_core_manifest_policy(manifest: &str) -> Result<(), String> {
+    let sections = parse_toml_sections(manifest);
+    let allowed_sections: BTreeSet<&str> =
+        ["package", "dependencies", "lints"].into_iter().collect();
+    let unexpected: Vec<&str> = sections
+        .keys()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty() && !allowed_sections.contains(s))
+        .collect();
+    if !unexpected.is_empty() {
+        return Err(format!(
+            "Unauthorized crates/frontal-core/Cargo.toml section(s): {:?}",
+            unexpected
+        ));
+    }
+    let deps: BTreeSet<&str> = sections
+        .get("dependencies")
+        .map(|m| m.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let allowed: BTreeSet<&str> = ALLOWED_CORE_DEPENDENCIES.iter().copied().collect();
+    if deps != allowed {
+        return Err(format!(
+            "crates/frontal-core/Cargo.toml [dependencies] must be exactly {:?}, observed {:?}",
+            allowed, deps
+        ));
+    }
+    let pkg = sections
+        .get("package")
+        .ok_or_else(|| "crates/frontal-core/Cargo.toml missing [package]".to_string())?;
+    if pkg.get("version.workspace").map(String::as_str) != Some("true") {
+        return Err(
+            "crates/frontal-core/Cargo.toml must inherit version.workspace = true".to_string(),
+        );
+    }
+    let lints = sections
+        .get("lints")
+        .ok_or_else(|| "crates/frontal-core/Cargo.toml missing [lints]".to_string())?;
+    if lints.get("workspace").map(String::as_str) != Some("true") {
+        return Err(
+            "crates/frontal-core/Cargo.toml must inherit [lints] workspace = true".to_string(),
+        );
+    }
     Ok(())
 }
 
@@ -195,6 +254,10 @@ fn test_cargo_dependencies_and_lint_governance() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
     if let Err(err) = validate_cargo_manifest_policy(&manifest) {
+        panic!("{}", err);
+    }
+    let core_manifest = fs::read_to_string(root.join("crates/frontal-core/Cargo.toml")).unwrap();
+    if let Err(err) = validate_core_manifest_policy(&core_manifest) {
         panic!("{}", err);
     }
 

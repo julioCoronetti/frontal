@@ -1,4 +1,4 @@
-pub use crate::core::backend::{BackendDescriptor, BackendKind, SessionKey};
+pub use crate::backend::{BackendDescriptor, BackendKind, SessionKey};
 
 pub const DEFAULT_MODEL: &str = "gemini-3.8-flash-high";
 pub const DEFAULT_EFFORT: &str = "high";
@@ -113,7 +113,7 @@ impl UserConfig {
                 continue;
             }
             match k {
-                "model" if !v.is_empty() => {
+                "model" => {
                     let sanitized = sanitize_model_id(v);
                     if !sanitized.is_empty() {
                         if sanitized != v {
@@ -220,7 +220,7 @@ fn parse_token_count(value: &str) -> Option<u64> {
         .chars()
         .filter(|ch| *ch != '_' && *ch != ',')
         .collect();
-    cleaned.parse::<u64>().ok().filter(|tokens| *tokens > 0)
+    cleaned.parse::<u64>().ok()
 }
 
 #[cfg(test)]

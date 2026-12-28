@@ -52,7 +52,7 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
             b'/' => 63,
             _ => return Err(String::from("invalid base64 character")),
         };
-        buf = (buf << 6) | u32::from(val);
+        buf = (buf << 6) + u32::from(val);
         bits += 6;
         if bits >= 8 {
             bits -= 8;
@@ -73,9 +73,6 @@ pub fn inflate_gzip(input: &[u8]) -> Result<Vec<u8>, String> {
     let mut pos = 10usize;
 
     if flags & 0x04 != 0 {
-        if pos + 2 > input.len() {
-            return Err(String::from("truncated gzip extra header"));
-        }
         let xlen = u16::from_le_bytes([input[pos], input[pos + 1]]) as usize;
         pos = pos
             .checked_add(2 + xlen)
@@ -98,15 +95,15 @@ pub fn inflate_gzip(input: &[u8]) -> Result<Vec<u8>, String> {
     inflate_deflate(&input[pos..input.len() - 8])
 }
 
-fn skip_cstring(input: &[u8], mut pos: usize) -> Result<usize, String> {
-    while pos < input.len() {
-        let byte = input[pos];
-        pos += 1;
-        if byte == 0 {
-            return Ok(pos);
-        }
-    }
-    Err(String::from("unterminated gzip header string"))
+fn skip_cstring(input: &[u8], pos: usize) -> Result<usize, String> {
+    let tail = input
+        .get(pos..)
+        .ok_or_else(|| String::from("unterminated gzip header string"))?;
+    let nul = tail
+        .iter()
+        .position(|&b| b == 0)
+        .ok_or_else(|| String::from("unterminated gzip header string"))?;
+    Ok(pos + nul + 1)
 }
 
 struct BitReader<'a> {
@@ -162,17 +159,9 @@ impl<'a> BitReader<'a> {
     }
 
     fn read_aligned_bytes(&mut self, len: usize, out: &mut Vec<u8>) -> Result<(), String> {
-        self.align_byte();
-        let mut remaining = len;
-        while remaining > 0 && self.bit_count >= 8 {
-            out.push((self.bit_buf & 0xff) as u8);
-            self.bit_buf >>= 8;
-            self.bit_count -= 8;
-            remaining -= 1;
-        }
         let end = self
             .pos
-            .checked_add(remaining)
+            .checked_add(len)
             .ok_or_else(|| String::from("deflate stored block overflow"))?;
         let slice = self
             .data
@@ -256,6 +245,10 @@ impl HuffmanTable {
 }
 
 fn inflate_deflate(input: &[u8]) -> Result<Vec<u8>, String> {
+    inflate_deflate_with_limit(input, MAX_DECOMPRESSED_BYTES)
+}
+
+fn inflate_deflate_with_limit(input: &[u8], max_bytes: usize) -> Result<Vec<u8>, String> {
     let mut reader = BitReader::new(input);
     let mut out = Vec::new();
 
@@ -270,7 +263,7 @@ fn inflate_deflate(input: &[u8]) -> Result<Vec<u8>, String> {
                 if len != !nlen {
                     return Err(String::from("corrupt deflate stored block length"));
                 }
-                if out.len().saturating_add(usize::from(len)) > MAX_DECOMPRESSED_BYTES {
+                if out.len().saturating_add(usize::from(len)) > max_bytes {
                     return Err(String::from("decompressed payload exceeds size limit"));
                 }
                 reader.read_aligned_bytes(usize::from(len), &mut out)?;
@@ -284,11 +277,11 @@ fn inflate_deflate(input: &[u8]) -> Result<Vec<u8>, String> {
                 let dist_lengths = [5u8; 32];
                 let lit_table = HuffmanTable::from_lengths(&lit_lengths)?;
                 let dist_table = HuffmanTable::from_lengths(&dist_lengths)?;
-                decode_huffman_block(&mut reader, &lit_table, &dist_table, &mut out)?;
+                decode_huffman_block(&mut reader, &lit_table, &dist_table, &mut out, max_bytes)?;
             }
             2 => {
                 let (lit_table, dist_table) = read_dynamic_tables(&mut reader)?;
-                decode_huffman_block(&mut reader, &lit_table, &dist_table, &mut out)?;
+                decode_huffman_block(&mut reader, &lit_table, &dist_table, &mut out, max_bytes)?;
             }
             _ => return Err(String::from("invalid deflate block type")),
         }
@@ -353,11 +346,12 @@ fn decode_huffman_block(
     lit_table: &HuffmanTable,
     dist_table: &HuffmanTable,
     out: &mut Vec<u8>,
+    max_bytes: usize,
 ) -> Result<(), String> {
     loop {
         let sym = lit_table.decode(reader)?;
         if sym < 256 {
-            if out.len() >= MAX_DECOMPRESSED_BYTES {
+            if out.len() >= max_bytes {
                 return Err(String::from("decompressed payload exceeds size limit"));
             }
             out.push(sym as u8);
@@ -381,7 +375,7 @@ fn decode_huffman_block(
             if distance == 0 || distance > out.len() {
                 return Err(String::from("deflate back-reference out of bounds"));
             }
-            if out.len().saturating_add(copy_len) > MAX_DECOMPRESSED_BYTES {
+            if out.len().saturating_add(copy_len) > max_bytes {
                 return Err(String::from("decompressed payload exceeds size limit"));
             }
             let start = out.len() - distance;
@@ -390,5 +384,72 @@ fn decode_huffman_block(
                 out.push(byte);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inflate_deflate_with_limit;
+
+    fn push_bits(out: &mut Vec<u8>, buf: &mut u64, count: &mut u8, val: u32, bits: u8, msb: bool) {
+        for i in 0..bits {
+            let bit = if msb {
+                (val >> (bits - 1 - i)) & 1
+            } else {
+                (val >> i) & 1
+            };
+            *buf |= u64::from(bit) << *count;
+            *count += 1;
+            if *count == 8 {
+                out.push(*buf as u8);
+                *buf = 0;
+                *count = 0;
+            }
+        }
+    }
+
+    fn fixed_rle_a(len_sym: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        let (mut buf, mut count) = (0u64, 0u8);
+        push_bits(&mut out, &mut buf, &mut count, 1, 1, false);
+        push_bits(&mut out, &mut buf, &mut count, 1, 2, false);
+        push_bits(&mut out, &mut buf, &mut count, 0x30 + 65, 8, true);
+        push_bits(&mut out, &mut buf, &mut count, len_sym - 256, 7, true);
+        push_bits(&mut out, &mut buf, &mut count, 0, 1, false);
+        push_bits(&mut out, &mut buf, &mut count, 0, 5, true);
+        push_bits(&mut out, &mut buf, &mut count, 0, 7, true);
+        if count > 0 {
+            out.push(buf as u8);
+        }
+        out
+    }
+
+    #[test]
+    fn inflate_deflate_limit_checks_stored_and_huffman_boundaries() {
+        let mut stored_16 = vec![0x01, 16, 0, !16u8, 0xff];
+        stored_16.extend(std::iter::repeat_n(b'a', 16));
+        assert_eq!(
+            inflate_deflate_with_limit(&stored_16, 16).unwrap(),
+            vec![b'a'; 16]
+        );
+
+        let mut stored_18 = vec![0x01, 18, 0, !18u8, 0xff];
+        stored_18.extend(std::iter::repeat_n(b'a', 18));
+        assert_eq!(
+            inflate_deflate_with_limit(&stored_18, 16).unwrap_err(),
+            "decompressed payload exceeds size limit"
+        );
+
+        let huff_16 = fixed_rle_a(267);
+        assert_eq!(
+            inflate_deflate_with_limit(&huff_16, 16).unwrap(),
+            vec![b'A'; 16]
+        );
+
+        let huff_18 = fixed_rle_a(268);
+        assert_eq!(
+            inflate_deflate_with_limit(&huff_18, 16).unwrap_err(),
+            "decompressed payload exceeds size limit"
+        );
     }
 }
