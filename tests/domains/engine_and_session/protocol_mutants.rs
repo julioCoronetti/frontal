@@ -2,9 +2,9 @@ use frontal::core::protocol::acp::{
     encode_base64, parse_prompt_result, parse_session_update, AcpRpcError, AcpStreamState,
 };
 use frontal::core::protocol::{
-    fnv1a_64, media_source_label, media_uri_to_path, percent_decode_utf8, MediaItem,
-    OpenCodeStreamParser, PromptPayload, ProtocolError, ResultStatus, StepState, StepType,
-    StreamEvent,
+    fnv1a_64, media_source_label, media_uri_to_path, percent_decode_utf8, InitEvent, MediaItem,
+    OpenCodeStreamParser, PromptPayload, ProtocolError, ResultData, ResultEvent, ResultStatus,
+    StepState, StepType, StreamEvent, ToolInfo,
 };
 use serde_json::{json, Value};
 
@@ -295,4 +295,49 @@ fn acp_parse_prompt_result_covers_error_branch_stop_reason_and_model() {
     let rd_stop = re_stop.result.unwrap();
     assert_eq!(rd_stop.status, Some(ResultStatus::Error));
     assert_eq!(rd_stop.model.as_deref(), Some("m1"));
+}
+
+#[test]
+fn events_tool_info_parameters_text_and_stream_event_conversation_id() {
+    let obj_info = ToolInfo {
+        parameters: Some(json!({"cmd": "ls"})),
+        ..Default::default()
+    };
+    assert_eq!(obj_info.parameters_text().as_deref(), Some("cmd: \"ls\""));
+
+    let str_info = ToolInfo {
+        parameters: Some(json!("raw")),
+        ..Default::default()
+    };
+    assert_eq!(str_info.parameters_text().as_deref(), Some("raw"));
+    assert_eq!(ToolInfo::default().parameters_text(), None);
+    assert_eq!(
+        ToolInfo {
+            parameters: Some(Value::Null),
+            ..Default::default()
+        }
+        .parameters_text(),
+        None
+    );
+
+    let init_ev = StreamEvent::Init(InitEvent {
+        conversation_id: Some("c-init".into()),
+        init: None,
+    });
+    assert_eq!(init_ev.conversation_id(), Some("c-init"));
+
+    let res_direct = StreamEvent::Result(ResultEvent {
+        conversation_id: Some("c-res".into()),
+        result: None,
+    });
+    assert_eq!(res_direct.conversation_id(), Some("c-res"));
+
+    let res_nested = StreamEvent::Result(ResultEvent {
+        conversation_id: None,
+        result: Some(ResultData {
+            conversation_id: Some("c-inner".into()),
+            ..Default::default()
+        }),
+    });
+    assert_eq!(res_nested.conversation_id(), Some("c-inner"));
 }
