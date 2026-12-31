@@ -87,6 +87,7 @@ fn test_conversation_title_fallback_from_store() {
 
 #[test]
 fn test_conversation_title_prefers_custom_local_title_over_external_agy_db() {
+    let _lock = crate::common::PGID_TEST_LOCK.blocking_lock();
     let guard = TempDirGuard::new("conv_title_custom_precedence");
     let _home = crate::common::EnvRestore::set("HOME", &guard.0);
     let _userprofile = crate::common::EnvRestore::set("USERPROFILE", &guard.0);
