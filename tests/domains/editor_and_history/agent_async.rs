@@ -73,6 +73,10 @@ fn test_agent_db_helpers_and_nonblocking_worker_cache() {
     history.flush();
     assert_eq!(
         query_agent_conversation_title_at(&agent_db, "conv-ext-1").as_deref(),
+        Some("Alpha Title")
+    );
+    assert_eq!(
+        history.cached_agent_title("conv-ext-1").as_deref(),
         Some("Renamed Off-Thread")
     );
 
