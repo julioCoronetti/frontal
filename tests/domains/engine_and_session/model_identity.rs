@@ -129,19 +129,31 @@ async fn test_mode_permission_gating_toml_sanitization_and_respawn_guards() {
     assert!(toml.contains("mode = \"planinjected\""));
 
     let mut engine_cfg = EngineConfig::new_isolated();
-    assert!(engine_cfg.allows_auto_permissions());
-    assert!(engine_cfg
+    assert!(!engine_cfg.dangerously_skip_permissions);
+    assert!(!engine_cfg.allows_dangerously_skip_permissions());
+    assert!(engine_cfg.allows_opencode_auto());
+    assert!(engine_cfg.allows_acp_auto_approve());
+    assert!(!engine_cfg
         .build_acp_args()
         .contains(&"--dangerously-skip-permissions".to_string()));
     assert!(build_opencode_args(&engine_cfg, None, "hi").contains(&"--auto".to_string()));
 
+    engine_cfg.dangerously_skip_permissions = true;
+    assert!(engine_cfg.allows_dangerously_skip_permissions());
+    assert!(engine_cfg
+        .build_acp_args()
+        .contains(&"--dangerously-skip-permissions".to_string()));
+
     for restricted in ["plan", "accept-edits"] {
         engine_cfg.mode = Some(restricted.to_string());
-        assert!(!engine_cfg.allows_auto_permissions());
+        assert!(!engine_cfg.allows_dangerously_skip_permissions());
+        assert!(!engine_cfg.allows_opencode_auto());
         assert!(!engine_cfg
             .build_acp_args()
             .contains(&"--dangerously-skip-permissions".to_string()));
     }
+    engine_cfg.dangerously_skip_permissions = false;
+    assert!(!engine_cfg.allows_acp_auto_approve());
     engine_cfg.mode = Some("plan".to_string());
     let oc_plan = build_opencode_args(&engine_cfg, None, "hi");
     assert!(!oc_plan.contains(&"--auto".to_string()));
@@ -246,4 +258,66 @@ for line in sys.stdin:
     let _ = err_mgr
         .shutdown_session(&err_sid, Duration::from_millis(200))
         .await;
+}
+
+#[tokio::test]
+async fn test_acp_non_auto_mode_cancels_permission_request_by_default() {
+    use frontal::protocol::{EngineEvent, PromptPayload, StreamEvent};
+    use frontal::session::SessionManager;
+    use std::time::Duration;
+
+    let _lock = crate::common::PGID_TEST_LOCK.lock().await;
+    let guard = crate::common::TempDirGuard::new("mock_acp_perm_cancel");
+    let wire_log = guard.path().join("wire.jsonl");
+    let script = format!(
+        r#"#!/usr/bin/env python3
+import sys, json
+with open(r"{}", "w", encoding="utf-8") as log:
+    for line in sys.stdin:
+        msg = json.loads(line)
+        method = msg.get("method")
+        mid = msg.get("id")
+        if method == "initialize":
+            print(json.dumps({{"jsonrpc":"2.0","id":mid,"result":{{"protocolVersion":1}}}}), flush=True)
+        elif method == "session/new":
+            print(json.dumps({{"jsonrpc":"2.0","id":mid,"result":{{"sessionId":"acp-plan-1","configOptions":[{{"id":"mode","currentValue":"plan","options":[{{"value":"auto"}},{{"value":"plan"}}]}}]}}}}), flush=True)
+        elif method == "session/prompt":
+            print(json.dumps({{"jsonrpc":"2.0","id":"perm-plan","method":"session/request_permission","params":{{"sessionId":"acp-plan-1","toolCall":{{"name":"bash"}},"options":[{{"optionId":"allow_once","kind":"allow_once"}}]}}}}), flush=True)
+            log.write(sys.stdin.readline())
+            log.flush()
+            print(json.dumps({{"jsonrpc":"2.0","id":mid,"result":{{"stopReason":"end_turn"}}}}), flush=True)
+"#,
+        wire_log.display()
+    );
+    let mock_bin = crate::common::mock_script::write_mock_python(
+        guard.path(),
+        "mock_acp_perm_cancel",
+        &script,
+    );
+    let mut mgr = SessionManager::new();
+    let mut cfg = EngineConfig::new_isolated();
+    cfg.agy_bin = mock_bin;
+    cfg.mode = Some("plan".to_string());
+    let sid = mgr.create_subprocess_session(cfg).await.unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), mgr.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    mgr.send_prompt(&sid, PromptPayload::from_text("check"))
+        .await
+        .unwrap();
+    for _ in 0..10 {
+        let env = tokio::time::timeout(Duration::from_secs(2), mgr.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if matches!(env.event, EngineEvent::Stream(ref ev) if matches!(**ev, StreamEvent::Result(_)))
+        {
+            break;
+        }
+    }
+    let _ = mgr.shutdown_session(&sid, Duration::from_millis(200)).await;
+    let recorded = std::fs::read_to_string(&wire_log).unwrap();
+    assert!(recorded.contains("\"cancelled\""), "wire={}", recorded);
+    assert!(!recorded.contains("allow_once"), "wire={}", recorded);
 }
