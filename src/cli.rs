@@ -39,7 +39,7 @@ impl CliArgs {
             mode: None,
             effort: None,
             cwd: None,
-            dangerously_skip_permissions: true,
+            dangerously_skip_permissions: false,
             show_help: false,
             show_version: false,
         };
@@ -134,6 +134,9 @@ impl CliArgs {
             "  --effort <EFFORT>              Reasoning effort (low, medium, high, xhigh, max)"
         );
         println!("  --cwd <PATH>                   Working directory");
+        println!(
+            "  --dangerously-skip-permissions Pass --dangerously-skip-permissions to agy acp (auto mode)"
+        );
         println!("  --help, -h                     Show this help message");
         println!("  --version, -V                  Show version information");
     }

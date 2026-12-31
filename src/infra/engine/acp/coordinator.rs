@@ -139,7 +139,7 @@ impl CoordinatorCtx {
 
     fn allows_auto_permissions(&self) -> bool {
         self.config.dangerously_skip_permissions
-            && self
+            || self
                 .served_mode
                 .as_deref()
                 .or(self.config.mode.as_deref())

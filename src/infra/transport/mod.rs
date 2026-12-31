@@ -84,7 +84,7 @@ impl EngineConfig {
             mode: Some(user_config.mode.clone()),
             effort: Some(user_config.effort.clone()),
             cwd: None,
-            dangerously_skip_permissions: true,
+            dangerously_skip_permissions: false,
             extra_args: Vec::new(),
         }
     }
@@ -102,7 +102,7 @@ impl EngineConfig {
             mode: Some(user_config.mode),
             effort: Some(user_config.effort),
             cwd: None,
-            dangerously_skip_permissions: true,
+            dangerously_skip_permissions: false,
             extra_args: Vec::new(),
         }
     }
@@ -235,19 +235,28 @@ impl EngineConfig {
         Self::split_model_effort(model).0
     }
 
-    pub fn allows_auto_permissions(&self) -> bool {
-        self.dangerously_skip_permissions
-            && self
-                .mode
-                .as_deref()
-                .and_then(BackendKind::normalize_mode)
-                .unwrap_or(crate::config::DEFAULT_MODE)
-                == "auto"
+    pub fn normalized_mode(&self) -> &'static str {
+        self.mode
+            .as_deref()
+            .and_then(BackendKind::normalize_mode)
+            .unwrap_or(crate::config::DEFAULT_MODE)
+    }
+
+    pub fn allows_dangerously_skip_permissions(&self) -> bool {
+        self.dangerously_skip_permissions && self.normalized_mode() == "auto"
+    }
+
+    pub fn allows_opencode_auto(&self) -> bool {
+        self.normalized_mode() == "auto"
+    }
+
+    pub fn allows_acp_auto_approve(&self) -> bool {
+        self.dangerously_skip_permissions || self.normalized_mode() == "auto"
     }
 
     pub fn build_acp_args(&self) -> Vec<String> {
         let mut args = vec!["acp".to_string(), "--stdio".to_string()];
-        if self.allows_auto_permissions() {
+        if self.allows_dangerously_skip_permissions() {
             args.push("--dangerously-skip-permissions".to_string());
         }
         args.extend(self.extra_args.clone());
