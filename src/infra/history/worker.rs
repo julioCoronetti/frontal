@@ -229,15 +229,6 @@ pub(super) fn spawn_history_worker(
                             params![format!("ext-{}", cid), cid, backend, title, now],
                         );
                     }
-                    crate::infra::backends::BackendRegistry::rename_external_title_at(
-                        resolved_backend,
-                        &cid,
-                        &title,
-                        crate::infra::backends::ExternalStoragePaths {
-                            agent_db: agent_db_path.as_deref(),
-                            opencode_db: opencode_db_path.as_deref(),
-                        },
-                    );
                     sync::update_cache_record(
                         &agent_cache,
                         &cid,

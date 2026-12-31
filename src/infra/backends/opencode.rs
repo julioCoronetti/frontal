@@ -161,14 +161,6 @@ impl BackendAdapter for OpenCodeAdapter {
         }
     }
 
-    fn rename_external_title_at(
-        &self,
-        _conv_id: &str,
-        _title: &str,
-        _paths: ExternalStoragePaths<'_>,
-    ) {
-    }
-
     fn should_delete_external_session(
         &self,
         conv_id: &str,

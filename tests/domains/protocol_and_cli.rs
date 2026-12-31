@@ -228,14 +228,18 @@ fn test_cli_args_engine_config_override_precedence() {
     let empty_args = CliArgs::parse_from(["frontal"].into_iter().map(String::from));
     empty_args.apply_to_config(&mut config);
     assert_eq!(config.model, initial_model);
+    assert!(!empty_args.dangerously_skip_permissions && !config.dangerously_skip_permissions);
 
-    let override_args = CliArgs::parse_from(
-        ["frontal", "--model", "custom-model"]
-            .into_iter()
-            .map(String::from),
-    );
+    let flag_args = [
+        "frontal",
+        "--model",
+        "custom-model",
+        "--dangerously-skip-permissions",
+    ];
+    let override_args = CliArgs::parse_from(flag_args.into_iter().map(String::from));
     override_args.apply_to_config(&mut config);
     assert_eq!(config.model.as_deref(), Some("custom-model"));
+    assert!(override_args.dangerously_skip_permissions && config.dangerously_skip_permissions);
 }
 
 #[test]

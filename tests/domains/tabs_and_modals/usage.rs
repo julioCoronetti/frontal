@@ -475,3 +475,18 @@ fn test_build_usage_summary_accepts_two_group_agy_cli_without_fabricated_argon()
         .expect("api groups used directly without fallback");
     assert_eq!(summary.groups.len(), 2);
 }
+
+#[test]
+fn test_fetch_agy_cli_quota_invokes_usage_json_with_custom_bin() {
+    let guard = crate::common::TempDirGuard::new("agy_usage_json_cli");
+    let mock_bin = crate::common::mock_script::write_mock_python(
+        guard.path(),
+        "mock_agy_usage",
+        "import json, sys\nassert sys.argv[1:] == ['usage', '--json'], sys.argv\nprint(json.dumps({'command':{'name':'usage','data':{'groups':[{'name':'Gemini Models','buckets':[{'name':'Weekly','remaining_fraction':0.75}]}]}}}))\n",
+    );
+    let summary = frontal::infra::usage::cli::fetch_agy_cli_quota(Some(&mock_bin))
+        .expect("agy usage --json succeeds");
+    assert_eq!(summary.groups.len(), 1);
+    assert_eq!(summary.groups[0].name, "GEMINI MODELS");
+    assert!((summary.groups[0].buckets[0].remaining_pct - 75.0).abs() < 1e-6);
+}

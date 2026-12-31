@@ -1,4 +1,5 @@
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
@@ -111,7 +112,7 @@ pub fn parse_agy_cli_usage_summary(
 ) -> Result<UsageSummary, String> {
     let groups = parse_quota_summary_groups(val);
     if groups.is_empty() {
-        return Err("agy /usage returned no quota groups".to_string());
+        return Err("agy usage returned no quota groups".to_string());
     }
     let plan = UsagePlanInfo {
         tier_name: "Google AI Pro".to_string(),
@@ -122,20 +123,24 @@ pub fn parse_agy_cli_usage_summary(
     Ok(UsageSummary { plan, groups })
 }
 
-pub fn fetch_agy_cli_quota() -> Result<UsageSummary, String> {
-    let agy_bin = EngineConfig::resolve_agy_binary();
-    let mut cmd = Command::new(&agy_bin);
-    cmd.args(["-p", "/usage", "--output-format", "json"]);
+pub fn fetch_agy_cli_quota(agy_bin: Option<&Path>) -> Result<UsageSummary, String> {
+    let bin = agy_bin
+        .map(Path::to_path_buf)
+        .unwrap_or_else(EngineConfig::resolve_agy_binary);
+    let resolved = crate::infra::paths::resolve_windows_command(&bin);
+    let mut cmd = Command::new(&resolved.program);
+    cmd.args(&resolved.prefix_args);
+    cmd.args(["usage", "--json"]);
     let output = run_bounded_command(cmd, None, Duration::from_secs(12)).map_err(|err| {
         if err == "command timed out" {
-            "timeout executing agy /usage".to_string()
+            "timeout executing agy usage".to_string()
         } else {
             err
         }
     })?;
 
     if !output.status.success() {
-        return Err("agy /usage returned failure status".to_string());
+        return Err("agy usage returned failure status".to_string());
     }
 
     let val: serde_json::Value =

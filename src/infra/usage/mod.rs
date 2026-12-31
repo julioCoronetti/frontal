@@ -4,6 +4,7 @@ pub mod opencode_api;
 pub mod stats;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -49,6 +50,7 @@ impl<T: Clone> Drop for CoalescedFetchGuard<T> {
 
 #[derive(Debug, Default)]
 struct UsageServiceInner {
+    agy_bin: Option<PathBuf>,
     usage_caches: Mutex<HashMap<BackendKind, (Instant, UsageSummary)>>,
     usage_fetches: Mutex<HashMap<BackendKind, Arc<Mutex<CoalescedFetch<UsageState>>>>>,
     opencode_stats_cache: Mutex<Option<(Instant, OpenCodeStats)>>,
@@ -63,6 +65,15 @@ pub struct UsageService {
 impl UsageService {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_agy_bin(agy_bin: Option<PathBuf>) -> Self {
+        Self {
+            inner: Arc::new(UsageServiceInner {
+                agy_bin,
+                ..UsageServiceInner::default()
+            }),
+        }
     }
 
     pub fn cached_for(&self, backend: BackendKind, ttl: Duration) -> Option<UsageSummary> {
@@ -114,7 +125,7 @@ impl UsageService {
                 interrupted_value,
             };
             let state = match backend {
-                BackendKind::Agy => fetch::execute_fetch(),
+                BackendKind::Agy => fetch::execute_fetch(inner.agy_bin.as_deref()),
                 BackendKind::OpenCode => opencode_api::execute_fetch(&fallback.unwrap_or_default()),
             };
             if let UsageState::Ready(ref summary) = state {

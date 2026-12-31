@@ -8,7 +8,6 @@ use crate::core::history::{SessionRecord, TitleSource};
 use crate::infra::sqlite;
 
 const AGENT_READ_BUSY_TIMEOUT: Duration = Duration::from_millis(500);
-const AGENT_WRITE_BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 pub fn default_agent_db_path() -> Option<PathBuf> {
     crate::infra::paths::agy_data_dir().map(|dir| dir.join("conversation_summaries.db"))
@@ -132,26 +131,6 @@ pub fn query_agent_summary_at(
     let title = query_agent_title_from_conn(&conn, conv_id);
     let ts = query_agent_timestamp_from_conn(&conn, conv_id).unwrap_or(0);
     (title, ts)
-}
-
-pub fn update_agent_conversation_title(conv_id: &str, new_title: &str) -> Option<()> {
-    let db_path = default_agent_db_path()?;
-    update_agent_conversation_title_at(&db_path, conv_id, new_title)
-}
-
-pub fn update_agent_conversation_title_at(
-    db_path: &Path,
-    conv_id: &str,
-    new_title: &str,
-) -> Option<()> {
-    let conn =
-        Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).ok()?;
-    let _ = conn.busy_timeout(AGENT_WRITE_BUSY_TIMEOUT);
-    let _ = conn.execute(
-        "UPDATE conversation_summaries SET title = ?1 WHERE conversation_id = ?2",
-        params![new_title, conv_id],
-    );
-    Some(())
 }
 
 pub fn load_agent_conversations() -> Vec<SessionRecord> {

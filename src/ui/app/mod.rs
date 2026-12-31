@@ -121,10 +121,14 @@ impl App {
             search_worker.start_background_scan(cwd, 500);
         }
 
-        let backend = session_manager
-            .get_engine_config(&active_session)
+        let initial_config = session_manager.get_engine_config(&active_session);
+        let backend = initial_config
+            .as_ref()
             .map(|config| config.backend)
             .unwrap_or_default();
+        let usage_service = crate::infra::usage::UsageService::with_agy_bin(
+            initial_config.map(|config| config.agy_bin),
+        );
         let mut initial_tab = TabState::new(active_session.clone(), String::from("New session"));
         initial_tab.backend = backend;
         let cwd_path = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -152,7 +156,7 @@ impl App {
             active_tab_index: 0,
             modals: ModalStack::new(),
             clipboard: SystemClipboard::new(),
-            usage_service: crate::infra::usage::UsageService::new(),
+            usage_service,
             cwd_display,
             backend_models,
             backend_models_discovered: std::collections::BTreeSet::new(),
@@ -176,10 +180,14 @@ impl App {
     pub fn new_isolated(session_manager: SessionManager, active_session: SessionId) -> Self {
         let history = PromptHistory::open_in_memory_or_empty();
         let search_worker = FileSearchWorker::new();
-        let backend = session_manager
-            .get_engine_config(&active_session)
+        let initial_config = session_manager.get_engine_config(&active_session);
+        let backend = initial_config
+            .as_ref()
             .map(|config| config.backend)
             .unwrap_or_default();
+        let usage_service = crate::infra::usage::UsageService::with_agy_bin(
+            initial_config.map(|config| config.agy_bin),
+        );
         let mut initial_tab = TabState::new(active_session.clone(), String::from("New session"));
         initial_tab.backend = backend;
         let cwd_display = String::from("~/test");
@@ -206,7 +214,7 @@ impl App {
             active_tab_index: 0,
             modals: ModalStack::new(),
             clipboard: SystemClipboard::new_isolated(),
-            usage_service: crate::infra::usage::UsageService::new(),
+            usage_service,
             cwd_display,
             backend_models,
             backend_models_discovered: std::collections::BTreeSet::new(),
