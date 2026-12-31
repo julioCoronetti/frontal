@@ -176,17 +176,6 @@ impl BackendAdapter for AgyAdapter {
         }
     }
 
-    fn rename_external_title_at(
-        &self,
-        conv_id: &str,
-        title: &str,
-        paths: ExternalStoragePaths<'_>,
-    ) {
-        if let Some(adb) = paths.agent_db {
-            let _ = agent::update_agent_conversation_title_at(adb, conv_id, title);
-        }
-    }
-
     fn should_delete_external_session(
         &self,
         _conv_id: &str,

@@ -93,8 +93,6 @@ pub trait BackendAdapter: Sync {
         fallback: Option<TelemetrySnapshot>,
     ) -> Option<TelemetrySnapshot>;
 
-    fn rename_external_title_at(&self, conv_id: &str, title: &str, paths: ExternalStoragePaths<'_>);
-
     fn should_delete_external_session(
         &self,
         conv_id: &str,
@@ -339,20 +337,6 @@ impl BackendRegistry {
         match kind {
             BackendKind::Agy => agy::AgyAdapter.merge_telemetry(local, fallback),
             BackendKind::OpenCode => opencode::OpenCodeAdapter.merge_telemetry(local, fallback),
-        }
-    }
-
-    pub fn rename_external_title_at(
-        kind: BackendKind,
-        conv_id: &str,
-        title: &str,
-        paths: ExternalStoragePaths<'_>,
-    ) {
-        match kind {
-            BackendKind::Agy => agy::AgyAdapter.rename_external_title_at(conv_id, title, paths),
-            BackendKind::OpenCode => {
-                opencode::OpenCodeAdapter.rename_external_title_at(conv_id, title, paths)
-            }
         }
     }
 
