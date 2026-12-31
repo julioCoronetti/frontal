@@ -9,7 +9,7 @@ use super::external::{
     apply_pinned_titles, collect_known_models, load_external_conversations, upsert_external_session,
 };
 use super::sessions::normalize_title_source;
-use super::{infer_backend, SessionRecord, TitleSource};
+use super::{infer_backend, SessionRecord, SessionRecordExt, TitleSource};
 
 pub(super) fn load_pinned_titles(conn: &Connection) -> HashMap<String, String> {
     let Ok(mut stmt) = conn.prepare(

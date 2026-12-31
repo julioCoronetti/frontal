@@ -1,10 +1,20 @@
-[package]
-name = "frontal"
-version = "0.23.0"
+[workspace]
+members = [".", "crates/frontal-core"]
+exclude = ["tests/fuzz"]
+
+[workspace.package]
+version = "0.24.0"
 edition = "2021"
 publish = false
 
+[package]
+name = "frontal"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
 [dependencies]
+frontal-core = { path = "crates/frontal-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "signal", "fs"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 bytes = "1"
@@ -26,12 +36,12 @@ libc = "0.2"
 loom = "0.7"
 proptest = "1.6"
 
-[lints.rust]
+[workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
-[lints.clippy]
+[workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
@@ -40,3 +50,6 @@ panic = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 await_holding_lock = "deny"
+
+[lints]
+workspace = true

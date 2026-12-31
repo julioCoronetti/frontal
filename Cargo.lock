@@ -432,11 +432,12 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "frontal"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "arboard",
  "bytes",
  "crossterm",
+ "frontal-core",
  "futures-util",
  "libc",
  "loom",
@@ -450,6 +451,14 @@ dependencies = [
  "syntect",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "frontal-core"
+version = "0.24.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

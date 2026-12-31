@@ -263,7 +263,12 @@ fn test_layer_boundaries() {
     let allowlist: BTreeSet<(&str, BoundaryRule)> = LEGACY_ALLOWLIST.iter().copied().collect();
     let mut observed: BTreeSet<(String, BoundaryRule)> = BTreeSet::new();
 
-    scan_layer_dir(root, "src/core", scan_core_violations, &mut observed);
+    scan_layer_dir(
+        root,
+        "crates/frontal-core/src",
+        scan_core_violations,
+        &mut observed,
+    );
     scan_layer_dir(root, "src/infra", scan_infra_violations, &mut observed);
     scan_layer_dir(root, "src/ui", scan_ui_violations, &mut observed);
 

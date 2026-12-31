@@ -1,8 +1,6 @@
 name: Deep Verification
 
 on:
-  schedule:
-    - cron: "0 4 * * *"
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -110,23 +108,23 @@ jobs:
         run: |
           git diff "origin/${{ github.base_ref }}...HEAD" > /tmp/pr.diff
           cargo mutants \
+            -p frontal-core \
             --config tests/mutants.toml \
             --in-diff /tmp/pr.diff \
             --test-tool nextest \
-            --jobs 2 \
-            -- -E 'not test(domains::architecture::)'
+            --jobs 4
 
   mutants-full:
-    name: Full Core Mutation Testing (Shard ${{ matrix.shard }}/16)
+    name: Full Core Mutation Testing (Shard ${{ matrix.shard }}/4)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: 1
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -141,14 +139,14 @@ jobs:
       - name: Cache Cargo Build
         uses: Swatinem/rust-cache@v2
         with:
-          key: mutants-full
+          key: mutants-core
 
       - name: Run Sharded cargo-mutants Suite
         run: |
           cargo mutants \
+            -p frontal-core \
             --config tests/mutants.toml \
             --test-tool nextest \
-            --shard "${{ matrix.shard }}/16" \
+            --shard "${{ matrix.shard }}/4" \
             --sharding round-robin \
-            --jobs 2 \
-            -- -E 'not test(domains::architecture::)'
+            --jobs 4

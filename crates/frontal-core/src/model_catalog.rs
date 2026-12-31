@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::core::gzip::{decode_base64, inflate_gzip};
+use crate::gzip::{decode_base64, inflate_gzip};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelCatalog {

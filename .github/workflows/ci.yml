@@ -94,7 +94,7 @@ jobs:
       - name: Verify Generated Metadata & Locked Dependency Graph
         run: |
           .agents/scripts/sync_generated.sh --check
-          cargo check --locked --all-targets --quiet
+          cargo check --workspace --locked --all-targets --quiet
 
       - name: Verify Markdown Links & Anchors
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8
@@ -151,10 +151,10 @@ jobs:
         run: .agents/scripts/sync_generated.sh --check
 
       - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings
 
       - name: Test Suite
-        run: cargo test --locked --quiet -- --test-threads=2
+        run: cargo test --workspace --locked --quiet -- --test-threads=2
 
   kani:
     name: Kani Formal Proofs
@@ -201,7 +201,7 @@ jobs:
         run: |
           if [[ "${{ github.event_name }}" != "pull_request" ]]; then
             echo "has_fuzz=true" >> "$GITHUB_OUTPUT"
-          elif [[ -n "$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- src/core/ src/infra/transport/ src/ui/markdown/ tests/fuzz/ Cargo.toml Cargo.lock)" ]]; then
+          elif [[ -n "$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- crates/frontal-core/ src/infra/transport/ src/ui/markdown/ tests/fuzz/ Cargo.toml Cargo.lock)" ]]; then
             echo "has_fuzz=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_fuzz=false" >> "$GITHUB_OUTPUT"

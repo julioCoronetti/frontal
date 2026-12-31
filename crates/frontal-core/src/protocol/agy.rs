@@ -18,10 +18,9 @@ impl AgyStreamParser {
         }
         match serde_json::from_str::<StreamEvent>(trimmed) {
             Ok(event) => Ok(Some(event)),
-            Err(e) if e.is_data() => serde_json::from_str::<serde::de::IgnoredAny>(trimmed)
+            Err(_) => serde_json::from_str::<serde::de::IgnoredAny>(trimmed)
                 .map(|_| Some(StreamEvent::Unknown))
                 .map_err(|syntax_err| ProtocolError::Deserialization(syntax_err.to_string())),
-            Err(e) => Err(ProtocolError::Deserialization(e.to_string())),
         }
     }
 
@@ -64,4 +63,26 @@ pub fn format_user_payload(payload: &PromptPayload) -> Result<String, ProtocolEr
         ));
     }
     format_user_message(&payload.text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_stream_line, AgyStreamParser, StreamEvent};
+
+    #[test]
+    fn agy_parse_line_and_parse_stream_line_fast_fail_guard() {
+        assert!(matches!(
+            AgyStreamParser::parse_line(r#"{"event":"init"}"#),
+            Ok(Some(StreamEvent::Init(_)))
+        ));
+        assert!(matches!(
+            parse_stream_line(r#"{"event":"init"}"#),
+            Ok(Some(StreamEvent::Init(_)))
+        ));
+        assert!(matches!(
+            AgyStreamParser::parse_line(r#"{"event":"future_unknown"}"#),
+            Ok(Some(StreamEvent::Unknown))
+        ));
+        assert!(AgyStreamParser::parse_line("{bad json").is_err());
+    }
 }

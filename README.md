@@ -42,11 +42,11 @@ The canonical catalog of slash commands, modals, keybindings, and dependencies i
 
 ## 4. Architecture & Technology Stack
 
-Frontal is organized into a single Cargo crate with mechanically enforced unidirectional layers (`ui -> infra -> core`):
+Frontal is organized as a hybrid Cargo workspace (`frontal` + isolated pure crate `frontal-core`) with mechanically enforced unidirectional layers (`ui -> infra -> core`):
 
 | Layer | Responsibility | Key Crates |
 | :--- | :--- | :--- |
-| **Core (`src/core/`)** | Pure domain types, NDJSON/ACP parsers, backend descriptors, `ModelSpec`, risk matrix, config/usage schemas (zero I/O) | `serde`, `serde_json` |
+| **Core (`crates/frontal-core/src/`)** | Pure domain types, NDJSON/ACP parsers, backend descriptors, `ModelSpec`, risk matrix, config/usage schemas | `serde`, `serde_json` |
 | **Infra (`src/infra/`)** | `BackendRegistry`, `AcpEngine`, `OpenCodeEngine`, cross-platform process reaper, `paths`, `SessionManager`, SQLite WAL `PromptHistory`, `UsageService`, clipboard/PNG/LRU cache | `tokio`, `tokio-util`, `rusqlite`, `arboard`, `libc` (Unix), `bytes`, `futures-util` |
 | **UI (`src/ui/`)** | Non-blocking 60 FPS event loop, `TabState`/`TurnState`, L1/L2 `RenderCache`, Markdown/highlighting, `PromptEditor`, floating modals, Atlas Crimson theme | `ratatui`, `crossterm`, `ropey`, `pulldown-cmark`, `syntect` |
 

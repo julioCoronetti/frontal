@@ -28,7 +28,9 @@ pub use hydrate::{
 pub use messages::{
     conversation_messages_at, conversation_title_at, default_history_path, StoredMessage,
 };
-pub use session_types::{format_relative_time, infer_backend, SessionRecord, TitleSource};
+pub use session_types::{
+    format_relative_time, infer_backend, SessionRecord, SessionRecordExt, TitleSource,
+};
 pub use telemetry::TelemetrySnapshot;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
