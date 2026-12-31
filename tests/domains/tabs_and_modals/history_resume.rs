@@ -85,6 +85,39 @@ fn test_conversation_title_fallback_from_store() {
     );
 }
 
+#[test]
+fn test_conversation_title_prefers_custom_local_title_over_external_agy_db() {
+    let guard = TempDirGuard::new("conv_title_custom_precedence");
+    let _home = crate::common::EnvRestore::set("HOME", &guard.0);
+    let _userprofile = crate::common::EnvRestore::set("USERPROFILE", &guard.0);
+    let agy_dir = guard.path().join(".gemini").join("antigravity-cli");
+    std::fs::create_dir_all(&agy_dir).unwrap();
+    let agent_db = agy_dir.join("conversation_summaries.db");
+    {
+        let conn = rusqlite::Connection::open(&agent_db).unwrap();
+        conn.execute(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, last_modified_time TEXT)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time)
+             VALUES ('conv-custom-1', 'External Agy Title', 'p', '2026-11-18T12:00:00Z')",
+            [],
+        )
+        .unwrap();
+    }
+    let db = guard.path().join("history.db");
+    let mut history = PromptHistory::open_with_agent_db(&db, Some(agent_db)).unwrap();
+    history.rename_agent_title("conv-custom-1", "Local Custom Title");
+    history.flush();
+
+    assert_eq!(
+        frontal::infra::history::conversation_title("conv-custom-1", Some(db.as_path())).as_deref(),
+        Some("Local Custom Title")
+    );
+}
+
 #[tokio::test]
 async fn test_respawn_external_agy_transcript_restores_model_effort_and_tokens_without_mutating_user_config(
 ) {

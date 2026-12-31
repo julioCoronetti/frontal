@@ -48,15 +48,24 @@ pub fn resolve_session_telemetry(
 
 pub fn conversation_title(conv_id: &str, db_path: Option<&Path>) -> Option<String> {
     let conn = db_path.and_then(sqlite::open_readonly);
+    let is_custom = conn
+        .as_ref()
+        .and_then(|c| messages::is_custom_title_from_conn(c, conv_id).ok())
+        .unwrap_or(false);
+    let local = conn.as_ref().and_then(|c| {
+        messages::conversation_title_from_conn(c, conv_id)
+            .ok()
+            .flatten()
+    });
+    if is_custom {
+        if let Some(title) = local {
+            return Some(title);
+        }
+    }
     let backend = resolve_backend_from_conn(conn.as_ref(), conv_id);
-    let external = BackendRegistry::external_title(backend, conv_id).map(|(title, _)| title);
-    external.or_else(|| {
-        conn.as_ref().and_then(|c| {
-            messages::conversation_title_from_conn(c, conv_id)
-                .ok()
-                .flatten()
-        })
-    })
+    BackendRegistry::external_title(backend, conv_id)
+        .map(|(title, _)| title)
+        .or(local)
 }
 
 pub fn load_hydration_data(conv_id: &str, db_path: Option<&Path>) -> HydrationData {

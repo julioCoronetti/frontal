@@ -66,7 +66,7 @@ pub fn build_opencode_payload_args(
         "json".to_string(),
         "--thinking".to_string(),
     ];
-    if config.allows_auto_permissions() {
+    if config.allows_opencode_auto() {
         args.push("--auto".to_string());
     }
     if normalized_mode == Some("plan") {
