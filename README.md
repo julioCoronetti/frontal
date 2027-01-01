@@ -62,16 +62,13 @@ Layer rules, runtime invariants, ADRs, and the 10-release structural audit proto
 
 ### Build & Verification
 ```bash
-# Activate versioned Git hooks once per clone (pre-commit + pre-push)
-git config core.hooksPath .githooks
-
 # Optimized release build
 cargo build --release
 
 # Full integration & unit test suite across all hermetic test domains
 cargo test --quiet
 
-# Full repository quality gate (formatting, clippy -D warnings, boundaries, wiki invariants, generated metadata, doc drift, tests)
+# Full repository quality gate (formatting, clippy -D warnings, boundaries, generated metadata, doc drift, tests)
 # On Windows (Git Bash), prefix with FRONTAL_TEST_THREADS=2
 .agents/skills/frontal-quality-gate/scripts/quality_gate.sh --full
 ```
@@ -99,6 +96,4 @@ cargo run --release -- --headless -p "Summarize the repository architecture"
 ## 6. Documentation
 
 - **[ARCHITECTURE.md](./ARCHITECTURE.md):** Canonical layer contract, runtime invariants, ADRs, and 10-release audit protocol.
-- **[GitHub Wiki — Home](https://github.com/julioCoronetti/frontal/wiki/Home):** Overview, stack, commands, and quickstart.
-- **[GitHub Wiki — Frontal-Architecture](https://github.com/julioCoronetti/frontal/wiki/Frontal-Architecture):** System topology, multi-engine multiplexing, Atlas Crimson theme, and hermetic test domain matrix.
 - **[.agents/docs/structure.md](./.agents/docs/structure.md)** & **[.agents/feature_map.json](./.agents/feature_map.json):** Auto-generated module, command, keybinding, and test index.

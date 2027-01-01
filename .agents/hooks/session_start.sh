@@ -71,28 +71,13 @@ if role == "subagent":
 boot_script = os.path.join(root_dir, ".agents", "skills", "frontal-context", "scripts", "bootstrap.sh")
 snapshot = _state.run_bash_script(boot_script, root_dir)
 
-hooks_warn = ""
-try:
-    hp = subprocess.run(
-        ["git", "config", "--get", "core.hooksPath"],
-        cwd=root_dir,
-        capture_output=True,
-        text=True,
-    )
-    if hp.returncode != 0 or hp.stdout.strip() != ".githooks":
-        hooks_warn = "Warning: versioned Git hooks are inactive (run 'git config core.hooksPath .githooks')."
-except OSError:
-    pass
-
 contract = (
     "Delegate multi-file .rs exploration (>= 8 reads) to invoke_subagent(research) or "
     "audit_workflow.py; run sync_generated.sh after module/command/modal/backend/keybinding/"
-    "Cargo.toml/ci.yml changes; keep docs/wiki/ in sync; run quality_gate.sh --fast or "
+    "Cargo.toml/ci.yml changes; run quality_gate.sh --fast or "
     "--domain <name> mid-edit and --full before commit; commit via card_lifecycle.sh."
 )
 parts = [contract]
-if hooks_warn:
-    parts.append(hooks_warn)
 if snapshot:
     parts.append(snapshot)
 msg = "\n\n".join(parts)

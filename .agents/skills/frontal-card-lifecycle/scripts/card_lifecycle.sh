@@ -38,7 +38,6 @@ apply_version_bump() {
     echo "Error: Root repository has uncommitted tracked changes; commit or stash before bumping version." >&2
     exit 1
   fi
-  "$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" check
 
   rollback_version_bump() {
     git checkout -- Cargo.toml Cargo.lock 2>/dev/null || true
@@ -136,10 +135,6 @@ validate_commit_msg() {
       echo "Error: Cannot mark Card-Status as 'In Review' with 'mode:none'." >&2
       exit 1
     fi
-  fi
-
-  if printf '%s\n' "$commit_msg" | grep -qE "^Card-Status: (In Review|Done)"; then
-    "$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" check-invariants >/dev/null
   fi
 }
 

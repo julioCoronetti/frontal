@@ -53,14 +53,12 @@ fn assert_paired_autogen(file_label: &str, content: &str, name: &str) {
 fn test_autogen_markers_and_platform_parity() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let readme = fs::read_to_string(root.join("README.md")).unwrap();
-    let wiki_home = fs::read_to_string(root.join("docs/wiki/Home.md")).unwrap();
     let agents_md = fs::read_to_string(root.join("AGENTS.md")).unwrap();
     let ci_yml = fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
     let deny_toml = fs::read_to_string(root.join("deny.toml")).unwrap();
 
     assert_paired_autogen("README.md", &readme, "COMMANDS");
     assert_paired_autogen("README.md", &readme, "CI_PLATFORMS");
-    assert_paired_autogen("docs/wiki/Home.md", &wiki_home, "DEPENDENCIES");
 
     assert!(
         ci_yml.contains("ubuntu-latest"),
@@ -79,11 +77,7 @@ fn test_autogen_markers_and_platform_parity() {
         "deny.toml must include x86_64-pc-windows-msvc"
     );
 
-    for (label, text) in [
-        ("README.md", &readme),
-        ("docs/wiki/Home.md", &wiki_home),
-        ("AGENTS.md", &agents_md),
-    ] {
+    for (label, text) in [("README.md", &readme), ("AGENTS.md", &agents_md)] {
         let lower = text.to_ascii_lowercase();
         assert!(
             lower.contains("linux") && lower.contains("windows"),
@@ -130,7 +124,6 @@ fn test_config_hooks_workflows_and_script_hygiene() {
         "*.yaml text eol=lf",
         "*.json text eol=lf",
         "*.qnt text eol=lf",
-        ".githooks/* text eol=lf",
         "*.cmd text eol=crlf",
         "*.bat text eol=crlf",
         "*.ps1 text eol=crlf",
@@ -164,21 +157,6 @@ fn test_config_hooks_workflows_and_script_hygiene() {
         );
     }
 
-    let pre_commit = fs::read_to_string(root.join(".githooks/pre-commit")).unwrap();
-    assert!(pre_commit.contains("sync_generated.sh"));
-    let pre_push = fs::read_to_string(root.join(".githooks/pre-push")).unwrap();
-    assert!(pre_push.contains("quality_gate.sh"));
-    assert!(pre_push.contains("0000000000000000000000000000000000000000"));
-
-    let sync_wiki = fs::read_to_string(root.join(".github/workflows/sync-wiki.yml")).unwrap();
-    for req in ["docs/wiki", "wiki_sync.sh", "refs/heads/main", "rsync"] {
-        assert!(
-            sync_wiki.contains(req),
-            "sync-wiki.yml missing required invariant `{}`",
-            req
-        );
-    }
-
     let doc_guard = fs::read_to_string(root.join(".github/workflows/doc-guard.yml")).unwrap();
     for req in [
         "labeled",
@@ -198,16 +176,10 @@ fn test_config_hooks_workflows_and_script_hygiene() {
 
     let mut script_paths = Vec::new();
     collect_repo_scripts(&root.join(".agents"), &mut script_paths);
-    for entry in fs::read_dir(root.join(".githooks")).unwrap().flatten() {
-        let p = entry.path();
-        if p.is_file() {
-            script_paths.push(p);
-        }
-    }
     script_paths.sort();
     assert!(
         script_paths.len() >= 10,
-        "Expected >= 10 repo scripts/.githooks, found {}",
+        "Expected >= 10 repo scripts, found {}",
         script_paths.len()
     );
 
@@ -246,7 +218,7 @@ fn test_config_hooks_workflows_and_script_hygiene() {
             let Some((meta, rel_path)) = line.split_once('\t') else {
                 continue;
             };
-            if !(rel_path.ends_with(".sh") || rel_path.starts_with(".githooks/")) {
+            if !rel_path.ends_with(".sh") {
                 continue;
             }
             tracked_count += 1;
@@ -260,7 +232,7 @@ fn test_config_hooks_workflows_and_script_hygiene() {
         }
         assert!(
             tracked_count >= 10,
-            "Expected >= 10 tracked scripts/.githooks, found {}",
+            "Expected >= 10 tracked scripts, found {}",
             tracked_count
         );
     }
@@ -294,7 +266,6 @@ fn test_agents_md_instruction_budget_and_cross_platform_guardrails() {
         "tests/common/mock_script.rs",
         "#[cfg(unix)]",
         "FRONTAL_TEST_THREADS",
-        ".githooks",
     ] {
         assert!(
             agents_md.contains(required),
