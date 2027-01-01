@@ -315,8 +315,7 @@ if tool_name in ("edit_file", "write_file"):
             if violation:
                 deny(f"AGENTS.md invariant violation: {violation} is forbidden in Rust source files ({os.path.basename(path)}).")
     if rel_lower in VERSION_BANNED_DOCS or (
-        (rel_lower.startswith("docs/wiki/") or rel_lower.startswith(".agents/docs/"))
-        and rel_lower.endswith(".md")
+        rel_lower.startswith(".agents/docs/") and rel_lower.endswith(".md")
     ):
         for text in payloads:
             found = _state.find_hardcoded_semver(text)

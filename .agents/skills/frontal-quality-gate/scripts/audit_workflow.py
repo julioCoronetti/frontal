@@ -12,11 +12,9 @@ targets = args.get("targets") or [
     ".agents/skills",
     ".agents/docs",
     ".github",
-    ".githooks",
     "ARCHITECTURE.md",
     "AGENTS.md",
     "README.md",
-    "docs/wiki",
 ]
 objective = args.get("objective") or "Trace architecture invariants, error handling, and test coverage gaps."
 

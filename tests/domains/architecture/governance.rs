@@ -34,11 +34,9 @@ const REQUIRED_AUDIT_SURFACES: &[&str] = &[
     ".agents/skills",
     ".agents/docs",
     ".github",
-    ".githooks",
     "ARCHITECTURE.md",
     "AGENTS.md",
     "README.md",
-    "docs/wiki",
 ];
 
 fn parse_hook_scripts_from_constants(content: &str) -> BTreeSet<String> {
@@ -240,7 +238,7 @@ fn test_pre_tool_use_and_session_start_hooks_behavioral_blocks() {
     let injected = session_resp["injectSteps"][0]["content"]
         .as_str()
         .expect("session_start.sh must return injectSteps content");
-    assert!(injected.contains("docs/wiki/"));
+    assert!(injected.contains("sync_generated.sh"));
     if root.join(".git").exists() {
         assert!(injected.contains("FRONTAL SNAPSHOT"));
     }
@@ -329,18 +327,21 @@ fn test_pre_tool_use_and_session_start_hooks_behavioral_blocks() {
         "deny"
     );
 
-    let semver_in_wiki = serde_json::json!({
+    let semver_in_agent_doc = serde_json::json!({
         "conversationId": conv_id,
         "toolCall": {
             "name": "edit_file",
             "id": "t4b",
             "args": {
-                "Path": root.join("docs/wiki/Home.md").to_string_lossy(),
+                "Path": root.join(".agents/docs/sources.md").to_string_lossy(),
                 "Replacement": "Frontal **v0.99.1** notes"
             }
         }
     });
-    assert_eq!(run_pre_tool_use(root, &semver_in_wiki)["decision"], "deny");
+    assert_eq!(
+        run_pre_tool_use(root, &semver_in_agent_doc)["decision"],
+        "deny"
+    );
 
     let git_exe_commit = serde_json::json!({
         "conversationId": conv_id,

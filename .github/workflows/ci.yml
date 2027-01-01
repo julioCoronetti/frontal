@@ -27,7 +27,7 @@ jobs:
 
       - name: Agent Hooks, Workflow & Script Syntax Check
         run: |
-          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh .githooks/*
+          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh
           python3 -B -c '
           import json
           json.load(open(".agents/hooks.json", encoding="utf-8"))
@@ -99,7 +99,7 @@ jobs:
       - name: Verify Markdown Links & Anchors
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8
         with:
-          args: --offline --include-fragments --no-progress *.md docs .agents/docs .agents/skills
+          args: --offline --include-fragments --no-progress *.md .agents/docs .agents/skills
 
       - name: Canonical Quality Gate
         env:
@@ -112,10 +112,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify Scripts, Hooks, JSON & Wiki Invariants
+      - name: Verify Scripts, Hooks & JSON
         shell: bash
         run: |
-          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh .githooks/*
+          bash -n .agents/hooks/*.sh .agents/scripts/*.sh .agents/skills/*/scripts/*.sh
           PYTHON_BIN="${PYTHON_BIN:-python3}"
           if ! "$PYTHON_BIN" --version >/dev/null 2>&1; then
             PYTHON_BIN="python"
@@ -131,7 +131,6 @@ jobs:
           with open(wf, encoding="utf-8") as f:
               compile("async def _wf():\n" + "".join("    " + l for l in f), wf, "exec")
           '
-          .agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh check-invariants
 
       - name: Install Rust Toolchain
         uses: dtolnay/rust-toolchain@stable

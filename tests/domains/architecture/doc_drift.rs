@@ -13,7 +13,7 @@ pub(super) fn collect_canonical_markdown_files(root: &Path) -> Vec<PathBuf> {
         assert!(p.is_file(), "Missing canonical root markdown file: {}", top);
         files.push(p);
     }
-    for rel_dir in ["docs/wiki", ".agents/docs"] {
+    for rel_dir in [".agents/docs"] {
         let dir = root.join(rel_dir);
         assert!(
             dir.is_dir(),
@@ -186,14 +186,7 @@ fn extract_leading_path_token(raw: &str) -> Option<&str> {
 }
 
 fn is_repo_path_token(token: &str) -> bool {
-    let prefixes = [
-        "src/",
-        "tests/",
-        ".agents/",
-        ".github/",
-        ".githooks/",
-        "docs/",
-    ];
+    let prefixes = ["src/", "tests/", ".agents/", ".github/"];
     prefixes.iter().any(|p| token.starts_with(p))
         && !token.contains('*')
         && !token.contains('<')

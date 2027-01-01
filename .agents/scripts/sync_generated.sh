@@ -354,9 +354,6 @@ autogen_targets = {
         "COMMANDS": format_commands_line(),
         "CI_PLATFORMS": format_ci_platforms_line(),
     },
-    "docs/wiki/Home.md": {
-        "DEPENDENCIES": format_dependencies_line(),
-    },
 }
 
 for rel_path, blocks in autogen_targets.items():
