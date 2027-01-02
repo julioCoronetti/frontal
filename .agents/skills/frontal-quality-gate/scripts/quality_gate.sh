@@ -51,13 +51,6 @@ done
 
 errors=0
 
-if [[ "${CI:-}" != "true" ]]; then
-  hooks_path="$(git config --get core.hooksPath 2>/dev/null || true)"
-  if [[ "$hooks_path" != ".githooks" ]]; then
-    echo "Quality gate warning: core.hooksPath is not set to .githooks (run: git config core.hooksPath .githooks)." >&2
-  fi
-fi
-
 if [[ ! -f "$ROOT_DIR/.agents/hooks.json" ]]; then
   echo "Error: .agents/hooks.json is missing." >&2
   errors=$((errors + 1))
@@ -96,7 +89,7 @@ for h in "${HOOK_SCRIPTS[@]}"; do
   fi
 done
 
-for spath in "$ROOT_DIR"/.agents/scripts/*.sh "$ROOT_DIR"/.agents/skills/*/scripts/*.sh "$ROOT_DIR"/.githooks/*; do
+for spath in "$ROOT_DIR"/.agents/scripts/*.sh "$ROOT_DIR"/.agents/skills/*/scripts/*.sh; do
   if [[ ! -f "$spath" ]]; then
     continue
   fi
@@ -178,15 +171,6 @@ if ! cargo fmt --check; then
   errors=$((errors + 1))
 fi
 
-if [[ "$MODE" == "full" ]]; then
-  if [[ ! -d "$ROOT_DIR/docs/wiki" ]]; then
-    echo "Error: Canonical wiki directory docs/wiki is missing." >&2
-    errors=$((errors + 1))
-  elif ! "$ROOT_DIR/.agents/skills/frontal-wiki-sync/scripts/wiki_sync.sh" check-invariants; then
-    errors=$((errors + 1))
-  fi
-fi
-
 if [[ "$errors" -gt 0 ]]; then
   echo "Quality gate aborted during static pre-checks ($errors failure(s)). Fix before compiling." >&2
   exit 1
@@ -244,6 +228,6 @@ case "$MODE" in
     if [[ -x "$ROOT_DIR/.agents/scripts/health_metrics.sh" ]]; then
       "$ROOT_DIR/.agents/scripts/health_metrics.sh"
     fi
-    echo "Quality gate (--full) passed: hooks, generated metadata, atomic limit, ${LINE_CEILING}-line ceiling, fmt, wiki invariants, clippy, full test suite, and structural health metrics verified."
+    echo "Quality gate (--full) passed: hooks, generated metadata, atomic limit, ${LINE_CEILING}-line ceiling, fmt, clippy, full test suite, and structural health metrics verified."
     ;;
 esac

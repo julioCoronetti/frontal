@@ -75,23 +75,8 @@ else
   done
 fi
 
-GIT_HOOKS_STATE="inactive"
-if [[ "$(git config --get core.hooksPath 2>/dev/null || true)" == ".githooks" ]]; then
-  GIT_HOOKS_STATE="active"
-fi
-
-WIKI_STATE="missing"
-if [[ -d "$ROOT_DIR/docs/wiki" ]]; then
-  WIKI_DIRTY=$(git status --porcelain -- docs/wiki)
-  if [[ -z "$WIKI_DIRTY" ]]; then
-    WIKI_STATE="clean"
-  else
-    WIKI_STATE="dirty ($(printf '%s\n' "$WIKI_DIRTY" | wc -l) files)"
-  fi
-fi
-
 echo "=== FRONTAL SNAPSHOT ==="
-echo "Version: $VERSION | Branch: $BRANCH | AgentHooks: $HOOK_STATE | GitHooks: $GIT_HOOKS_STATE | docs/wiki: $WIKI_STATE"
+echo "Version: $VERSION | Branch: $BRANCH | AgentHooks: $HOOK_STATE"
 
 echo ""
 echo "=== GIT STATUS (TRACKED) ==="
