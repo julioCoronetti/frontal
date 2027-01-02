@@ -20,7 +20,7 @@ fn test_local_slash_commands_execution() {
     app.active_tab_mut().cache.push_user_message("something");
     app.active_tab_mut().editor.insert_str("/clear");
     let act = app.handle_terminal_event(enter.clone());
-    assert_eq!(act, None);
+    assert_eq!(act, Some(AppAction::ClearSession));
     assert_eq!(app.active_tab().cache.blocks_count(), 0);
 
     app.active_tab_mut().editor.insert_str("/new");

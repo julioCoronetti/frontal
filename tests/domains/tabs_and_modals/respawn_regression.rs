@@ -262,3 +262,156 @@ fn process_exited_and_prompt_failure_clear_turn_telemetry() {
     assert!(app.tabs[0].turn_started_at().is_none());
     assert!(!app.tabs[0].is_waiting_for_response());
 }
+
+#[tokio::test]
+async fn clear_command_resets_backend_session_and_clears_conversation_id() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use frontal::protocol::{PromptPayload, TokenUsage};
+    use frontal::transport::EngineConfig;
+    use frontal::ui::app::AppAction;
+
+    let mut manager = SessionManager::new();
+    let cfg = EngineConfig {
+        backend: BackendKind::OpenCode,
+        conversation_id: Some("ses_opencode_active".to_string()),
+        model: Some("openai/gpt-5".to_string()),
+        effort: Some("high".to_string()),
+        mode: Some("plan".to_string()),
+        ..EngineConfig::new_isolated()
+    };
+    let (old_id, old_handle) = SessionManager::spawn_engine_detached(cfg, manager.event_sender())
+        .await
+        .expect("spawn initial opencode");
+    manager.attach_engine(old_id.clone(), old_handle, true);
+
+    let mut app = App::new_isolated(manager, old_id.clone());
+    app.tabs[0].cache.push_user_message("old prompt");
+    app.tabs[0].persisted_block_id = 1;
+    app.tabs[0].last_turn_usage = Some(TokenUsage {
+        input_tokens: 120,
+        output_tokens: 80,
+        total_tokens: 200,
+        ..Default::default()
+    });
+    app.tabs[0].accumulated_usage.total_tokens = 500;
+    app.tabs[0].context_window_hint = Some(128_000);
+    app.tabs[0].served_model = Some("openai/gpt-5".to_string());
+    app.tabs[0].steps_seen = 3;
+    app.tabs[0].turns_completed = 2;
+    app.tabs[0].last_turn_duration_seconds = Some(1.5);
+    app.tabs[0].title = "Old Session".to_string();
+    app.tabs[0].custom_title = true;
+    app.tabs[0].title_source = TitleSource::Custom;
+    app.tabs[0]
+        .queued_prompts
+        .push_back(PromptPayload::from_text("stale queued"));
+
+    app.active_tab_mut().editor.insert_str("/clear");
+    let action =
+        app.handle_terminal_event(crate::common::press_key(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(action, Some(AppAction::ClearSession));
+    assert_eq!(app.tabs[0].cache.blocks_count(), 0);
+    assert_eq!(app.tabs[0].persisted_block_id, 0);
+    assert!(app.tabs[0].queued_prompts.is_empty());
+    assert_eq!(app.tabs[0].title, "New session");
+    assert!(!app.tabs[0].custom_title);
+    assert_eq!(app.tabs[0].title_source, TitleSource::Default);
+
+    let new_id = app.clear_active_session().await.expect("clear respawns");
+    assert_ne!(new_id, old_id);
+    assert_eq!(app.tabs[0].session_id, new_id);
+    assert_eq!(app.tabs[0].backend, BackendKind::OpenCode);
+    let new_meta = app
+        .session_manager
+        .get_metadata(&new_id)
+        .expect("new session metadata");
+    assert_eq!(new_meta.conversation_id, None);
+    assert_eq!(new_meta.model.as_deref(), Some("openai/gpt-5"));
+    assert_eq!(new_meta.effort.as_deref(), Some("high"));
+    assert_eq!(new_meta.mode.as_deref(), Some("plan"));
+    let new_cfg = app
+        .session_manager
+        .get_engine_config(&new_id)
+        .expect("new engine config");
+    assert_eq!(new_cfg.conversation_id, None);
+
+    app.session_manager
+        .shutdown_all(std::time::Duration::from_millis(50))
+        .await
+        .expect("shutdown");
+}
+
+#[tokio::test]
+async fn cross_backend_model_respawn_clears_cache_telemetry_and_queued_prompts() {
+    use frontal::protocol::{PromptPayload, TokenUsage};
+
+    for initial_conv_id in [Some("conv-agy-active".to_string()), None] {
+        let mut manager = SessionManager::new();
+        let old_id = SessionId::new();
+        manager.register_mock_session_with_metadata(
+            old_id.clone(),
+            initial_conv_id,
+            Some("gemini-3.8-pro".to_string()),
+            Some("high".to_string()),
+            Some("auto".to_string()),
+        );
+        let mut app = App::new_isolated(manager, old_id.clone());
+        app.tabs[0].backend = BackendKind::Agy;
+        app.tabs[0].cache.push_user_message("agy prompt");
+        app.tabs[0]
+            .cache
+            .push_historical_assistant_message("agy reply");
+        app.tabs[0].persisted_block_id = 2;
+        app.tabs[0].last_turn_usage = Some(TokenUsage {
+            input_tokens: 300,
+            output_tokens: 150,
+            total_tokens: 450,
+            ..Default::default()
+        });
+        app.tabs[0].accumulated_usage.total_tokens = 900;
+        app.tabs[0].context_window_hint = Some(1_000_000);
+        app.tabs[0].served_model = Some("gemini-3.8-pro".to_string());
+        app.tabs[0].steps_seen = 5;
+        app.tabs[0].turns_completed = 3;
+        app.tabs[0].last_turn_duration_seconds = Some(2.4);
+        app.tabs[0].title = "Agy Conversation".to_string();
+        app.tabs[0].custom_title = true;
+        app.tabs[0].title_source = TitleSource::Custom;
+        app.tabs[0]
+            .queued_prompts
+            .push_back(PromptPayload::from_text("pending agy prompt"));
+
+        app.user_config.backend = BackendKind::OpenCode;
+        let new_id = app
+            .respawn_active_session(
+                None,
+                Some("openai/gpt-5".to_string()),
+                Some("medium".to_string()),
+                None,
+            )
+            .await
+            .expect("cross-backend respawn succeeds");
+
+        assert_ne!(new_id, old_id);
+        assert_eq!(app.tabs[0].backend, BackendKind::OpenCode);
+        assert_eq!(
+            app.session_manager
+                .get_metadata(&new_id)
+                .and_then(|m| m.conversation_id.clone()),
+            None
+        );
+        assert_eq!(app.tabs[0].cache.blocks_count(), 0);
+        assert_eq!(app.tabs[0].persisted_block_id, 0);
+        assert_eq!(app.tabs[0].last_turn_usage, None);
+        assert_eq!(app.tabs[0].accumulated_usage, TokenUsage::default());
+        assert_eq!(app.tabs[0].context_window_hint, None);
+        assert_eq!(app.tabs[0].served_model, None);
+        assert_eq!(app.tabs[0].steps_seen, 0);
+        assert_eq!(app.tabs[0].turns_completed, 0);
+        assert_eq!(app.tabs[0].last_turn_duration_seconds, None);
+        assert!(app.tabs[0].queued_prompts.is_empty());
+        assert_eq!(app.tabs[0].title, "New session");
+        assert!(!app.tabs[0].custom_title);
+        assert_eq!(app.tabs[0].title_source, TitleSource::Default);
+    }
+}

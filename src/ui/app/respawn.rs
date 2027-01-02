@@ -32,6 +32,17 @@ impl App {
         effort: Option<String>,
         mode: Option<String>,
     ) -> (RespawnPlan, RespawnIoInput) {
+        self.prepare_respawn_inner(conversation_id, model, effort, mode, false)
+    }
+
+    pub(crate) fn prepare_respawn_inner(
+        &mut self,
+        conversation_id: Option<String>,
+        model: Option<String>,
+        effort: Option<String>,
+        mode: Option<String>,
+        force_new_conv: bool,
+    ) -> (RespawnPlan, RespawnIoInput) {
         let tab_idx = self.active_tab_index;
         let token = self.tabs[tab_idx].bump_generation();
         let old_id = self.active_session_id().clone();
@@ -74,53 +85,58 @@ impl App {
             }
         });
         let backend_changed = target_backend != prev_backend;
-        let final_conv_id = match conversation_id {
-            Some(id) => Some(id),
-            None if backend_changed => None,
-            None => prev_conv_id
-                .clone()
-                .filter(|id| backend_compatible(target_backend, id)),
+        let final_conv_id = if force_new_conv {
+            None
+        } else {
+            match conversation_id {
+                Some(id) => Some(id),
+                None if backend_changed => None,
+                None => prev_conv_id
+                    .clone()
+                    .filter(|id| backend_compatible(target_backend, id)),
+            }
         };
-        let is_different_conv = match (&final_conv_id, &prev_conv_id) {
-            (Some(a), Some(b)) => a != b,
-            (Some(_), None) => true,
-            _ => false,
-        };
-        let should_hydrate = is_different_conv || self.tabs[tab_idx].cache.is_empty();
+        let is_different_conv = force_new_conv
+            || backend_changed
+            || match (&final_conv_id, &prev_conv_id) {
+                (Some(a), Some(b)) => a != b,
+                (Some(_), None) | (None, Some(_)) => true,
+                (None, None) => false,
+            };
+        let should_hydrate =
+            !force_new_conv && (is_different_conv || self.tabs[tab_idx].cache.is_empty());
         let model_changed = !is_different_conv
             && model
                 .as_ref()
-                .map(|requested| prev_model.as_ref() != Some(requested))
-                .unwrap_or(false);
-        let inherited_prev_model = (!is_different_conv && !backend_changed)
+                .is_some_and(|req| prev_model.as_ref() != Some(req));
+        let preserve_prev = !backend_changed && (!is_different_conv || force_new_conv);
+        let inherited_prev_model = preserve_prev
             .then_some(prev_model)
             .flatten()
             .filter(|m| is_model_compatible_with_backend(target_backend, m));
-        let inherited_prev_effort = (!is_different_conv && !backend_changed)
-            .then_some(prev_effort)
-            .flatten();
+        let inherited_prev_effort = preserve_prev.then_some(prev_effort).flatten();
         let user_fallback_model = (!backend_changed
             && is_model_compatible_with_backend(target_backend, &self.user_config.model))
         .then(|| crate::config::sanitize_model_id(&self.user_config.model))
         .filter(|m| !m.is_empty());
         let requested_mode = mode
-            .map(|value| {
-                BackendKind::normalize_mode(&value)
+            .map(|v| {
+                BackendKind::normalize_mode(&v)
                     .map(str::to_string)
-                    .unwrap_or(value)
+                    .unwrap_or(v)
             })
-            .filter(|value| target_backend.supports_mode(value));
-        let inherited_prev_mode = (!is_different_conv && !backend_changed)
+            .filter(|v| target_backend.supports_mode(v));
+        let inherited_prev_mode = preserve_prev
             .then_some(prev_mode)
             .flatten()
-            .filter(|value| was_replay || target_backend.supports_mode(value))
-            .map(|value| {
+            .filter(|v| was_replay || target_backend.supports_mode(v))
+            .map(|v| {
                 if was_replay {
-                    value
+                    v
                 } else {
-                    BackendKind::normalize_mode(&value)
+                    BackendKind::normalize_mode(&v)
                         .map(str::to_string)
-                        .unwrap_or(value)
+                        .unwrap_or(v)
                 }
             });
         let fallback_mode = BackendKind::normalize_mode(&self.user_config.mode)
@@ -276,15 +292,16 @@ impl App {
                     } else {
                         true
                     };
-                    self.tabs[tab_idx].pending_spawn_op = None;
-                    self.tabs[tab_idx].transition_turn(TurnEvent::RespawnReset);
+                    let tab = &mut self.tabs[tab_idx];
+                    tab.pending_spawn_op = None;
+                    tab.transition_turn(TurnEvent::RespawnReset);
                     if !dormant_ok {
                         all_warnings.push(format!(
                             "dormant rollback skipped for active session {}",
                             plan.old_id
                         ));
                     }
-                    self.tabs[tab_idx].status_text = if all_warnings.is_empty() {
+                    tab.status_text = if all_warnings.is_empty() {
                         format!("Failed to respawn session: {}", err)
                     } else {
                         format!(
@@ -294,16 +311,11 @@ impl App {
                         )
                     };
                     if let Some(compact_res) = outcome.compact_result {
-                        match compact_res {
-                            Ok(summary) => {
-                                self.tabs[tab_idx].cache.push_notice(&summary);
-                            }
-                            Err(compact_err) => {
-                                self.tabs[tab_idx].cache.push_error(&compact_err);
-                            }
-                        }
-                        self.tabs[tab_idx]
-                            .cache
+                        let _ = match compact_res {
+                            Ok(s) => tab.cache.push_notice(&s),
+                            Err(e) => tab.cache.push_error(&e),
+                        };
+                        tab.cache
                             .push_error(&format!("Failed to respawn session: {}", err));
                     }
                     self.dirty = true;
@@ -345,27 +357,25 @@ impl App {
         let is_active_tab = tab_idx == self.active_tab_index;
         if is_active_tab {
             self.session_manager.set_active_session(new_id.clone());
-        }
-        self.tabs[tab_idx].pending_spawn_op = None;
-        self.tabs[tab_idx].session_id = new_id.clone();
-        self.tabs[tab_idx].backend = plan.target_backend;
-        self.tabs[tab_idx].transition_turn(TurnEvent::RespawnResetPreserveQueue);
-        if is_active_tab {
             self.modals.remove_danger_modal();
         }
-
+        let tab = &mut self.tabs[tab_idx];
+        tab.pending_spawn_op = None;
+        tab.session_id = new_id.clone();
+        tab.backend = plan.target_backend;
+        tab.transition_turn(TurnEvent::RespawnResetPreserveQueue);
         if plan.is_different_conv {
-            self.tabs[tab_idx].last_turn_usage = None;
-            self.tabs[tab_idx].accumulated_usage = crate::protocol::TokenUsage::default();
-            self.tabs[tab_idx].steps_seen = 0;
-            self.tabs[tab_idx].last_step_index = None;
-            self.tabs[tab_idx].turns_completed = 0;
-            self.tabs[tab_idx].last_turn_duration_seconds = None;
+            tab.last_turn_usage = None;
+            tab.accumulated_usage = crate::protocol::TokenUsage::default();
+            tab.steps_seen = 0;
+            tab.last_step_index = None;
+            tab.turns_completed = 0;
+            tab.last_turn_duration_seconds = None;
         }
-        self.tabs[tab_idx].in_flight_usage = None;
+        tab.in_flight_usage = None;
         if plan.is_different_conv || plan.model_changed {
-            self.tabs[tab_idx].context_window_hint = None;
-            self.tabs[tab_idx].served_model = None;
+            tab.context_window_hint = None;
+            tab.served_model = None;
         }
         self.apply_hydrated_session(
             tab_idx,
@@ -374,7 +384,6 @@ impl App {
             plan.model_changed,
         );
         self.request_model_catalog_retry_if_needed();
-
         self.sync_session_to_history(&new_id);
         self.apply_compact_result(tab_idx, outcome.compact_result, &new_id, &all_warnings);
         self.dirty = true;
@@ -402,42 +411,34 @@ impl App {
         model_changed: bool,
     ) {
         if let Some(hydrated_data) = hydrated_session {
+            let tab = &mut self.tabs[tab_idx];
             if hydrated_data.hydrated {
-                self.tabs[tab_idx].cache = hydrated_data.cache;
-                self.tabs[tab_idx].persisted_block_id = self.tabs[tab_idx]
-                    .cache
-                    .blocks()
-                    .last()
-                    .map(|block| block.id)
-                    .unwrap_or(0);
-                self.tabs[tab_idx].viewport.scroll_to_bottom();
+                tab.cache = hydrated_data.cache;
+                tab.persisted_block_id = tab.cache.blocks().last().map(|b| b.id).unwrap_or(0);
+                tab.viewport.scroll_to_bottom();
             } else if is_different_conv {
-                self.tabs[tab_idx].cache.clear();
-                self.tabs[tab_idx].persisted_block_id = 0;
+                tab.cache.clear();
+                tab.persisted_block_id = 0;
             }
             if let Some(title) = hydrated_data.title {
-                self.tabs[tab_idx].title = title;
-                self.tabs[tab_idx].custom_title = hydrated_data.is_custom_title;
-                self.tabs[tab_idx].title_source = hydrated_data.title_source;
+                tab.title = title;
+                tab.custom_title = hydrated_data.is_custom_title;
+                tab.title_source = hydrated_data.title_source;
             } else if is_different_conv {
-                self.tabs[tab_idx].custom_title = hydrated_data.is_custom_title;
-                self.tabs[tab_idx].title_source = hydrated_data.title_source;
+                tab.custom_title = hydrated_data.is_custom_title;
+                tab.title_source = hydrated_data.title_source;
             }
             if let Some(snapshot) = hydrated_data.telemetry {
                 let fallback_model = snapshot.model.clone();
-                self.tabs[tab_idx].last_turn_usage = Some(snapshot.last);
-                self.tabs[tab_idx].accumulated_usage = snapshot.accumulated;
-                self.tabs[tab_idx].steps_seen = snapshot.steps;
-                self.tabs[tab_idx].last_step_index = None;
-                self.tabs[tab_idx].turns_completed = snapshot.turns;
-                self.tabs[tab_idx].last_turn_duration_seconds = snapshot
-                    .duration_millis
-                    .map(|millis| millis as f64 / 1000.0);
+                tab.last_turn_usage = Some(snapshot.last);
+                tab.accumulated_usage = snapshot.accumulated;
+                tab.steps_seen = snapshot.steps;
+                tab.last_step_index = None;
+                tab.turns_completed = snapshot.turns;
+                tab.last_turn_duration_seconds =
+                    snapshot.duration_millis.map(|m| m as f64 / 1000.0);
                 if !model_changed {
-                    let resumed_model = snapshot
-                        .model
-                        .as_deref()
-                        .filter(|model| !model.trim().is_empty());
+                    let resumed_model = snapshot.model.as_deref().filter(|m| !m.trim().is_empty());
                     let has_config_override = resumed_model.is_some_and(|model| {
                         crate::model_spec::ModelSpec::resolve(
                             &[model],
@@ -449,16 +450,14 @@ impl App {
                     });
                     if !has_config_override {
                         if let Some(window) = snapshot.context_window {
-                            self.tabs[tab_idx].context_window_hint = Some(window);
+                            tab.context_window_hint = Some(window);
                         }
                     }
                     if let Some(model) = resumed_model {
-                        self.tabs[tab_idx].served_model = Some(model.to_string());
+                        tab.served_model = Some(model.to_string());
                     }
                 }
-                let tab_meta = self
-                    .session_manager
-                    .get_metadata(&self.tabs[tab_idx].session_id);
+                let tab_meta = self.session_manager.get_metadata(&tab.session_id);
                 let mode = tab_meta
                     .and_then(|m| m.mode.clone())
                     .unwrap_or_else(|| self.user_config.mode.clone());
@@ -466,7 +465,7 @@ impl App {
                     .and_then(|m| m.model.clone())
                     .unwrap_or_else(|| self.user_config.model.clone());
                 crate::ui::history::backfill_last_assistant_turn_meta(
-                    &mut self.tabs[tab_idx].cache,
+                    &mut tab.cache,
                     &snapshot,
                     fallback_model,
                     &mode,
@@ -474,8 +473,14 @@ impl App {
                 );
             }
         } else if is_different_conv {
-            self.tabs[tab_idx].cache.clear();
-            self.tabs[tab_idx].persisted_block_id = 0;
+            let tab = &mut self.tabs[tab_idx];
+            tab.cache.clear();
+            tab.persisted_block_id = 0;
+            tab.viewport.clear_selection();
+            tab.viewport.scroll_to_bottom();
+            tab.title = String::from("New session");
+            tab.custom_title = false;
+            tab.title_source = crate::infra::history::TitleSource::Default;
         }
     }
 }

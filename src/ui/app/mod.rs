@@ -61,6 +61,7 @@ pub enum AppAction {
         effort: Option<String>,
         mode: Option<String>,
     },
+    ClearSession,
     CompactSession,
 }
 

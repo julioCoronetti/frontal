@@ -17,20 +17,47 @@ impl App {
     }
 
     pub(crate) fn clear_active_tab(&mut self) {
+        self.modals.remove_danger_modal();
         let tab = self.active_tab_mut();
         tab.cache.clear();
+        tab.persisted_block_id = 0;
         tab.viewport.clear_selection();
         tab.viewport.scroll_to_bottom();
         tab.last_turn_usage = None;
         tab.accumulated_usage = crate::protocol::TokenUsage::default();
+        tab.in_flight_usage = None;
         tab.served_model = None;
         tab.context_window_hint = None;
         tab.steps_seen = 0;
+        tab.last_step_index = None;
         tab.turns_completed = 0;
         tab.last_turn_duration_seconds = None;
+        tab.queued_prompts.clear();
+        tab.title = String::from("New session");
+        tab.custom_title = false;
+        tab.title_source = crate::infra::history::TitleSource::Default;
         tab.transition_turn(crate::ui::tab::TurnEvent::RespawnReset);
         tab.status_text = String::from("Cleared");
         self.dirty = true;
+    }
+
+    pub(crate) fn prepare_clear_session(
+        &mut self,
+    ) -> (
+        crate::ui::app::RespawnPlan,
+        crate::ui::app::respawn_io::RespawnIoInput,
+    ) {
+        self.prepare_respawn_inner(None, None, None, None, true)
+    }
+
+    pub async fn clear_active_session(
+        &mut self,
+    ) -> Result<crate::protocol::SessionId, crate::transport::EngineError> {
+        self.clear_active_tab();
+        let (plan, io_input) = self.prepare_clear_session();
+        let outcome = crate::ui::app::run_respawn_io(io_input).await;
+        self.apply_respawn_outcome(plan, outcome)?
+            .ok_or(crate::transport::EngineError::ProcessNotRunning)
     }
 
     pub(crate) fn request_new_tab(&mut self) -> Option<Option<AppAction>> {
@@ -93,7 +120,7 @@ impl App {
             }
             "clear" => {
                 self.clear_active_tab();
-                Some(None)
+                Some(Some(AppAction::ClearSession))
             }
             "new_tab" => self.request_new_tab(),
             "close_tab" => Some(Some(AppAction::CloseTab(self.active_tab_index))),

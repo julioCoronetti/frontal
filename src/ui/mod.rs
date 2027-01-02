@@ -244,6 +244,25 @@ pub async fn run_tui(mut app: App) -> Result<(), Box<dyn std::error::Error>> {
                                     .await;
                                 });
                             }
+                            AppAction::ClearSession => {
+                                let (plan, io_input) = app.prepare_clear_session();
+                                app.active_tab_mut().status_text =
+                                    String::from("Clearing session...");
+                                app.dirty = true;
+                                let tx = bg_tx.clone();
+                                bg_tasks.spawn(async move {
+                                    let outcome = Box::new(app::run_respawn_io(io_input).await);
+                                    send_bg_or_discard(
+                                        &tx,
+                                        BgEvent::RespawnFinished {
+                                            plan: Box::new(plan),
+                                            outcome,
+                                            follow_up_prompt: None,
+                                        },
+                                    )
+                                    .await;
+                                });
+                            }
                             AppAction::CompactSession => {
                                 if let Some((plan, io_input)) = app.prepare_compact() {
                                     let tx = bg_tx.clone();
